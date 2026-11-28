@@ -46,6 +46,16 @@ struct Files {
     }
 };
 
+/// Options with only `engine_options` set.
+HealthOptions engine_options(std::vector<std::string> options) {
+    HealthOptions health;
+    health.engine_options = std::move(options);
+    return health;
+}
+
+// The rest are used only by the Linux-only tests and checks.
+#ifdef __linux__
+
 /// Waits until the engine's log has `count` lines containing `text`, and
 /// returns how many it has.
 std::size_t log_lines(const HealthSession& session, std::string_view text, std::size_t count,
@@ -102,13 +112,6 @@ std::vector<std::int64_t> line_times(const std::string& log, Match match) {
     return times;
 }
 
-/// Options with only `engine_options` set.
-HealthOptions engine_options(std::vector<std::string> options) {
-    HealthOptions health;
-    health.engine_options = std::move(options);
-    return health;
-}
-
 /// Options with only these limits set.
 HealthOptions limits(std::optional<Limit> rtprio, std::optional<Limit> memlock) {
     HealthOptions health;
@@ -124,6 +127,8 @@ bool has_fifo_thread(pid_t pid, int priority) {
         return thread.first == 1 && thread.second == priority;
     });
 }
+
+#endif // __linux__
 
 } // namespace
 
