@@ -28,6 +28,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -380,6 +381,7 @@ public:
         const std::vector<std::string> options = processes::test::null_backend();
         args.insert(args.end(), options.begin(), options.end());
         process_ = processes::test::start(processes::test::kKoolSpinPath, args);
+        process_.stop_with(SIGTERM);
         REQUIRE(process_.pid() > 0);
         const std::filesystem::path socket = dir_.path() / "supervisor.sock";
         static_cast<void>(

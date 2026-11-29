@@ -174,6 +174,7 @@ public:
         shell.insert(shell.end(), args.begin(), args.end());
         process_ = processes::test::start("/bin/sh", shell);
         REQUIRE(process_.pid() > 0);
+        process_.stop_with(SIGTERM);
     }
 
     [[nodiscard]] Process& process() noexcept { return process_; }

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -217,11 +218,12 @@ inline std::unique_ptr<ipc::LogSegment> private_segment() {
 // ---- ks-engine with a log segment --------------------------------------------------
 
 /// The arguments for /bin/sh that run `program` with `args`, with its
-/// standard error appended to `err`.
+/// standard error appended to `err`, and /dev/null for standard input and
+/// output: whatever it starts, and leaves running, never holds the test's.
 inline std::vector<std::string> with_stderr(const std::filesystem::path& err,
                                             std::string_view program,
                                             const std::vector<std::string>& args) {
-    std::vector<std::string> shell{"-c", R"(exec "$@" 2>>"$0")", err.string(),
+    std::vector<std::string> shell{"-c", R"(exec "$@" </dev/null >/dev/null 2>>"$0")", err.string(),
                                    std::string{program}};
     shell.insert(shell.end(), args.begin(), args.end());
     return shell;
@@ -363,6 +365,7 @@ public:
         }
         process_ = processes::test::start("/bin/sh", with_stderr(err(), program, args));
         REQUIRE(process_.pid() > 0);
+        process_.stop_with(SIGTERM);
         const std::filesystem::path socket = dir_.path() / "supervisor.sock";
         static_cast<void>(
             eventually([&] { return std::filesystem::exists(socket) || !process_.running(); }));

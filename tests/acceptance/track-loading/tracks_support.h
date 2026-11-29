@@ -37,6 +37,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -461,6 +462,7 @@ public:
         process_ = processes::test::start(
             "/bin/sh", logs::test::with_stderr(err(), processes::test::kKoolSpinPath, args));
         REQUIRE(process_.pid() > 0);
+        process_.stop_with(SIGTERM);
         const std::filesystem::path socket = dir_.path() / "supervisor.sock";
         static_cast<void>(
             eventually([&] { return std::filesystem::exists(socket) || !process_.running(); }));
