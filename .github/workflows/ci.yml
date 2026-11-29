@@ -18,10 +18,14 @@ env:
   # Keep in sync with cmake/KsToolchain.cmake and tools/lint.sh.
   LLVM_VERSION: "21"
 
+# Each job's timeout is about twice its longest run so far, so a hung test
+# (one that leaves a process holding ctest's output open, say) fails in
+# minutes rather than at GitHub's default of six hours.
 jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +42,7 @@ jobs:
     # Apple Silicon: its weaker memory ordering exposes threading bugs that x86 hides.
     name: macOS / ${{ matrix.preset }}
     runs-on: macos-15
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +58,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
