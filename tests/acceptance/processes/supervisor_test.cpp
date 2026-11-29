@@ -82,6 +82,7 @@ public:
             "--engine",      std::string{engine},  "--"};
         args.insert(args.end(), engine_args.begin(), engine_args.end());
         process_ = ks::processes::test::start(kKoolSpinPath, args);
+        process_.stop_with(SIGTERM);
         REQUIRE(process_.pid() > 0);
     }
 

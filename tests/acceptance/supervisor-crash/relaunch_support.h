@@ -127,18 +127,19 @@ inline std::vector<std::string> launch_args(const std::filesystem::path& dir,
     return args;
 }
 
-/// A launch of kool_spin without a terminal: standard input is /dev/null, and
-/// standard error a file.
+/// A launch of kool_spin without a terminal: standard input and output are
+/// /dev/null, and standard error a file.
 class Launch {
 public:
     Launch(const std::filesystem::path& scratch, const std::vector<std::string>& args) {
         static int counter = 0;
         err_ = scratch / ("launch-" + std::to_string(counter++) + ".err");
-        std::vector<std::string> shell{"-c", R"(exec "$@" </dev/null 2>"$0")", err_.string(),
-                                       std::string{processes::test::kKoolSpinPath}};
+        std::vector<std::string> shell{"-c", R"(exec "$@" </dev/null >/dev/null 2>"$0")",
+                                       err_.string(), std::string{processes::test::kKoolSpinPath}};
         shell.insert(shell.end(), args.begin(), args.end());
         process_ = processes::test::start("/bin/sh", shell);
         REQUIRE(process_.pid() > 0);
+        process_.stop_with(SIGTERM);
     }
 
     [[nodiscard]] Process& process() noexcept { return process_; }

@@ -94,7 +94,8 @@ inline bool exists(pid_t pid) noexcept {
 }
 
 /// A child process. If it's still running when destroyed, it's killed with
-/// SIGKILL and reaped, so no test leaves it behind.
+/// SIGKILL and reaped, so no test leaves it behind; or, after stop_with(),
+/// asked to stop first.
 class Process {
 public:
     Process() = default;
@@ -102,12 +103,15 @@ public:
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
     Process(Process&& other) noexcept
-        : pid_{std::exchange(other.pid_, 0)}, outcome_{other.outcome_} {}
+        : pid_{std::exchange(other.pid_, 0)}, outcome_{other.outcome_},
+          stop_signal_{other.stop_signal_}, grace_{other.grace_} {}
     Process& operator=(Process&& other) noexcept {
         if (this != &other) {
             kill_now();
             pid_ = std::exchange(other.pid_, 0);
             outcome_ = other.outcome_;
+            stop_signal_ = other.stop_signal_;
+            grace_ = other.grace_;
         }
         return *this;
     }
@@ -134,10 +138,28 @@ public:
         }
     }
 
+    /// If it's still running when destroyed, sends it `signal` and waits up
+    /// to `grace` for it to exit, before SIGKILL. For kool_spin: its own stop
+    /// also ends an engine it's starting, which a SIGKILL would leave running
+    /// without it, and holding the test's standard output and error.
+    void stop_with(int signal, Milliseconds grace = kWait) noexcept {
+        stop_signal_ = signal;
+        grace_ = grace;
+    }
+
 private:
-    /// Kills it with SIGKILL and reaps it, if it's still running.
+    /// Stops it as stop_with() says, then kills it with SIGKILL and reaps it,
+    /// if it's still running.
     void kill_now() noexcept {
         if (pid_ > 0 && !outcome_) {
+            if (stop_signal_ != 0) {
+                // A stopped process takes the signal once it's continued.
+                ::kill(pid_, stop_signal_);
+                ::kill(pid_, SIGCONT);
+                if (wait(grace_)) {
+                    return;
+                }
+            }
             ::kill(pid_, SIGKILL);
             static_cast<void>(reap(0));
         }
@@ -164,6 +186,8 @@ private:
 
     pid_t pid_ = 0;
     std::optional<int> outcome_;
+    int stop_signal_ = 0;
+    Milliseconds grace_{0};
 };
 
 /// Starts `program` with spawn(). A Process with ID 0 if it couldn't start.
