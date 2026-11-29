@@ -2341,7 +2341,14 @@ void Supervisor::begin_stop(std::string_view why) {
     info(std::format("stopping: {}", why));
     for (const std::unique_ptr<Load>& load : loads_) {
         refuse_load(*load, ipc::ErrorCode::NotSupported, "stopping");
-        signal_worker(*load, SIGTERM);
+        // A stopped worker ends its track where it got to, and the engine
+        // would move a deck past that point back to it, for the journal's
+        // last write to record: a worker whose track the engine holds, or may,
+        // goes on until the engine has exited (specs/track-loading/spec.md
+        // requirement 18).
+        if (load->engine != EngineHold::Holds && load->engine != EngineHold::Waiting) {
+            signal_worker(*load, SIGTERM);
+        }
     }
     listener_.reset();
     // A replacement engine that's still starting hasn't read its socket: its

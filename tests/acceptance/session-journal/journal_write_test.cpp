@@ -472,6 +472,52 @@ TEST_CASE("Journal write: the last write", "[journal][write]") {
     CHECK_FALSE(deck.playing);
 }
 
+TEST_CASE("Journal write: past what's decoded", "[journal][write]") {
+    const Files files;
+    const Folder state;
+    // 8,192 frames of a 60 s track, and then the decode waits until its worker
+    // is stopped, which ends the track there.
+    const fs::path track = ks::track_loading::test::write_fake(
+        files.path(), "partial.fake",
+        ks::track_loading::test::FakeTrack{
+            .estimate = std::uint64_t{60} * 44'100, .frames = 8'192, .end = "hang"});
+    restart::SessionOptions options = journaled(state.path(), Ms{60'000});
+    options.worker = std::string{ks::track_loading::test::kFakeWorkerPath};
+    auto session = restart::start_playing(track, options);
+    Playing& p = *session;
+    REQUIRE(eventually([&] {
+        const auto deck = p.client.state.deck(0);
+        return p.client.state.heartbeat() > 0 && deck && deck->frames_ready == 8'192;
+    }));
+    p.send(CommandType::Seek, 0, 3.0 * restart::kRate);
+    REQUIRE(applied(p));
+    REQUIRE(eventually([&] {
+        const auto deck = p.client.state.deck(0);
+        return deck && position_of(*deck) == 3.0 * restart::kRate;
+    }));
+    const std::vector<pid_t> workers = worker_pids(p.session);
+    REQUIRE(workers.size() == 1);
+    const pid_t engine = p.session.engine();
+    REQUIRE(engine > 0);
+
+    // The engine, frozen, can't stop yet; its track's worker goes on until it
+    // has. (The heartbeat isn't watched while kool_spin stops.)
+    REQUIRE(::kill(engine, SIGSTOP) == 0);
+    p.session.process().signal(SIGTERM);
+    std::this_thread::sleep_for(Ms{300});
+    const bool worker_ran_on = !ended(workers.front());
+    REQUIRE(::kill(engine, SIGCONT) == 0);
+    CHECK(worker_ran_on);
+    CHECK(p.session.process().wait(kLaunchWait) == 0);
+    CHECK(ended(workers.front()));
+
+    CAPTURE(contents(journal_path(state.path())).value_or("(none)"));
+    CAPTURE(contents(p.session.kool_spin_log()).value_or("(no log)"));
+    const ks::supervisor::JournalEntry deck =
+        restart::require(restart::require(read_journal(state.path())).decks[0]);
+    CHECK(deck.position == 3.0 * restart::kRate);
+}
+
 TEST_CASE("Journal write: no state folder", "[journal][write]") {
     const Files files;
     const Folder dir;
