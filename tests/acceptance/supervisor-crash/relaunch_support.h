@@ -27,6 +27,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -57,8 +58,15 @@ inline bool ended(pid_t pid) {
     if (!processes::test::exists(pid)) {
         return true;
     }
-    std::ifstream in{"/proc/" + std::to_string(pid) + "/stat"};
-    const std::string stat{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    std::string stat;
+    try {
+        std::ifstream in{"/proc/" + std::to_string(pid) + "/stat"};
+        stat.assign(std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{});
+    } catch (const std::ios_base::failure&) {
+        // Reaped between the check and the read: libstdc++ throws when read()
+        // fails (ESRCH), whatever the stream's exception mask.
+        return true;
+    }
     const std::size_t name_end = stat.rfind(')');
     return name_end != std::string::npos && stat.size() > name_end + 2 && stat[name_end + 2] == 'Z';
 }

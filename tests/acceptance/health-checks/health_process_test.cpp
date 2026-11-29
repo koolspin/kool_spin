@@ -347,7 +347,10 @@ TEST_CASE("Play: health", "[health][process]") {
         CHECK_FALSE(run.fails("power-profile"));
         CHECK_FALSE(run.fails("power-source"));
         if (privileged) {
-            CHECK(run.get("failing") == "none");
+            // Render load depends on the machine: a busy shared runner can
+            // reach 0.7. "Health: the load check over 10 s" tests that check.
+            const std::optional<std::string> failing = run.get("failing");
+            CHECK((failing == "none" || failing == "load"));
         }
     }
 

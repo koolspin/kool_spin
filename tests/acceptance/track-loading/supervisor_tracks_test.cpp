@@ -23,6 +23,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <set>
 #include <string>
@@ -279,9 +280,15 @@ using ks::track_loading::test::Process;
 /// The state /proc/<pid>/stat gives `pid` ('R', 'S', 'Z', and so on), or
 /// '\0' if there's no such process.
 char state_of(pid_t pid) {
-    std::ifstream stat{"/proc/" + std::to_string(pid) + "/stat"};
     std::string line;
-    std::getline(stat, line);
+    try {
+        std::ifstream stat{"/proc/" + std::to_string(pid) + "/stat"};
+        std::getline(stat, line);
+    } catch (const std::ios_base::failure&) {
+        // Reaped while it reads: libstdc++ throws when read() fails (ESRCH),
+        // whatever the stream's exception mask.
+        return '\0';
+    }
     // The state follows the command name, which is in parentheses and may
     // itself hold any character.
     const std::size_t close = line.rfind(')');
