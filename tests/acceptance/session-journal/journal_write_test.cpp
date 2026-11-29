@@ -145,7 +145,19 @@ TEST_CASE("Journal write: what it records", "[journal][write]") {
     CHECK(journal.mixer.channels[0].cue);
     CHECK(journal.mixer.crossfader == 0.3);
     CHECK(restart::require(status_of(journal_path(state.path()))).mode == 0600U);
-    CHECK_FALSE(fs::exists(state.path() / ks::supervisor::kJournalTempName));
+
+    // While deck 1 plays, the journal is rewritten every interval, so a look
+    // for the temporary file can land mid-write. A paused session isn't
+    // rewritten (requirement 10): once the journal shows the pause, the writer
+    // is done with it.
+    p.play(0, false);
+    CHECK(eventually(
+        [&] {
+            const std::optional<Journal> paused = read_journal(state.path());
+            return paused && paused->decks[0] && !paused->decks[0]->playing &&
+                   !fs::exists(state.path() / ks::supervisor::kJournalTempName);
+        },
+        Ms{200} * kSlack));
 }
 
 TEST_CASE("Journal write: only when changed", "[journal][write]") {
