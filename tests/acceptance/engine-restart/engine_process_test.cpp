@@ -426,10 +426,23 @@ TEST_CASE("Engine process: corrupted state starts clean", "[engine-process]") {
     leave_a_playing_deck(harness, track);
     ks::ipc::EngineState& state = harness.engine_state();
 
-    // What a resume slot held, to corrupt copies of.
+    // What a resume slot held, to corrupt copies of. The kill can land in
+    // the middle of a slot's write, and leave it torn: that slot is garbage
+    // already, so only the slots that read whole are corrupted, and at least
+    // one must.
     const auto slot_value = [&](std::size_t slot) {
         return ks::ipc::SeqlockReader<ks::ipc::ResumeState>{std::span{state.resume}[slot]}.try_read(
             1'000);
+    };
+    std::size_t corrupted = 0;
+    const auto corrupt = [&](const auto& change) {
+        for (std::size_t slot = 0; slot < ks::ipc::kResumeSlots; ++slot) {
+            if (std::optional<ks::ipc::ResumeState> value = slot_value(slot)) {
+                change(slot, *value);
+                ++corrupted;
+            }
+        }
+        REQUIRE(corrupted >= 1);
     };
     const auto write_slot = [&](std::size_t slot, const ks::ipc::ResumeState& value) {
         ks::ipc::SeqlockWriter<ks::ipc::ResumeState> writer{std::span{state.resume}[slot]};
@@ -442,28 +455,25 @@ TEST_CASE("Engine process: corrupted state starts clean", "[engine-process]") {
     };
 
     SECTION("a flipped bit fails the CRC") {
-        for (std::size_t slot = 0; slot < ks::ipc::kResumeSlots; ++slot) {
-            auto value = require(slot_value(slot));
+        corrupt([&](std::size_t slot, ks::ipc::ResumeState value) {
             value.host_time ^= 1;
             write_slot(slot, value);
-        }
+        });
     }
 
     SECTION("a rate that is out of range, with a good CRC") {
-        for (std::size_t slot = 0; slot < ks::ipc::kResumeSlots; ++slot) {
-            auto value = require(slot_value(slot));
+        corrupt([&](std::size_t slot, ks::ipc::ResumeState value) {
             value.decks[0].rate = std::bit_cast<std::uint64_t>(1e30);
             write_slot(slot, sealed(value));
-        }
+        });
     }
 
     SECTION("a position that is NaN, with a good CRC") {
-        for (std::size_t slot = 0; slot < ks::ipc::kResumeSlots; ++slot) {
-            auto value = require(slot_value(slot));
+        corrupt([&](std::size_t slot, ks::ipc::ResumeState value) {
             value.decks[0].position =
                 std::bit_cast<std::uint64_t>(std::numeric_limits<double>::quiet_NaN());
             write_slot(slot, sealed(value));
-        }
+        });
     }
 
     SECTION("random bytes in the whole segment") {
