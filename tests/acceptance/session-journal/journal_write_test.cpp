@@ -245,9 +245,16 @@ TEST_CASE("Journal write: not before the first block", "[journal][write]") {
         const auto [killed, when] = restart::kill_engine(p.session);
         static_cast<void>(when);
         REQUIRE(killed == old);
-        // A write under way when it died lands by now.
-        std::this_thread::sleep_for(4 * kInterval);
-        const std::optional<std::string> during = contents(journal_path(state.path()));
+        // A write under way when it died lands first: then the journal stands
+        // still for 2 intervals. (The new engine starts in 1.5 s.)
+        std::optional<std::string> during;
+        REQUIRE(eventually(
+            [&] {
+                during = contents(journal_path(state.path()));
+                std::this_thread::sleep_for(2 * kInterval);
+                return contents(journal_path(state.path())) == during;
+            },
+            Ms{600}));
         CHECK(restart::require(read_journal(state.path())).engine == old);
         std::this_thread::sleep_for(Ms{800});
         CHECK(contents(journal_path(state.path())) == during);
