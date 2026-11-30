@@ -24,6 +24,10 @@
 //                            say so), as crash. Every later time, without
 //                            --clean, as silent: it never sends Ready. With
 //                            --clean, as ready-stuck.
+//                          crash-on-cue: the first time it runs in a runtime
+//                            directory, waits (up to 60 s) for a file named
+//                            probe-cue there, then as crash-always. Every
+//                            later time, as ready-stuck.
 //   --supervisor-fd <n>    the socket ks-engine would get from kool_spin
 //   --runtime-dir <path>   if given, the probe takes the engine lock there,
 //                          as ks-engine would
@@ -44,6 +48,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
@@ -58,6 +63,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -193,6 +199,52 @@ extern "C" void ignore_signal(int /*signal*/) {}
     }
 }
 
+/// crash-then-silent's mode: the first run of the probe in the runtime
+/// directory `dir` crashes after Ready; the later ones that aren't `clean`
+/// never send Ready (and so this doesn't return).
+std::string crash_then_silent(const std::optional<std::string>& dir, bool clean) {
+    bool first = true;
+    if (dir) {
+        std::error_code ignored;
+        first = std::filesystem::create_directory(std::filesystem::path{*dir} / "probe-started",
+                                                  ignored);
+    }
+    if (!first && !clean) {
+        stay();
+    }
+    return first ? "crash" : "ready-stuck";
+}
+
+/// crash-on-cue's mode: the first run in `runtime_dir` waits for the
+/// test's cue, then crashes after Ready; the later ones send Ready and stay.
+/// Nothing without a runtime directory, or if the cue doesn't come within
+/// 60 s.
+std::optional<std::string> after_cue(const std::optional<std::string>& dir) {
+    if (!dir) {
+        return std::nullopt;
+    }
+    const std::filesystem::path runtime_dir{*dir};
+    std::error_code ignored;
+    if (!std::filesystem::create_directory(runtime_dir / "probe-started", ignored)) {
+        return "ready-stuck";
+    }
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds{60};
+    while (!std::filesystem::exists(runtime_dir / "probe-cue", ignored)) {
+        if (std::chrono::steady_clock::now() > give_up) {
+            return std::nullopt;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    return "crash-always";
+}
+
+/// Sends Ready to `supervisor`. False if it can't.
+bool send_ready(ks::ipc::Connection& supervisor) {
+    const std::expected<ks::ipc::Frame, ks::ipc::MessageError> ready =
+        ks::ipc::encode(ks::ipc::Message{.request_id = 0, .body = ks::ipc::msg::Ready{}});
+    return ready && supervisor.send(*ready, {}) && supervisor.flush();
+}
+
 } // namespace
 
 namespace {
@@ -226,28 +278,23 @@ int probe(std::span<char*> arguments) {
     }
     const bool clean = std::ranges::find(args, "--clean") != args.end();
     if (parsed.mode == "crash-then-silent") {
-        // The first run of the probe in this runtime directory crashes after
-        // Ready; the later ones that aren't clean never send Ready.
-        bool first = true;
-        if (parsed.runtime_dir) {
-            std::error_code ignored;
-            first = std::filesystem::create_directory(
-                std::filesystem::path{*parsed.runtime_dir} / "probe-started", ignored);
+        parsed.mode = crash_then_silent(parsed.runtime_dir, clean);
+    }
+    if (parsed.mode == "crash-on-cue") {
+        const std::optional<std::string> mode = after_cue(parsed.runtime_dir);
+        if (!mode) {
+            return 1;
         }
-        if (!first && !clean) {
-            stay();
-        }
-        parsed.mode = first ? "crash" : "ready-stuck";
+        parsed.mode = *mode;
     }
     const bool crash = parsed.mode == "crash-always" || (parsed.mode == "crash" && !clean);
     if (parsed.mode == "ready-stuck" || parsed.mode == "crash" || parsed.mode == "crash-always") {
         if (!parsed.supervisor_fd) {
             return 1;
         }
+        // Open until the probe ends.
         ks::ipc::Connection supervisor{ks::ipc::Fd{*parsed.supervisor_fd}};
-        const std::expected<ks::ipc::Frame, ks::ipc::MessageError> ready =
-            ks::ipc::encode(ks::ipc::Message{.request_id = 0, .body = ks::ipc::msg::Ready{}});
-        if (!ready || !supervisor.send(*ready, {}) || !supervisor.flush()) {
+        if (!send_ready(supervisor)) {
             return 1;
         }
         if (crash) {

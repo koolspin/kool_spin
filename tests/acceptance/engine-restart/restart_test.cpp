@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <numeric>
 #include <optional>
@@ -561,6 +562,41 @@ TEST_CASE("Restart: a start that fails counts", "[restart]") {
         Milliseconds{15'000}));
     CHECK(eventually([&] { return std::filesystem::exists(session.dir() / "supervisor.sock"); }));
     CHECK(session.process().running());
+}
+
+TEST_CASE("Restart: a Ready that the exit overtakes", "[restart]") {
+    // The probe sends Ready and kills itself while kool_spin is stopped, so
+    // that kool_spin finds both at once when it carries on. The engine was
+    // ready: it's restarted, and kool_spin doesn't end (requirement 1).
+    SessionOptions options;
+    options.engine = std::string{ks::processes::test::kProbePath};
+    options.engine_options = {"--mode", "crash-on-cue"};
+    options.wait_for_socket = false;
+    Session session{options};
+    REQUIRE(eventually([&] { return session.engine() > 0; }));
+
+    session.process().signal(SIGSTOP);
+    {
+        const std::ofstream cue{session.dir() / "probe-cue"};
+    }
+    // Its lock is free once it has ended.
+    const bool ended = eventually([&] { return session.engine() == 0; });
+    session.process().signal(SIGCONT);
+    REQUIRE(ended);
+
+    const auto describe = [&] { return ks::logs::test::read_lines(session.kool_spin_log()); };
+    CHECK(eventually(
+        [&] {
+            return ks::logs::test::find_line(describe(), "info", "restarting ks-engine (restart 1)")
+                .has_value();
+        },
+        kGuardWait));
+    CAPTURE(session.stderr_text(), describe());
+    CHECK(eventually([&] { return std::filesystem::exists(session.dir() / "supervisor.sock"); }));
+    CHECK(session.process().running());
+    const auto lines = describe();
+    CHECK(ks::logs::test::find_line(lines, "info", "ks-engine is ready"));
+    CHECK_FALSE(ks::logs::test::find_line(lines, "error", "before it was ready"));
 }
 
 TEST_CASE("Restart: the log goes on", "[restart]") {

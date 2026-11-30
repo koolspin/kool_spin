@@ -700,6 +700,9 @@ private:
 
     std::optional<int> handle_signals();
     std::optional<int> engine_exited(int status);
+    /// While starting, takes a Ready that the engine sent before it ended,
+    /// and closes its connection (specs/engine-restart/spec.md requirement 1).
+    void take_last_ready();
     void handle_engine(short events);
     void handle_engine_message(const ipc::Message& message);
     /// Handles the engine's TrackLoaded, DeckUnloaded, and TrackReleased.
@@ -1842,6 +1845,7 @@ std::optional<int> Supervisor::handle_signals() {
 }
 
 std::optional<int> Supervisor::engine_exited(int status) {
+    take_last_ready();
     engine_pid_ = 0;
     stop_watch();
     // Its last lines, before how it ended (requirement 14).
@@ -1889,6 +1893,29 @@ std::optional<int> Supervisor::engine_exited(int status) {
     }
     flush_clients();
     return kExitOk;
+}
+
+void Supervisor::take_last_ready() {
+    if (phase_ != Phase::Starting || !engine_) {
+        return;
+    }
+    // Its exit can reach the supervisor before what it sent just before: an
+    // engine that said Ready and died at once was ready. The connection goes
+    // first, so that nothing the Ready sets off is sent to a dead engine.
+    const std::unique_ptr<ipc::Connection> last = std::move(engine_);
+    for (;;) {
+        const std::expected<std::optional<ipc::ReceivedFrame>, ipc::ConnectionFailure> received =
+            last->receive();
+        if (!received || !*received) {
+            return;
+        }
+        const std::expected<ipc::Message, ipc::MessageError> message =
+            ipc::decode((*received)->frame);
+        if (message && std::holds_alternative<ipc::msg::Ready>(message->body)) {
+            handle_engine_message(*message);
+            return;
+        }
+    }
 }
 
 void Supervisor::handle_engine(short events) {
