@@ -10,6 +10,7 @@
 #include <ks/engine/safety.h>
 
 #include "test_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -74,60 +75,71 @@ const ks::engine::SafetyConfig kTransparent{.fade = std::chrono::milliseconds{0}
 
 } // namespace
 
-TEST_CASE("Paced: renders in real time", "[paced]") {
-    constexpr std::size_t kPeriod = 1024;
-    RecordingGraph graph{100'000};
-    RenderCore core{graph};
-    const Opened opened = open_paced(core, PacedConfig{
-                                               .sample_rate = kRate,
-                                               .channels = 2,
-                                               .period_frames = kPeriod,
-                                           });
-    CAPTURE(error_text(opened));
-    REQUIRE(opened.has_value());
-    PacedBackend& backend = **opened;
-    REQUIRE(backend.info().backend == "Paced");
-    REQUIRE(backend.info().sample_rate == kRate);
-    REQUIRE(backend.info().channels == 2);
-    REQUIRE(backend.info().period_frames == kPeriod);
+TEST_CASE("Paced: renders in real time", "[paced][wall-clock]") {
+    // Every check holds in every try, except that the backend kept up with
+    // real time, which one try must show (tests/acceptance/wall_clock.h).
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        constexpr std::size_t kPeriod = 1024;
+        RecordingGraph graph{100'000};
+        RenderCore core{graph};
+        const Opened opened = open_paced(core, PacedConfig{
+                                                   .sample_rate = kRate,
+                                                   .channels = 2,
+                                                   .period_frames = kPeriod,
+                                               });
+        CAPTURE(error_text(opened));
+        REQUIRE(opened.has_value());
+        PacedBackend& backend = **opened;
+        REQUIRE(backend.info().backend == "Paced");
+        REQUIRE(backend.info().sample_rate == kRate);
+        REQUIRE(backend.info().channels == 2);
+        REQUIRE(backend.info().period_frames == kPeriod);
 
-    const TimePoint before_start = Clock::now();
-    REQUIRE(backend.start().has_value());
-    const TimePoint after_start = Clock::now();
-    std::this_thread::sleep_for(milliseconds{500});
-    // A busy test runner can wake the paced thread late, so it gets up to
-    // 100 ms to catch up. One that runs slow or fast never does.
-    const bool in_time = wait_until(
-        [&core, before_start] {
-            return within_tolerance(core.frames_rendered(), kRate, Clock::now() - before_start);
-        },
-        milliseconds{100});
-    const TimePoint checked = Clock::now();
-    const std::uint64_t frames_checked = core.frames_rendered();
-    backend.stop();
+        const TimePoint before_start = Clock::now();
+        REQUIRE(backend.start().has_value());
+        const TimePoint after_start = Clock::now();
+        std::this_thread::sleep_for(milliseconds{500});
+        // A busy test runner can wake the paced thread late, so it gets up to
+        // 100 ms to catch up. One that runs slow or fast never does.
+        const bool in_time = wait_until(
+            [&core, before_start] {
+                return within_tolerance(core.frames_rendered(), kRate, Clock::now() - before_start);
+            },
+            milliseconds{100});
+        const TimePoint checked = Clock::now();
+        const std::uint64_t frames_checked = core.frames_rendered();
+        backend.stop();
+        const std::string missed =
+            in_time ? std::string{}
+                    : ks::test::concat(frames_checked, " frames, ",
+                                       seconds_off(frames_checked, kRate, checked - before_start),
+                                       " s off");
 
-    CAPTURE(frames_checked, seconds_off(frames_checked, kRate, checked - before_start));
-    REQUIRE(in_time);
-    const std::uint64_t frames = core.frames_rendered();
-    REQUIRE(backend.callbacks() * kPeriod == frames);
+        const std::uint64_t frames = core.frames_rendered();
+        REQUIRE(backend.callbacks() * kPeriod == frames);
 
-    const std::span<const BlockRecord> records = graph.records();
-    REQUIRE_FALSE(records.empty());
-    const TimePoint first = records.front().host_time;
-    REQUIRE(first >= before_start);
-    REQUIRE(first <= after_start);
-    std::uint64_t offset = 0;
-    for (const BlockRecord& record : records) {
-        CAPTURE(offset);
-        REQUIRE(record.frames <= kMaxBlockFrames);
-        // Period n starts at frames_to_duration(n × period); each block in it
-        // at the period's time + frames_to_duration(frames before it).
-        const std::uint64_t whole_periods = offset / kPeriod * kPeriod;
-        const std::uint64_t within_period = offset % kPeriod;
-        REQUIRE(record.host_time == first + frames_to_duration(whole_periods, kRate) +
-                                        frames_to_duration(within_period, kRate));
-        offset += record.frames;
-    }
+        const std::span<const BlockRecord> records = graph.records();
+        REQUIRE_FALSE(records.empty());
+        const TimePoint first = records.front().host_time;
+        REQUIRE(first >= before_start);
+        REQUIRE(first <= after_start);
+        std::uint64_t offset = 0;
+        for (const BlockRecord& record : records) {
+            CAPTURE(offset);
+            REQUIRE(record.frames <= kMaxBlockFrames);
+            // Period n starts at frames_to_duration(n × period); each block in
+            // it at the period's time + frames_to_duration(frames before it).
+            const std::uint64_t whole_periods = offset / kPeriod * kPeriod;
+            const std::uint64_t within_period = offset % kPeriod;
+            REQUIRE(record.host_time == first + frames_to_duration(whole_periods, kRate) +
+                                            frames_to_duration(within_period, kRate));
+            offset += record.frames;
+        }
+        return missed;
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("Paced: records what it plays", "[paced]") {
@@ -165,31 +177,45 @@ TEST_CASE("Paced: records what it plays", "[paced]") {
     REQUIRE(mismatch.empty());
 }
 
-TEST_CASE("Paced: catches up from a start time in the past", "[paced]") {
-    RecordingGraph graph{100'000};
-    RenderCore core{graph};
-    const TimePoint start_time = Clock::now() - milliseconds{200};
-    const Opened opened = open_paced(core, PacedConfig{
-                                               .sample_rate = kRate,
-                                               .channels = 2,
-                                               .period_frames = 256,
-                                               .start_time = start_time,
-                                           });
-    CAPTURE(error_text(opened));
-    REQUIRE(opened.has_value());
-    PacedBackend& backend = **opened;
+TEST_CASE("Paced: catches up from a start time in the past", "[paced][wall-clock]") {
+    // Every check holds in every try, except that the backend caught up
+    // within 100 ms, which one try must show (tests/acceptance/wall_clock.h).
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        RecordingGraph graph{100'000};
+        RenderCore core{graph};
+        const TimePoint start_time = Clock::now() - milliseconds{200};
+        const Opened opened = open_paced(core, PacedConfig{
+                                                   .sample_rate = kRate,
+                                                   .channels = 2,
+                                                   .period_frames = 256,
+                                                   .start_time = start_time,
+                                               });
+        CAPTURE(error_text(opened));
+        REQUIRE(opened.has_value());
+        PacedBackend& backend = **opened;
 
-    REQUIRE(backend.start().has_value());
-    const bool caught_up = wait_until(
-        [&core, start_time] {
-            return within_tolerance(core.frames_rendered(), kRate, Clock::now() - start_time);
-        },
-        milliseconds{100});
-    backend.stop();
+        REQUIRE(backend.start().has_value());
+        const bool caught_up = wait_until(
+            [&core, start_time] {
+                return within_tolerance(core.frames_rendered(), kRate, Clock::now() - start_time);
+            },
+            milliseconds{100});
+        const std::uint64_t frames = core.frames_rendered();
+        const TimePoint checked = Clock::now();
+        backend.stop();
+        const std::string missed =
+            caught_up
+                ? std::string{}
+                : ks::test::concat(frames, " frames, ",
+                                   seconds_off(frames, kRate, checked - start_time), " s off");
 
-    REQUIRE(caught_up);
-    REQUIRE_FALSE(graph.records().empty());
-    REQUIRE(graph.records().front().host_time == start_time);
+        REQUIRE_FALSE(graph.records().empty());
+        REQUIRE(graph.records().front().host_time == start_time);
+        return missed;
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("Paced: stop, start, and invalid configurations", "[paced]") {

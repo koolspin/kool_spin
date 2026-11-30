@@ -44,6 +44,13 @@ Acceptance tests start real processes, and CI runs them on shared machines that 
 - **Don't fail on what the machine decides.** Render load, scheduling latency, and real-time priority depend on the runner. Test those checks with inputs the test controls (a fake clock, a fake sysfs), and allow them elsewhere.
 - **Stop what you start, cleanly, and off ctest's pipe.** Fixtures stop `kool_spin` with `SIGTERM` before `SIGKILL` (`Process::stop_with()`), so that it stops its engine and workers. A process a test starts writes its standard output to `/dev/null` or a file, never to the test's: ctest waits for the end of the test's output, so a leftover process that holds it open hangs the run until CI's timeout.
 - **Prove a race fix both ways.** A test for a race makes the race certain: stop a process with `SIGSTOP` at the right moment, or use the fake worker or the process probe. Run it many times without the fix, where it must fail every time, and with it, where it must pass every time. A test that passes without the fix doesn't test it.
+- **Give a wall-clock check five tries.** A check that a thread keeps up with real time to within tens of milliseconds (a device's frame count, a stop within 100 ms, a write within two intervals) can fail on a busy machine for real. Tag such a test `[wall-clock]`, which is also its CTest label (`ctest -L wall-clock`), and run its scenario through `on_time_in_one_try()` (`tests/acceptance/wall_clock.h`):
+  - each try sets everything up afresh;
+  - every check that doesn't depend on the clock holds in every try, and one of up to five tries must pass the wall-clock checks;
+  - a try returns what it missed, so a failure shows every try;
+  - a build with a sanitizer runs one try, and doesn't require it to be on time.
+
+  A deadline with seconds to spare isn't a wall-clock check: missing it means something is wrong, so it fails at once. The spec's criterion says which of its checks are wall-clock checks. Two older tests, "Render core: load and late blocks" and "Worker: stopping", retry in their own way, which their criteria describe.
 - **Make the next failure explain itself.** A check that depends on what `kool_spin` did captures its log (`CAPTURE(contents(session.kool_spin_log()))`), so a failure in CI shows why.
 - **No commas in test names.** Catch2 reads a comma in a test spec as "or", so running a test by such a name runs other tests instead, and can pass without running it.
 

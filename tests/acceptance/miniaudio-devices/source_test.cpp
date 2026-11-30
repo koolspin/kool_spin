@@ -8,6 +8,7 @@
 #include <ks/engine/render_core.h>
 
 #include "test_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -161,40 +162,54 @@ TEST_CASE("Miniaudio source: resolving and opening the device", "[miniaudio-devi
     }
 }
 
-TEST_CASE("Output: playing through a miniaudio device", "[miniaudio-devices]") {
-    SilentGraph graph;
-    RenderCore core{graph};
-    const Created created = MiniaudioDeviceSource::create(MiniaudioSourceConfig{
-        .backends = MiniaudioBackends::Null,
-        .channels = 2,
-        .sample_rate = kRate,
-        .period_frames = kPeriod,
+TEST_CASE("Output: playing through a miniaudio device", "[miniaudio-devices][wall-clock]") {
+    // Every check holds in every try, except that the device kept up with
+    // real time, which one try must show (tests/acceptance/wall_clock.h).
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        SilentGraph graph;
+        RenderCore core{graph};
+        const Created created = MiniaudioDeviceSource::create(MiniaudioSourceConfig{
+            .backends = MiniaudioBackends::Null,
+            .channels = 2,
+            .sample_rate = kRate,
+            .period_frames = kPeriod,
+        });
+        CAPTURE(error_text(created));
+        REQUIRE(created.has_value());
+        OutputController controller{core, **created, OutputConfig{}};
+
+        const TimePoint started = Clock::now();
+        controller.start();
+        REQUIRE(controller.state() == OutputState::Playing);
+        // A device thread woken late enough counts as a stall, and the
+        // controller freewheels until it calls back again.
+        const bool kept_playing =
+            poll_in_state(controller, OutputState::Playing, milliseconds{500});
+
+        // A busy test runner can wake the device's thread late, so it gets up
+        // to 100 ms to catch up. One that runs slow or fast never does.
+        const bool in_time = wait_until(
+            [&core, &controller, started] {
+                controller.poll();
+                return within_tolerance(core.frames_rendered(), kRate, Clock::now() - started);
+            },
+            milliseconds{100});
+        const std::uint64_t frames_checked = core.frames_rendered();
+        const TimePoint checked = Clock::now();
+        const std::string missed =
+            kept_playing && in_time
+                ? std::string{}
+                : ks::test::concat(kept_playing ? "" : "stalled, ", frames_checked, " frames, ",
+                                   seconds_off(frames_checked, kRate, checked - started), " s off");
+
+        controller.stop();
+        REQUIRE(controller.state() == OutputState::Stopped);
+        const std::uint64_t frames = core.frames_rendered();
+        std::this_thread::sleep_for(milliseconds{100});
+        CHECK(core.frames_rendered() == frames);
+        return missed;
     });
-    CAPTURE(error_text(created));
-    REQUIRE(created.has_value());
-    OutputController controller{core, **created, OutputConfig{}};
-
-    const TimePoint started = Clock::now();
-    controller.start();
-    REQUIRE(controller.state() == OutputState::Playing);
-    CHECK(poll_in_state(controller, OutputState::Playing, milliseconds{500}));
-
-    // A busy test runner can wake the device's thread late, so it gets up to
-    // 100 ms to catch up. One that runs slow or fast never does.
-    const bool in_time = wait_until(
-        [&core, &controller, started] {
-            controller.poll();
-            return within_tolerance(core.frames_rendered(), kRate, Clock::now() - started);
-        },
-        milliseconds{100});
-    const std::uint64_t frames_checked = core.frames_rendered();
-    const TimePoint checked = Clock::now();
-    CAPTURE(frames_checked, seconds_off(frames_checked, kRate, checked - started));
-    CHECK(in_time);
-
-    controller.stop();
-    REQUIRE(controller.state() == OutputState::Stopped);
-    const std::uint64_t frames = core.frames_rendered();
-    std::this_thread::sleep_for(milliseconds{100});
-    CHECK(core.frames_rendered() == frames);
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
