@@ -87,6 +87,23 @@ std::expected<void, std::error_code> check_peer(int socket, uid_t expected_uid) 
     return {};
 }
 
+/// Removes the socket file a supervisor that died left at `path`; refuses
+/// anything else there with EEXIST (requirement 16).
+std::expected<void, std::error_code> clear_stale(const std::filesystem::path& path) {
+    struct stat existing{};
+    if (::lstat(path.c_str(), &existing) == 0) {
+        if (!S_ISSOCK(existing.st_mode)) {
+            return std::unexpected{std::make_error_code(std::errc::file_exists)};
+        }
+        if (::unlink(path.c_str()) != 0 && errno != ENOENT) {
+            return std::unexpected{last_error()};
+        }
+    } else if (errno != ENOENT) {
+        return std::unexpected{last_error()};
+    }
+    return {};
+}
+
 } // namespace
 
 std::filesystem::path supervisor_socket_path(const std::filesystem::path& runtime_dir) {
@@ -131,23 +148,20 @@ void Listener::close() noexcept {
 
 std::expected<Listener, std::error_code> Listener::open(const std::filesystem::path& runtime_dir) {
     std::filesystem::path path = supervisor_socket_path(runtime_dir);
-    const std::expected<sockaddr_un, std::error_code> address = address_of(path);
+    std::filesystem::path temporary = runtime_dir / kSupervisorSocketTempName;
+    if (const std::expected<sockaddr_un, std::error_code> fits = address_of(path); !fits) {
+        return std::unexpected{fits.error()};
+    }
+    const std::expected<sockaddr_un, std::error_code> address = address_of(temporary);
     if (!address) {
         return std::unexpected{address.error()};
     }
-
-    // A socket file here was left by a supervisor that died: the caller holds
-    // the supervisor's lock. Anything else isn't ours to remove.
-    struct stat existing{};
-    if (::lstat(path.c_str(), &existing) == 0) {
-        if (!S_ISSOCK(existing.st_mode)) {
-            return std::unexpected{std::make_error_code(std::errc::file_exists)};
+    // A socket file at either path was left by a supervisor that died: the
+    // caller holds the supervisor's lock. Anything else isn't ours to remove.
+    for (const std::filesystem::path* const stale : {&path, &temporary}) {
+        if (const std::expected<void, std::error_code> cleared = clear_stale(*stale); !cleared) {
+            return std::unexpected{cleared.error()};
         }
-        if (::unlink(path.c_str()) != 0 && errno != ENOENT) {
-            return std::unexpected{last_error()};
-        }
-    } else if (errno != ENOENT) {
-        return std::unexpected{last_error()};
     }
 
     std::expected<Fd, std::error_code> socket = unix_socket();
@@ -158,18 +172,25 @@ std::expected<Listener, std::error_code> Listener::open(const std::filesystem::p
         return std::unexpected{last_error()};
     }
     struct stat bound{};
-    if (::lstat(path.c_str(), &bound) != 0) {
+    if (::lstat(temporary.c_str(), &bound) != 0) {
         const std::error_code error = last_error();
-        static_cast<void>(::unlink(path.c_str()));
+        static_cast<void>(::unlink(temporary.c_str()));
         return std::unexpected{error};
     }
     // From here on, the Listener unlinks the file if anything fails.
-    Listener listener{std::move(*socket), std::move(path), bound.st_dev, bound.st_ino};
+    Listener listener{std::move(*socket), std::move(temporary), bound.st_dev, bound.st_ino};
     if (::chmod(listener.path_.c_str(), 0600) != 0 ||
         ::listen(listener.socket_.get(), SOMAXCONN) != 0 ||
         !detail::set_nonblocking(listener.socket_.get())) {
         return std::unexpected{last_error()};
     }
+    // Only now does the socket appear at its name, ready: a client that
+    // connects as soon as it sees the file isn't refused (requirement 16).
+    // The file keeps its identity across the rename.
+    if (::rename(listener.path_.c_str(), path.c_str()) != 0) {
+        return std::unexpected{last_error()};
+    }
+    listener.path_ = std::move(path);
     return listener;
 }
 

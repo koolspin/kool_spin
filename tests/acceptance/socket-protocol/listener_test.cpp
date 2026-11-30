@@ -16,6 +16,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -24,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 
@@ -247,4 +250,54 @@ TEST_CASE("Supervisor socket: what's at the path", "[supervisor-socket]") {
         REQUIRE_FALSE(no_client.has_value());
         REQUIRE(no_client.error() == std::errc::filename_too_long);
     }
+}
+
+TEST_CASE("Supervisor socket: ready once it appears", "[supervisor-socket]") {
+    // A client that connects as soon as the socket file appears, as a test or
+    // ks-play waiting for kool_spin does, is never refused, and never finds
+    // the file with any mode but 0600.
+    const TempDir dir;
+    REQUIRE_FALSE(dir.path().empty());
+    const std::filesystem::path path = supervisor_socket_path(dir.path());
+    constexpr int kRounds = 500;
+    std::atomic<int> round{0};
+    std::atomic<int> seen{0};
+    std::atomic<bool> done{false};
+    int refused = 0;
+    int other_mode = 0;
+    std::thread watcher{[&] {
+        while (!done.load()) {
+            const int now = round.load();
+            struct stat status{};
+            if (now == seen.load() || ::lstat(path.c_str(), &status) != 0 ||
+                !S_ISSOCK(status.st_mode)) {
+                continue;
+            }
+            if ((status.st_mode & 07777U) != 0600U) {
+                ++other_mode;
+            }
+            if (!connect_to_supervisor(dir.path(), ::geteuid()).has_value()) {
+                ++refused;
+            }
+            seen.store(now);
+        }
+    }};
+    int opened = 0;
+    for (int i = 1; i <= kRounds; ++i) {
+        round.store(i);
+        const std::expected<Listener, std::error_code> listener = Listener::open(dir.path());
+        if (!listener) {
+            break;
+        }
+        ++opened;
+        for (int wait = 0; wait < 5'000 && seen.load() != i; ++wait) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    }
+    done.store(true);
+    watcher.join();
+    CHECK(opened == kRounds);
+    CHECK(seen.load() == kRounds);
+    CHECK(refused == 0);
+    CHECK(other_mode == 0);
 }
