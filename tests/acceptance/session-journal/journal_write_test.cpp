@@ -170,10 +170,22 @@ TEST_CASE("Journal write: only when changed", "[journal][write]") {
 
     // Paused: written once, then left alone.
     REQUIRE(eventually([&] { return read_journal(state.path()).has_value(); }));
-    std::this_thread::sleep_for(2 * kSlow); // anything still settling
-    const std::optional<FileStatus> before = status_of(journal_path(state.path()));
-    REQUIRE(before.has_value());
+    // The launch's own writes, such as the one that first shows the loaded
+    // deck, can come late on a busy machine: the baseline is taken once the
+    // journal has stood still for 3 intervals.
+    std::optional<FileStatus> before;
+    std::optional<std::string> before_text;
+    REQUIRE(eventually(
+        [&] {
+            before = status_of(journal_path(state.path()));
+            before_text = contents(journal_path(state.path()));
+            std::this_thread::sleep_for(3 * kSlow);
+            return before && status_of(journal_path(state.path())) == before;
+        },
+        Ms{10'000}));
     std::this_thread::sleep_for(10 * kSlow);
+    CAPTURE(before_text.value_or("(none)"),
+            contents(journal_path(state.path())).value_or("(none)"));
     CHECK(status_of(journal_path(state.path())) == before);
 
     // A seek is written within 2 intervals.
@@ -351,7 +363,10 @@ TEST_CASE("Journal write: a folder that can't be written", "[journal][write]") {
         // An engine killed now restarts, and the deck plays on.
         const auto [old, when] = restart::kill_engine(p.session);
         static_cast<void>(when);
-        REQUIRE(p.session.engine_replaced(old));
+        const bool replaced = p.session.engine_replaced(old);
+        // Once seen locally under rtsan, and not since: the log says why.
+        CAPTURE(contents(p.session.kool_spin_log()).value_or("(no log)"));
+        REQUIRE(replaced);
         CHECK(eventually([&] { return keeps_beating(p.client.state); }));
         CHECK(playing_deck(p.client.state, 0).has_value());
         std::this_thread::sleep_for(10 * kInterval);
