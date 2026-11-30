@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -344,13 +345,26 @@ TEST_CASE("Play: health", "[health][process]") {
         one_of("power_profile", {"unknown", "normal", "saving"});
         one_of("power_source", {"unknown", "mains", "battery"});
         one_of("awake", {"unknown", "blocked", "not-blocked"});
+#ifdef __linux__
         CHECK_FALSE(run.fails("power-profile"));
         CHECK_FALSE(run.fails("power-source"));
+#else
+        // The machine's own power state, which the test can't fake: a laptop
+        // on battery fails the power-source check. Each fails exactly when
+        // its value says so.
+        CHECK(run.fails("power-profile") == (run.get("power_profile") == "saving"));
+        CHECK(run.fails("power-source") == (run.get("power_source") == "battery"));
+#endif
         if (privileged) {
             // Render load depends on the machine: a busy shared runner can
             // reach 0.7. "Health: the load check over 10 s" tests that check.
-            const std::optional<std::string> failing = run.get("failing");
-            CHECK((failing == "none" || failing == "load"));
+            // The power checks are checked above.
+            std::istringstream failing{run.get("failing").value_or("")};
+            for (std::string name; std::getline(failing, name, ',');) {
+                CAPTURE(name);
+                CHECK((name == "none" || name == "load" || name == "power-profile" ||
+                       name == "power-source"));
+            }
         }
     }
 
