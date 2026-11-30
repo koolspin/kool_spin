@@ -192,26 +192,6 @@ bool warned(const restart::Session& session, const std::vector<std::string>& phr
     });
 }
 
-/// The process IDs that `session`'s kool_spin.log says it started ks-worker as.
-std::vector<pid_t> worker_pids(const restart::Session& session) {
-    constexpr std::string_view kStarted = "started ks-worker (process ";
-    std::vector<pid_t> pids;
-    for (const std::string& line : ks::logs::test::read_lines(session.kool_spin_log())) {
-        const std::size_t at = line.find(kStarted);
-        if (at == std::string::npos) {
-            continue;
-        }
-        const std::string_view rest = std::string_view{line}.substr(at + kStarted.size());
-        pid_t pid = 0;
-        const char* const first = std::to_address(rest.begin());
-        const auto [end, error] = std::from_chars(first, std::to_address(rest.end()), pid);
-        if (error == std::errc{} && end != first) {
-            pids.push_back(pid);
-        }
-    }
-    return pids;
-}
-
 /// The process ID that `session`'s kool_spin.log says it started ks-worker as
 /// for track `track`; 0 if it doesn't.
 pid_t worker_pid(const restart::Session& session, std::uint64_t track) {

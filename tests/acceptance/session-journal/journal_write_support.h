@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -30,9 +31,11 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace ks::session_journal::test {
@@ -171,6 +174,26 @@ inline restart::SessionOptions journaled(const std::filesystem::path& state,
     more.insert(more.begin(), {"--journal-interval", std::to_string(interval.count())});
     options.supervisor = with_state(state, std::move(more));
     return options;
+}
+
+/// The process IDs that `session`'s kool_spin.log says it started ks-worker as.
+inline std::vector<pid_t> worker_pids(const restart::Session& session) {
+    constexpr std::string_view kStarted = "started ks-worker (process ";
+    std::vector<pid_t> pids;
+    for (const std::string& line : ks::logs::test::read_lines(session.kool_spin_log())) {
+        const std::size_t at = line.find(kStarted);
+        if (at == std::string::npos) {
+            continue;
+        }
+        const std::string_view rest = std::string_view{line}.substr(at + kStarted.size());
+        pid_t pid = 0;
+        const char* const first = std::to_address(rest.begin());
+        const auto [end, error] = std::from_chars(first, std::to_address(rest.end()), pid);
+        if (error == std::errc{} && end != first) {
+            pids.push_back(pid);
+        }
+    }
+    return pids;
 }
 
 /// True once every command `session` has sent through its ring has been read.
