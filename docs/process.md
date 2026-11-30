@@ -31,6 +31,24 @@ specs/<feature>/
 tests/acceptance/<feature>/   acceptance tests (protected)
 ```
 
+## Tests that run processes
+
+Acceptance tests start real processes, and CI runs them on shared machines that can pause any of them for hundreds of milliseconds. A test that passes on a quiet machine and fails on a busy one has a bug, in the test or in kool_spin. Each rule below comes from a failure CI has had.
+
+- **Wait for an event, not for time.** Use `eventually()` on the condition, a message, a log line, or a process ending, never a sleep followed by a single check that something has happened. A sleep is right only to show that something *doesn't* happen for a while ("not rewritten for 10 intervals"), or to let playback run.
+- **Take a baseline once it stands still.** A descriptor count, a file's status, or the journal read just after a burst of activity can catch something on its way out: a decode worker's descriptors, a write in flight. Read it until two reads some time apart agree (`steady_descriptors()` in `restart_support.h`).
+- **Never look once for something temporary to be gone.** For a temporary file, a process, or a descriptor, wait for it to go, or first reach a state in which it can't exist. For example, look for `session.journal.tmp` only once the journal shows the deck paused.
+- **Expect a process to vanish mid-read.** `/proc/<pid>/...` can disappear between checking that the process exists and reading. libstdc++ throws when `read()` fails with `ESRCH`, whatever the stream's exception mask, so a helper that reads `/proc` treats a failed read as the process gone.
+- **Never read what `SIGKILL` may have torn.** A process killed mid-write leaves a seqlock slot or a file half-written. Read only what reads whole, and require at least one, or stop the writer cleanly first.
+- **Two connections aren't ordered.** Messages on one socket arrive in order; messages from two connections, or two processes, don't. Wait for the effect of the first (its answer, a log line) before sending the second.
+- **Don't fail on what the machine decides.** Render load, scheduling latency, and real-time priority depend on the runner. Test those checks with inputs the test controls (a fake clock, a fake sysfs), and allow them elsewhere.
+- **Stop what you start, cleanly, and off ctest's pipe.** Fixtures stop `kool_spin` with `SIGTERM` before `SIGKILL` (`Process::stop_with()`), so that it stops its engine and workers. A process a test starts writes its standard output to `/dev/null` or a file, never to the test's: ctest waits for the end of the test's output, so a leftover process that holds it open hangs the run until CI's timeout.
+- **Prove a race fix both ways.** A test for a race makes the race certain: stop a process with `SIGSTOP` at the right moment, or use the fake worker or the process probe. Run it many times without the fix, where it must fail every time, and with it, where it must pass every time. A test that passes without the fix doesn't test it.
+- **Make the next failure explain itself.** A check that depends on what `kool_spin` did captures its log (`CAPTURE(contents(session.kool_spin_log()))`), so a failure in CI shows why.
+- **No commas in test names.** Catch2 reads a comma in a test spec as "or", so running a test by such a name runs other tests instead, and can pass without running it.
+
+**When a test fails in CI:** rerun only the failed job first. Then find the cause from the job's log (see **Tips**), even if the rerun passed, and fix it in a pull request of its own.
+
 ## Running a loop
 
 ### Prerequisites

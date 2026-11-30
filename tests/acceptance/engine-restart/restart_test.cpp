@@ -93,27 +93,6 @@ double mean(const std::vector<float>& samples) {
            static_cast<double>(samples.size());
 }
 
-/// The number of descriptors process `pid` has open, or nothing where /proc
-/// isn't there.
-std::optional<std::size_t> open_descriptors(pid_t pid) {
-#ifdef __linux__
-    std::error_code error;
-    std::size_t count = 0;
-    for (const auto& entry :
-         std::filesystem::directory_iterator{"/proc/" + std::to_string(pid) + "/fd", error}) {
-        static_cast<void>(entry);
-        ++count;
-    }
-    if (error) {
-        return std::nullopt;
-    }
-    return count;
-#else
-    static_cast<void>(pid);
-    return std::nullopt;
-#endif
-}
-
 } // namespace
 
 TEST_CASE("Restart: kill -9 resumes at the right position", "[restart]") {
@@ -306,8 +285,8 @@ TEST_CASE("Restart: killed with a load in flight", "[restart]") {
     // Its DecodeEnded.
     const std::optional<Received> decoded = ks::processes::test::receive(client->connection);
     REQUIRE(decoded.has_value());
-    std::this_thread::sleep_for(Milliseconds{500});
-    const std::optional<std::size_t> descriptors_before = open_descriptors(supervisor_pid);
+    // Its worker's descriptors close once it has ended.
+    const std::optional<std::size_t> descriptors_before = steady_descriptors(supervisor_pid);
 
     // The engine can't answer the LoadTrack: it's stopped, then killed.
     const std::uint32_t id = client->next_request++;
@@ -685,17 +664,9 @@ TEST_CASE("Restart: descriptors and processes don't leak", "[restart]") {
     // Its DecodeEnded.
     const std::optional<Received> decoded = ks::processes::test::receive(p.client.connection);
     REQUIRE(ks::processes::test::is<msg::DecodeEnded>(decoded, 0));
-    // The decode worker's descriptors close when the track has been decoded:
-    // the baseline is taken once the count stands still.
-    std::optional<std::size_t> before;
-    REQUIRE(eventually(
-        [&] {
-            const auto first = open_descriptors(supervisor);
-            std::this_thread::sleep_for(Milliseconds{500});
-            before = open_descriptors(supervisor);
-            return first && first == before;
-        },
-        Milliseconds{30'000}));
+    // The decode worker's descriptors close when the track has been decoded.
+    const std::optional<std::size_t> before = steady_descriptors(supervisor);
+    REQUIRE(before.has_value());
 
     std::vector<pid_t> dead{first_engine};
     for (std::uint64_t kill = 1; kill <= 2; ++kill) {

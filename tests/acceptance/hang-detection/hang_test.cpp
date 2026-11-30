@@ -96,24 +96,6 @@ double mean(const std::vector<float>& samples) {
            static_cast<double>(samples.size());
 }
 
-#ifdef __linux__
-/// The number of descriptors process `pid` has open, or nothing if /proc/<pid>/fd
-/// can't be read. Only the Linux-only descriptor test uses it.
-std::optional<std::size_t> open_descriptors(pid_t pid) {
-    std::error_code error;
-    std::size_t count = 0;
-    for (const auto& entry :
-         std::filesystem::directory_iterator{"/proc/" + std::to_string(pid) + "/fd", error}) {
-        static_cast<void>(entry);
-        ++count;
-    }
-    if (error) {
-        return std::nullopt;
-    }
-    return count;
-}
-#endif
-
 /// How many lines of the supervisor's log contain `phrase`, at any level.
 std::size_t log_count(const Session& session, std::string_view phrase) {
     std::size_t count = 0;
@@ -589,17 +571,9 @@ TEST_CASE("Hang: descriptors and processes don't leak", "[hang]") {
     // Its DecodeEnded.
     const std::optional<Received> decoded = ks::processes::test::receive(p.client.connection);
     REQUIRE(ks::processes::test::is<msg::DecodeEnded>(decoded, 0));
-    // The decode worker's descriptors close when the track has been decoded:
-    // the baseline is taken once the count stands still.
-    std::optional<std::size_t> before;
-    REQUIRE(eventually(
-        [&] {
-            const auto first = open_descriptors(supervisor);
-            std::this_thread::sleep_for(Milliseconds{500});
-            before = open_descriptors(supervisor);
-            return first && first == before;
-        },
-        Milliseconds{30'000}));
+    // The decode worker's descriptors close when the track has been decoded.
+    const std::optional<std::size_t> before = steady_descriptors(supervisor);
+    REQUIRE(before.has_value());
 
     std::vector<pid_t> dead{p.session.engine()};
     for (std::uint64_t hang = 1; hang <= 2; ++hang) {

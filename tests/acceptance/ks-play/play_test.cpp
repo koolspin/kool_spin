@@ -339,7 +339,10 @@ TEST_CASE("ks-play: errors from kool_spin", "[play]") {
             send_load(holder, static_cast<std::uint32_t>(i),
                       write_fake(dir, "hang" + std::to_string(i), {.probe_hang = true})));
     }
-    std::this_thread::sleep_for(Milliseconds{500});
+    // ks-play's load comes on a connection of its own: it waits until the
+    // supervisor has started the four.
+    REQUIRE(eventually(
+        [&] { return ks::track_loading::test::worker_pids(session.kool_spin_log()).size() == 4; }));
     const Finished fifth = run_play(
         dir, {"load", "0", write_fake(dir, "fifth", {.estimate = 10, .frames = 10}).string()});
     CHECK(fifth.status == 1);

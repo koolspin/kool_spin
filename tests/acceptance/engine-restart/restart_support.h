@@ -242,6 +242,44 @@ inline std::pair<pid_t, Clock::time_point> kill_engine(const Session& session) {
     return {pid, when};
 }
 
+/// The number of descriptors process `pid` has open, or nothing where /proc
+/// isn't there, or /proc/<pid>/fd can't be read.
+[[nodiscard]] inline std::optional<std::size_t> open_descriptors(pid_t pid) {
+#ifdef __linux__
+    std::error_code error;
+    std::size_t count = 0;
+    for (const auto& entry :
+         std::filesystem::directory_iterator{"/proc/" + std::to_string(pid) + "/fd", error}) {
+        static_cast<void>(entry);
+        ++count;
+    }
+    if (error) {
+        return std::nullopt;
+    }
+    return count;
+#else
+    static_cast<void>(pid);
+    return std::nullopt;
+#endif
+}
+
+/// open_descriptors(pid) once it stands still: the same twice, 500 ms apart,
+/// within 30 s; nothing if it doesn't, or can't be read. A baseline taken
+/// with a single look can catch descriptors that are about to close, such
+/// as those of a decode worker that has just finished.
+[[nodiscard]] inline std::optional<std::size_t> steady_descriptors(pid_t pid) {
+    std::optional<std::size_t> count;
+    const bool steady = eventually(
+        [&] {
+            const std::optional<std::size_t> first = open_descriptors(pid);
+            std::this_thread::sleep_for(Milliseconds{500});
+            count = open_descriptors(pid);
+            return first && first == count;
+        },
+        Milliseconds{30'000});
+    return steady ? count : std::nullopt;
+}
+
 // ---- The engine's state, deck by deck ---------------------------------------------------
 
 /// An engine-state segment, mapped read-only: decks, mixer, status.
