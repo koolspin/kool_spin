@@ -523,7 +523,7 @@ TEST_CASE("Worker: messages out of turn", "[worker]") {
     }
 }
 
-TEST_CASE("Worker: stopping", "[worker]") {
+TEST_CASE("Worker: stopping", "[worker][wall-clock]") {
     SECTION("SIGTERM while it waits for a Probe") {
         const std::vector<milliseconds::rep> times = stop_times([] {
             const std::unique_ptr<Worker> worker = start_worker();

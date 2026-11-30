@@ -293,7 +293,7 @@ TEST_CASE("Render core: the graph hears about each rendered block", "[state][ren
     REQUIRE(core.blocks_rendered() == rendered);
 }
 
-TEST_CASE("Render core: load and late blocks", "[state][render-core]") {
+TEST_CASE("Render core: load and late blocks", "[state][render-core][wall-clock]") {
     // A shared machine can preempt the test in the middle of a fast block
     // and make it late for real. Then the run stops, and the test starts
     // again with a new core, up to kTries runs in all. Every other check

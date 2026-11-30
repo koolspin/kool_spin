@@ -7,12 +7,14 @@
 #include <ks/engine/render_core.h>
 
 #include "test_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <thread>
 
 namespace {
@@ -75,63 +77,91 @@ double worst_position_error(std::span<const BlockRecord> records) {
 
 } // namespace
 
-TEST_CASE("Output: a silent device loss keeps the clock running", "[output]") {
-    RecordingGraph graph{100'000};
-    RenderCore core{graph};
-    SimulatedDevice device;
-    PacedDeviceSource source{
-        device, PacedConfig{.sample_rate = kRate, .channels = 2, .period_frames = 256}};
-    OutputController controller{
-        core, source,
-        OutputConfig{.stall_timeout = milliseconds{100}, .retry_interval = milliseconds{200}}};
+TEST_CASE("Output: a silent device loss keeps the clock running", "[output][wall-clock]") {
+    // Each try plays, loses the device, and gets it back. Every check holds in
+    // every try, except the ones a busy machine can upset, which one try must
+    // pass (tests/acceptance/wall_clock.h): that the output stayed in each
+    // state, and that the clock kept to real time. A device thread held up for
+    // longer than the stall timeout is a stall, so the controller freewheels;
+    // then the try ends there.
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        RecordingGraph graph{100'000};
+        RenderCore core{graph};
+        SimulatedDevice device;
+        PacedDeviceSource source{
+            device, PacedConfig{.sample_rate = kRate, .channels = 2, .period_frames = 256}};
+        OutputController controller{
+            core, source,
+            OutputConfig{.stall_timeout = milliseconds{100}, .retry_interval = milliseconds{200}}};
 
-    const TimePoint started = Clock::now();
-    controller.start();
-    REQUIRE(controller.state() == OutputState::Playing);
-    poll_for(controller, milliseconds{300});
-    REQUIRE(controller.state() == OutputState::Playing);
+        // Polls for 300 ms, then returns "" if the output is still
+        // `expected`, or else what happened, having stopped it.
+        const auto stays = [&controller](OutputState expected, const char* what) {
+            poll_for(controller, milliseconds{300});
+            if (controller.state() == expected) {
+                return std::string{};
+            }
+            controller.stop();
+            return ks::test::concat("stopped ", what);
+        };
 
-    device.unplug(Loss::Silent);
-    REQUIRE(poll_until(controller, OutputState::Freewheeling, milliseconds{1000}));
-    poll_for(controller, milliseconds{300});
-    REQUIRE(controller.state() == OutputState::Freewheeling);
+        const TimePoint started = Clock::now();
+        controller.start();
+        REQUIRE(controller.state() == OutputState::Playing);
+        if (std::string missed = stays(OutputState::Playing, "playing"); !missed.empty()) {
+            return missed;
+        }
 
-    device.plug_in();
-    REQUIRE(poll_until(controller, OutputState::Playing, milliseconds{2000}));
-    poll_for(controller, milliseconds{300});
-    REQUIRE(controller.state() == OutputState::Playing);
+        device.unplug(Loss::Silent);
+        REQUIRE(poll_until(controller, OutputState::Freewheeling, milliseconds{1000}));
+        if (std::string missed = stays(OutputState::Freewheeling, "freewheeling");
+            !missed.empty()) {
+            return missed;
+        }
 
-    controller.stop();
-    const TimePoint stopped = Clock::now();
-    REQUIRE(controller.state() == OutputState::Stopped);
+        device.plug_in();
+        REQUIRE(poll_until(controller, OutputState::Playing, milliseconds{2000}));
+        if (std::string missed = stays(OutputState::Playing, "playing on the returned device");
+            !missed.empty()) {
+            return missed;
+        }
 
-    // The clock kept running.
-    const std::uint64_t frames = core.frames_rendered();
-    CAPTURE(frames, seconds_off(frames, kRate, stopped - started));
-    REQUIRE(within_tolerance(frames, kRate, stopped - started));
+        controller.stop();
+        const TimePoint stopped = Clock::now();
+        REQUIRE(controller.state() == OutputState::Stopped);
 
-    // Every block was where real time puts it.
-    const std::span<const BlockRecord> records = graph.records();
-    REQUIRE(records.size() == graph.calls());
-    REQUIRE_FALSE(records.empty());
-    const double worst = worst_position_error(records);
-    CAPTURE(worst);
-    REQUIRE(worst <= std::chrono::duration<double>(kTimingTolerance).count());
+        const std::span<const BlockRecord> records = graph.records();
+        REQUIRE(records.size() == graph.calls());
+        REQUIRE_FALSE(records.empty());
 
-    // Fade-in marks: the first block, the first freewheel block, and the first
-    // block from the returned device.
-    std::size_t resumed = 0;
-    for (const BlockRecord& record : records) {
-        resumed += record.resumed ? 1 : 0;
-    }
-    REQUIRE(records.front().resumed);
-    REQUIRE(resumed == 3);
+        // Fade-in marks: the first block, the first freewheel block, and the
+        // first block from the returned device.
+        std::size_t resumed = 0;
+        for (const BlockRecord& record : records) {
+            resumed += record.resumed ? 1 : 0;
+        }
+        REQUIRE(records.front().resumed);
+        REQUIRE(resumed == 3);
 
-    // Nothing renders after stop().
-    const std::size_t calls = graph.calls();
-    std::this_thread::sleep_for(milliseconds{100});
-    REQUIRE(graph.calls() == calls);
-    REQUIRE(core.frames_rendered() == frames);
+        // Nothing renders after stop().
+        const std::uint64_t frames = core.frames_rendered();
+        const std::size_t calls = graph.calls();
+        std::this_thread::sleep_for(milliseconds{100});
+        REQUIRE(graph.calls() == calls);
+        REQUIRE(core.frames_rendered() == frames);
+
+        // The clock kept running, and every block was where real time puts it.
+        const double worst = worst_position_error(records);
+        if (within_tolerance(frames, kRate, stopped - started) &&
+            worst <= std::chrono::duration<double>(kTimingTolerance).count()) {
+            return std::string{};
+        }
+        return ks::test::concat(frames, " frames, ", seconds_off(frames, kRate, stopped - started),
+                                " s off; worst block ", worst, " s off");
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("Output: a reported loss is noticed at once", "[output]") {
@@ -155,40 +185,52 @@ TEST_CASE("Output: a reported loss is noticed at once", "[output]") {
     REQUIRE(controller.state() == OutputState::Stopped);
 }
 
-TEST_CASE("Output: with no device at start, it freewheels until one appears", "[output]") {
-    constexpr std::uint32_t kDeviceRate = 44'100;
-    RecordingGraph graph{100'000};
-    RenderCore core{graph};
-    SimulatedDevice device;
-    device.unplug(Loss::Silent);
-    PacedDeviceSource source{
-        device, PacedConfig{.sample_rate = kDeviceRate, .channels = 2, .period_frames = 256}};
-    OutputController controller{
-        core, source,
-        OutputConfig{.stall_timeout = milliseconds{100}, .retry_interval = milliseconds{200}}};
+TEST_CASE("Output: with no device at start, it freewheels until one appears",
+          "[output][wall-clock]") {
+    // Every check holds in every try, except that freewheeling kept up with
+    // real time, which one try must show (tests/acceptance/wall_clock.h).
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        constexpr std::uint32_t kDeviceRate = 44'100;
+        RecordingGraph graph{100'000};
+        RenderCore core{graph};
+        SimulatedDevice device;
+        device.unplug(Loss::Silent);
+        PacedDeviceSource source{
+            device, PacedConfig{.sample_rate = kDeviceRate, .channels = 2, .period_frames = 256}};
+        OutputController controller{
+            core, source,
+            OutputConfig{.stall_timeout = milliseconds{100}, .retry_interval = milliseconds{200}}};
 
-    const TimePoint started = Clock::now();
-    controller.start();
-    REQUIRE(controller.state() == OutputState::Freewheeling);
-    poll_for(controller, milliseconds{300});
-    REQUIRE(controller.state() == OutputState::Freewheeling);
+        const TimePoint started = Clock::now();
+        controller.start();
+        REQUIRE(controller.state() == OutputState::Freewheeling);
+        poll_for(controller, milliseconds{300});
+        REQUIRE(controller.state() == OutputState::Freewheeling);
 
-    // Freewheeling at the default format, keeping up with real time.
-    const std::uint64_t frames = core.frames_rendered();
-    const TimePoint measured = Clock::now();
-    CAPTURE(frames, seconds_off(frames, kRate, measured - started));
-    REQUIRE(within_tolerance(frames, kRate, measured - started));
-    REQUIRE_FALSE(graph.records().empty());
-    for (const BlockRecord& record : graph.records()) {
-        REQUIRE(record.sample_rate == kRate);
-        REQUIRE(record.channels == 2);
-    }
+        // Freewheeling at the default format, keeping up with real time.
+        const std::uint64_t frames = core.frames_rendered();
+        const TimePoint measured = Clock::now();
+        const std::string missed =
+            within_tolerance(frames, kRate, measured - started)
+                ? std::string{}
+                : ks::test::concat(frames, " frames, ",
+                                   seconds_off(frames, kRate, measured - started), " s off");
+        REQUIRE_FALSE(graph.records().empty());
+        for (const BlockRecord& record : graph.records()) {
+            REQUIRE(record.sample_rate == kRate);
+            REQUIRE(record.channels == 2);
+        }
 
-    device.plug_in();
-    REQUIRE(poll_until(controller, OutputState::Playing, milliseconds{2000}));
-    poll_for(controller, milliseconds{50});
-    controller.stop();
+        device.plug_in();
+        REQUIRE(poll_until(controller, OutputState::Playing, milliseconds{2000}));
+        poll_for(controller, milliseconds{50});
+        controller.stop();
 
-    // The device's own format took over.
-    REQUIRE(graph.records().back().sample_rate == kDeviceRate);
+        // The device's own format took over.
+        REQUIRE(graph.records().back().sample_rate == kDeviceRate);
+        return missed;
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }

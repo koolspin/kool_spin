@@ -8,6 +8,11 @@
 
 set_property(DIRECTORY PROPERTY LABELS acceptance)
 
+# Tests whose checks depend on keeping up with real time are tagged
+# [wall-clock] (a Catch2 tag becomes a CTest label) and use wall_clock.h,
+# which every test here can include.
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+
 # ks_acceptance_test(<name> EXIT <code> [EXPECT <pattern>...] COMMAND <command> [<arg>...])
 #
 # Runs <command> and checks its exit code and output with expect.sh. <code> may

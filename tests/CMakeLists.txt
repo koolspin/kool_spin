@@ -9,8 +9,10 @@ function(ks_add_test name)
     add_executable(${name} ${arg_SOURCES})
     target_link_libraries(${name} PRIVATE ${arg_LIBRARIES} ks::warnings Catch2::Catch2WithMain)
     # Discover test cases when CTest runs, not at build time, so a sanitizer
-    # report shows up as a failing test rather than a broken build.
-    catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    # report shows up as a failing test rather than a broken build. Each
+    # test's tags become its CTest labels, so `ctest -L wall-clock` runs the
+    # tests tagged [wall-clock].
+    catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS)
 endfunction()
 
 ks_add_test(ks_core_tests
@@ -68,8 +70,10 @@ ks_add_test(ks_harness_tests
         harness/signals_test.cpp
         harness/tracks_test.cpp
     LIBRARIES ks::harness)
-# The harness's private headers, such as script_lexer.h.
-target_include_directories(ks_harness_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/apps/harness)
+# The harness's private headers, such as script_lexer.h, and wall_clock.h for
+# the device-mode test.
+target_include_directories(ks_harness_tests
+    PRIVATE ${PROJECT_SOURCE_DIR}/src/apps/harness ${PROJECT_SOURCE_DIR}/tests/acceptance)
 
 ks_add_test(ks_ipc_tests
     SOURCES

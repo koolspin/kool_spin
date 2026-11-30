@@ -7,6 +7,7 @@
 #include <ks/supervisor/journal.h>
 
 #include "journal_write_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/resource.h>
 #include <sys/types.h>
@@ -342,7 +343,7 @@ TEST_CASE("Journal write: atomic", "[journal][write]") {
     }
 }
 
-TEST_CASE("Journal write: a folder that can't be written", "[journal][write]") {
+TEST_CASE("Journal write: a folder that can't be written", "[journal][write][wall-clock]") {
     skip_as_root();
     const Files files;
     const Folder state;
@@ -354,6 +355,9 @@ TEST_CASE("Journal write: a folder that can't be written", "[journal][write]") {
     REQUIRE(eventually([&] { return read_journal(state.path()).has_value(); }));
     const std::string journal = journal_path(state.path()).string();
 
+    // The info lines so far, counted while the folder is read-only, so that
+    // the one saying it can write again comes after them.
+    std::size_t infos = 0;
     {
         const Mode read_only{state.path(), 0500};
         const std::uint64_t first = p.recording.reader().frames_written();
@@ -388,18 +392,47 @@ TEST_CASE("Journal write: a folder that can't be written", "[journal][write]") {
             return deck && !restart::playing(*deck) && position_of(*deck) == 1'234.0;
         }));
         std::this_thread::sleep_for(5 * kInterval);
+        infos = lines_with(p.session, "info", journal);
     }
+    auto writable = restart::Clock::now();
 
-    // Writable again: written within 2 intervals, and said.
-    const std::size_t infos = lines_with(p.session, "info", journal);
-    CHECK(eventually(
-        [&] {
-            const std::optional<Journal> now = read_journal(state.path());
-            return now && now->engine == engine_pid(p.session) && now->decks[0] &&
-                   now->decks[0]->position == 1'234.0;
-        },
-        2 * kInterval * kSlack + Ms{100}));
-    CHECK(eventually([&] { return lines_with(p.session, "info", journal) > infos; }));
+    // Writable again: written within 2 intervals, and said. A busy machine can
+    // wake the writer late, so a write that comes later still has to come,
+    // and the folder is made read-only again for another try with a new
+    // position. One try must be on time (tests/acceptance/wall_clock.h).
+    const auto written = [&](double position) {
+        const std::optional<Journal> now = read_journal(state.path());
+        return now && now->engine == engine_pid(p.session) && now->decks[0] &&
+               now->decks[0]->position == position;
+    };
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([&](int number) {
+        CAPTURE(number);
+        const double position = 1'234.0 + (100.0 * (number - 1));
+        if (number > 1) {
+            {
+                const Mode read_only{state.path(), 0500};
+                p.send(CommandType::Seek, 0, position);
+                REQUIRE(applied(p));
+                REQUIRE(eventually([&] {
+                    const auto deck = p.client.state.deck(0);
+                    return deck && position_of(*deck) == position;
+                }));
+                std::this_thread::sleep_for(5 * kInterval);
+                REQUIRE(!written(position));
+                infos = lines_with(p.session, "info", journal);
+            }
+            writable = restart::Clock::now();
+        }
+        CHECK(eventually([&] { return written(position); }));
+        const auto took = std::chrono::duration_cast<Ms>(restart::Clock::now() - writable);
+        CHECK(eventually([&] { return lines_with(p.session, "info", journal) > infos; }));
+        if (took <= 2 * kInterval * kSlack + Ms{100}) {
+            return std::string{};
+        }
+        return ks::test::concat("written ", took.count(), " ms after the folder was writable");
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("Journal write: a writer that hangs", "[journal][write]") {

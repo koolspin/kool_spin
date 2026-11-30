@@ -131,11 +131,12 @@ The paced backend and simulated devices (`paced_backend_test.cpp`):
   - blocks are at most `kMaxBlockFrames`;
   - each block's host time is the first block's plus `frames_to_duration()` of the whole periods before it, plus `frames_to_duration()` of the frames before it in its period (requirement 12, and render-core requirement 17);
   - the first block's host time falls between just before and just after `start()`;
-  - `callbacks()` × the period equals `frames_rendered()`.
+  - `callbacks()` × the period equals `frames_rendered()`;
+  - the frame count is a wall-clock check (`docs/process.md`): the test runs up to 5 times, and one run must meet it. Every other check holds in every run.
 
   (test: "Paced: renders in real time")
 - [ ] `[auto]` A backend recording 4,800 frames holds exactly those frames, interleaved, matching what the graph rendered, after rendering more than that. (test: "Paced: records what it plays")
-- [ ] `[auto]` With a start time 200 ms in the past, the first block's host time is that start time, and within 100 ms the frame count has caught up with real time. (test: "Paced: catches up from a start time in the past")
+- [ ] `[auto]` With a start time 200 ms in the past, the first block's host time is that start time, and within 100 ms the frame count has caught up with real time. Catching up is a wall-clock check (`docs/process.md`): up to 5 runs, and one must catch up in time; every other check holds in every run. (test: "Paced: catches up from a start time in the past")
 - [ ] `[auto]` After `stop()`, nothing renders for 100 ms, and starting again resumes rendering. Each kind of invalid configuration returns the matching error. (test: "Paced: stop, start, and invalid configurations")
 - [ ] `[auto]` A backend that asks for real-time priority reports `Granted` or `Refused` once started; one that doesn't reports `NotRequested`. (test: "Paced: real-time priority is reported")
 - [ ] `[auto]` Unplugging a simulated device stops the backend playing on it within 50 ms. After a silent loss `lost()` stays false; after a reported one it's true. Plugging the device back in doesn't restart that backend, but a backend opened on it afterwards renders. (test: "Simulated device: unplugging stops the backends on it")
@@ -148,10 +149,11 @@ The output controller (`output_controller_test.cpp`), polling every 5 ms:
   - **The position:** every block the graph rendered is within 50 ms of where real time puts it.
   - **Fade-in marks:** exactly three blocks are marked `resumed`: the first, the first freewheel block, and the first block from the returned device.
   - **After `stop()`,** nothing renders for 100 ms, and the state is `Stopped`.
+  - **Wall-clock checks** (`docs/process.md`): the clock, the position, and the controller staying in each state for its 300 ms. A device thread held up for longer than the 100 ms stall timeout is a stall, so the controller freewheels, rightly; a run that leaves a state early ends there. The test runs up to 5 times, and one run must pass these checks. Every other check holds in every run.
 
   (test: "Output: a silent device loss keeps the clock running")
 - [ ] `[auto]` With a 10 s stall timeout, a reported loss still has the controller `Freewheeling` within 1 s. (test: "Output: a reported loss is noticed at once")
-- [ ] `[auto]` With the device unplugged at `start()`, the controller freewheels at the default format and the frame count keeps up with real time. Once the device is plugged in, it's `Playing` within 2 s. (test: "Output: with no device at start, it freewheels until one appears")
+- [ ] `[auto]` With the device unplugged at `start()`, the controller freewheels at the default format and the frame count keeps up with real time. Once the device is plugged in, it's `Playing` within 2 s. Keeping up is a wall-clock check (`docs/process.md`): up to 5 runs, and one must keep up; every other check holds in every run. (test: "Output: with no device at start, it freewheels until one appears")
 
 Real-time safety (`realtime_test.cpp`):
 

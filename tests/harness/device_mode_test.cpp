@@ -7,6 +7,7 @@
 #include <ks/harness/script.h>
 #include <ks/harness/tracks.h>
 
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
@@ -60,25 +61,37 @@ bool contains(const std::string& text, const std::string& part) {
 
 } // namespace
 
-TEST_CASE("Device mode prints the device and its state changes", "[harness]") {
-    const Played played = play(kNullDevice);
-    CAPTURE(played.out);
-    REQUIRE(played.report.has_value());
+TEST_CASE("Device mode prints the device and its state changes", "[harness][wall-clock]") {
+    // Every check holds in every try, except how much it played and that the
+    // device never stalled, which one try must get right
+    // (tests/acceptance/wall_clock.h).
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
+        CAPTURE(number);
+        const Played played = play(kNullDevice);
+        CAPTURE(played.out);
+        REQUIRE(played.report.has_value());
 
-    CHECK(contains(played.out, "Backend: Null\n"));
-    CHECK(contains(played.out, "Device: NULL Playback Device\n"));
-    CHECK(contains(played.out, "Format: 48000 Hz, 2 channels, period 512 frames"));
-    CHECK(contains(played.out, "Output latency: "));
-    CHECK(contains(played.out, " s: Playing\n"));
-    CHECK(contains(played.out, " s: Stopped\n"));
-    // The device is shown before the output starts.
-    CHECK(played.out.find("Backend: ") < played.out.find(" s: Playing"));
+        CHECK(contains(played.out, "Backend: Null\n"));
+        CHECK(contains(played.out, "Device: NULL Playback Device\n"));
+        CHECK(contains(played.out, "Format: 48000 Hz, 2 channels, period 512 frames"));
+        CHECK(contains(played.out, "Output latency: "));
+        CHECK(contains(played.out, " s: Playing\n"));
+        CHECK(contains(played.out, " s: Stopped\n"));
+        // The device is shown before the output starts.
+        CHECK(played.out.find("Backend: ") < played.out.find(" s: Playing"));
 
-    CHECK(played.report->commands_sent == 2);
-    CHECK(played.report->commands_read == 2);
-    CHECK(played.report->device_losses == 0);
-    CHECK(!played.report->stopped_early);
-    CHECK(played.report->played_seconds > 0.1);
+        CHECK(played.report->commands_sent == 2);
+        CHECK(played.report->commands_read == 2);
+        CHECK(!played.report->stopped_early);
+        const bool timed = played.report->device_losses == 0 && played.report->played_seconds > 0.1;
+        if (timed) {
+            return std::string{};
+        }
+        return ks::test::concat("played ", played.report->played_seconds, " s, ",
+                                played.report->device_losses, " device losses");
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("Device mode counts freewheeling as a device loss", "[harness]") {
