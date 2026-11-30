@@ -21,6 +21,12 @@ namespace ks::ipc {
 /// The supervisor's socket file, in the runtime directory.
 inline constexpr std::string_view kSupervisorSocketName = "supervisor.sock";
 
+/// Where Listener::open() binds the socket, in the runtime directory, before
+/// it's ready to accept and is renamed to kSupervisorSocketName. No longer
+/// than that name, so that it fits wherever that does.
+inline constexpr std::string_view kSupervisorSocketTempName = "supervisor.new";
+static_assert(kSupervisorSocketTempName.size() <= kSupervisorSocketName.size());
+
 /// `<runtime_dir>/supervisor.sock`.
 [[nodiscard]] std::filesystem::path
 supervisor_socket_path(const std::filesystem::path& runtime_dir);
@@ -30,9 +36,11 @@ supervisor_socket_path(const std::filesystem::path& runtime_dir);
 class Listener {
 public:
     /// Listens at supervisor_socket_path(runtime_dir), with a non-blocking,
-    /// close-on-exec socket, and sets the file's mode to 0600. Replaces a
-    /// socket file already at the path; refuses anything else there (EEXIST),
-    /// and a path too long for sockaddr_un (ENAMETOOLONG).
+    /// close-on-exec socket, and sets the file's mode to 0600. The socket is
+    /// bound at kSupervisorSocketTempName and renamed once it listens, so a
+    /// client that connects as soon as the file appears is accepted.
+    /// Replaces a socket file already at either path; refuses anything else
+    /// there (EEXIST), and a path too long for sockaddr_un (ENAMETOOLONG).
     ///
     /// @pre The caller holds the supervisor's lock file, so no live supervisor
     /// owns a socket file this replaces.

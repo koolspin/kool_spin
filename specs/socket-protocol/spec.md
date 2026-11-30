@@ -88,7 +88,7 @@ Give kool_spin's processes their control channel: length-prefixed binary message
 15. **Its path is `<runtime dir>/supervisor.sock`.** A path longer than `sockaddr_un` holds (104 bytes on macOS, 108 on Linux, including the final NUL) is refused with `ENAMETOOLONG`.
 16. **`Listener::open(runtime_dir)`:**
     - if a socket file is already at the path, it unlinks it: a supervisor that died left it there. Anything else at the path, such as a regular file or a symbolic link, is refused and left alone;
-    - it binds, sets the file's mode to 0600, and listens, with a non-blocking, close-on-exec socket.
+    - it binds at `supervisor.new` in the same directory (a socket file there is unlinked first, and anything else refused, as at the path), sets the file's mode to 0600, and listens, with a non-blocking, close-on-exec socket. Only then does it rename the file to `supervisor.sock`, so that a client that connects as soon as the file appears is never refused, nor finds another mode.
 
     The caller must hold the supervisor's lock file (step 3), so that no live supervisor owns a socket it replaces. Destroying the `Listener` closes the socket and unlinks the file.
 17. **`Listener::accept(expected_uid)`** accepts one pending connection, and returns its socket: non-blocking, close-on-exec, and never raising `SIGPIPE`. With no connection pending, it returns "nothing pending". A peer whose user ID isn't `expected_uid` is closed at once and reported with `permission_denied`. The supervisor passes its own effective user ID.
@@ -153,6 +153,7 @@ The supervisor's socket (`listener_test.cpp`):
 - [ ] `[auto]` **Connecting:** two clients connect with `connect_to_supervisor()`, the listener accepts both, and each side sends a `Ping` and gets a `Pong` with the same request ID. The socket file has mode 0600, and it's gone once the `Listener` is destroyed. `accept()` with nothing pending returns "nothing pending". (test: "Supervisor socket: clients connect")
 - [ ] `[auto]` **User IDs:** `accept()` with an `expected_uid` other than the process's own refuses the connection with `permission_denied`, and the client finds it closed. `connect_to_supervisor()` with another `expected_uid` refuses the listener. `peer_user_id()` gives the process's own user ID at both ends of an accepted connection. (test: "Supervisor socket: user IDs are checked")
 - [ ] `[auto]` **The path:** a socket file left behind (bound, then closed without being unlinked) is replaced. A regular file, and a symbolic link to a socket, at the path are refused and left unchanged. A runtime directory whose socket path doesn't fit `sockaddr_un` is refused with `ENAMETOOLONG`. (test: "Supervisor socket: what's at the path")
+- [ ] `[auto]` **Ready once it appears:** a thread that connects as soon as a socket file appears at the path, while the listener is opened and destroyed 500 times, is never refused, and never finds the file with a mode other than 0600. (test: "Supervisor socket: ready once it appears")
 
 Messages (`messages_test.cpp`):
 
