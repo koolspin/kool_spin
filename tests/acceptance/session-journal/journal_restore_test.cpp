@@ -8,6 +8,7 @@
 #include <ks/supervisor/journal.h>
 
 #include "journal_write_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/types.h>
 #include <unistd.h>
@@ -132,21 +133,33 @@ std::optional<ks::ipc::DeckState> deck_block(const restart::State& state, std::s
     return block;
 }
 
-/// Checks that deck `deck` holds `entry`'s track, paused, within `tolerance`
-/// frames of its position, with its rate and cue point.
-void check_restored(const restart::State& state, std::size_t deck, const JournalEntry& entry,
-                    double tolerance = 0.0) {
+/// Checks that deck `deck` holds `entry`'s track, paused, with its rate and cue
+/// point. Returns "" if it's within `tolerance` frames of `entry`'s position,
+/// or else where it is.
+std::string restored_within(const restart::State& state, std::size_t deck,
+                            const JournalEntry& entry, double tolerance) {
     CAPTURE(deck, entry.path);
     const ks::ipc::DeckState block = restart::require(deck_block(state, deck));
     CHECK(restart::loaded(block));
     CHECK_FALSE(restart::playing(block));
     CHECK(block.track_id != 0);
     CHECK(block.track_sample_rate == entry.sample_rate);
-    const double position = restart::real_of(block.position);
-    CAPTURE(position, entry.position);
-    CHECK(std::abs(position - entry.position) <= tolerance);
     CHECK(restart::real_of(block.rate) == entry.rate);
     CHECK(restart::real_of(block.cue) == entry.cue);
+    const double position = restart::real_of(block.position);
+    if (std::abs(position - entry.position) <= tolerance) {
+        return {};
+    }
+    return ks::test::concat("deck ", deck + 1, " restored at ", position, ", not ", entry.position,
+                            "; ");
+}
+
+/// The same, and checks that its position is within `tolerance` frames.
+void check_restored(const restart::State& state, std::size_t deck, const JournalEntry& entry,
+                    double tolerance = 0.0) {
+    const std::string missed = restored_within(state, deck, entry, tolerance);
+    CAPTURE(missed);
+    CHECK(missed.empty());
 }
 
 /// Checks that deck `deck` is empty.
@@ -595,15 +608,26 @@ TEST_CASE("Journal restore: --new-session", "[journal][restore]") {
     CHECK(lines_with(launch.session, "info", "restoring") == 0);
 }
 
-TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore]") {
-    const Files files;
-    const Folder state;
-    const std::string boot = restart::require(machine_boot_id());
-    const fs::path a = restart::write_sine(files.path(), "a.wav", 120);
-    const fs::path b = restart::write_sine(files.path(), "b.wav", 120);
-    const fs::path c = restart::write_sine(files.path(), "c.wav", 60);
-    auto orphan = restart::start_playing(a, journaled(state.path(), kInterval));
-    Playing& p = *orphan;
+namespace {
+
+/// An orphan 2 s after its kool_spin was killed, with deck 1 playing at rate
+/// 0.9, deck 2 playing in reverse from 2 s, and deck 3 paused at 5 s.
+struct Orphan {
+    Files files;
+    Folder state;
+    std::unique_ptr<Playing> playing;
+    pid_t engine = 0;
+    /// The journal as kool_spin was killed.
+    Journal journal;
+};
+
+std::unique_ptr<Orphan> orphaned(const std::string& boot) {
+    auto orphan = std::make_unique<Orphan>();
+    const fs::path a = restart::write_sine(orphan->files.path(), "a.wav", 120);
+    const fs::path b = restart::write_sine(orphan->files.path(), "b.wav", 120);
+    const fs::path c = restart::write_sine(orphan->files.path(), "c.wav", 60);
+    orphan->playing = restart::start_playing(a, journaled(orphan->state.path(), kInterval));
+    Playing& p = *orphan->playing;
     REQUIRE(restart::is_loaded(restart::load(p.client, 1, b)));
     REQUIRE(restart::is_loaded(restart::load(p.client, 2, c)));
     p.send(CommandType::SetRate, 0, 0.9);
@@ -618,59 +642,85 @@ TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore]
     p.play(0);
     p.play(1);
     REQUIRE(applied(p));
-    const pid_t engine = p.session.engine();
-    REQUIRE(journal_from(state.path(), p.session, [&](const Journal& j) {
+    orphan->engine = p.session.engine();
+    REQUIRE(journal_from(orphan->state.path(), p.session, [&](const Journal& j) {
                 return j.decks[0] && j.decks[0]->playing && j.decks[1] && j.decks[1]->playing &&
                        j.decks[1]->rate == -1.0 && j.decks[2] &&
                        j.decks[2]->position == 5.0 * restart::kRate && j.boot == boot;
             }).has_value());
     p.session.process().signal(SIGKILL);
     REQUIRE(p.session.process().wait() == 128 + SIGKILL);
-    const Journal journal = restart::require(read_journal(state.path()));
-    CAPTURE(ks::supervisor::format(journal));
-    REQUIRE(journal.engine == engine);
+    orphan->journal = restart::require(read_journal(orphan->state.path()));
+    REQUIRE(orphan->journal.engine == orphan->engine);
     std::this_thread::sleep_for(Ms{2'000});
-    REQUIRE(!ended(engine));
+    REQUIRE(!ended(orphan->engine));
+    return orphan;
+}
+
+} // namespace
+
+TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore][wall-clock]") {
+    const std::string boot = restart::require(machine_boot_id());
 
     SECTION("the orphan's journal") {
-        const Relaunch launch{journaled(state.path(), kInterval, {"--stop-previous"})};
-        CHECK(ended(engine));
-        // Where the orphan's decks were as it stopped.
-        const ks::ipc::DeckState last0 = restart::require(p.client.state.deck(0));
-        const ks::ipc::DeckState last1 = restart::require(p.client.state.deck(1));
-        CAPTURE(restart::real_of(last0.position), restart::real_of(last1.position));
+        // How far decks 1 and 2 moved on is a wall-clock check
+        // (docs/process.md): the supervisor moves them on by the time that
+        // passed, and an engine held up plays less than that.
+        const ks::test::WallClock result = ks::test::on_time_in_one_try([&](int) {
+            const auto orphan = orphaned(boot);
+            const Journal& journal = orphan->journal;
+            CAPTURE(ks::supervisor::format(journal));
+            const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
+            CHECK(ended(orphan->engine));
+            // Where the orphan's decks were as it stopped.
+            const restart::State& last = orphan->playing->client.state;
+            const ks::ipc::DeckState last0 = restart::require(last.deck(0));
+            const ks::ipc::DeckState last1 = restart::require(last.deck(1));
 
-        // Each within 100 ms of playing of where the orphan had it.
-        JournalEntry one = carried(restart::require(journal.decks[0]));
-        one.position = restart::real_of(last0.position);
-        check_restored(launch.client.state, 0, one, 0.1 * 0.9 * restart::kRate);
-        CHECK(one.position >
-              restart::require(journal.decks[0]).position + (2.0 * 0.9 * restart::kRate));
-        JournalEntry two = carried(restart::require(journal.decks[1]));
-        two.position = restart::real_of(last1.position);
-        check_restored(launch.client.state, 1, two, 0.1 * restart::kRate);
-        CHECK(restart::real_of(restart::require(launch.client.state.deck(1)).position) >= 0.0);
-        check_restored(launch.client.state, 2, restart::require(journal.decks[2]));
+            // Each within 100 ms of playing of where the orphan had it.
+            std::string missed;
+            JournalEntry one = carried(restart::require(journal.decks[0]));
+            one.position = restart::real_of(last0.position);
+            missed += restored_within(launch.client.state, 0, one, 0.1 * 0.9 * restart::kRate);
+            const double moved = one.position - restart::require(journal.decks[0]).position;
+            if (!(moved > 2.0 * 0.9 * restart::kRate)) {
+                missed += ks::test::concat("deck 1 played ", moved, " frames in 2 s; ");
+            }
+            JournalEntry two = carried(restart::require(journal.decks[1]));
+            two.position = restart::real_of(last1.position);
+            missed += restored_within(launch.client.state, 1, two, 0.1 * restart::kRate);
+            CHECK(restart::real_of(restart::require(launch.client.state.deck(1)).position) >= 0.0);
+            check_restored(launch.client.state, 2, restart::require(journal.decks[2]));
+            return missed;
+        });
+        CAPTURE(result.late);
+        CHECK(result.on_time);
     }
     SECTION("another engine's journal") {
+        const auto orphan = orphaned(boot);
+        const Journal& journal = orphan->journal;
+        CAPTURE(ks::supervisor::format(journal));
         Journal other = journal;
-        other.engine = engine == 1 ? 2 : engine - 1;
-        put_journal(state.path(), other);
-        const Relaunch launch{journaled(state.path(), kInterval, {"--stop-previous"})};
-        CHECK(ended(engine));
+        other.engine = orphan->engine == 1 ? 2 : orphan->engine - 1;
+        put_journal(orphan->state.path(), other);
+        const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
+        CHECK(ended(orphan->engine));
         for (std::size_t deck = 0; deck < 3; ++deck) {
             check_restored(launch.client.state, deck,
                            carried(restart::require(std::span{journal.decks}[deck])));
         }
     }
     SECTION("another machine's journal") {
+        const auto orphan = orphaned(boot);
+        const Journal& journal = orphan->journal;
+        CAPTURE(ks::supervisor::format(journal));
         Journal other = journal;
         other.boot = boot == "00000000-0000-0000-0000-000000000000"
                          ? "11111111-1111-1111-1111-111111111111"
                          : "00000000-0000-0000-0000-000000000000";
-        put_journal(state.path(), other);
-        const Relaunch launch{journaled(state.path(), kInterval, {"--stop-previous"})};
-        CHECK(ended(engine));
+        put_journal(orphan->state.path(), other);
+        const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
+        CHECK(ended(orphan->engine));
         for (std::size_t deck = 0; deck < 3; ++deck) {
             check_restored(launch.client.state, deck,
                            carried(restart::require(std::span{journal.decks}[deck])));
