@@ -235,12 +235,15 @@ void kill_everything(restart::Session& session) {
     }
 }
 
-/// True once both decks' tracks are decoded, so their workers end.
+/// True once deck `deck`'s track is decoded, so its worker ends; false if it
+/// isn't within restart::kDecodeWait.
 bool decoded(const restart::State& state, std::size_t deck) {
-    return eventually([&] {
-        const auto block = state.deck(deck);
-        return block && (block->flags & ks::ipc::kDeckComplete) != 0;
-    });
+    return eventually(
+        [&] {
+            const auto block = state.deck(deck);
+            return block && (block->flags & ks::ipc::kDeckComplete) != 0;
+        },
+        restart::kDecodeWait);
 }
 
 /// True if the recording holds a sample above `level` from frame `first` on,

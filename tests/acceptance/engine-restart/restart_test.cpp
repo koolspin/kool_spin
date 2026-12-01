@@ -697,8 +697,14 @@ TEST_CASE("Restart: descriptors and processes don't leak", "[restart]") {
     REQUIRE(playing_deck(p.client, 0, 0.2 * kRate).has_value());
     const pid_t supervisor = p.session.process().pid();
     const pid_t first_engine = p.session.engine();
-    // Its DecodeEnded.
-    const std::optional<Received> decoded = ks::processes::test::receive(p.client.connection);
+    // Its DecodeEnded, the next message to come.
+    std::optional<Received> decoded;
+    REQUIRE(eventually(
+        [&] {
+            decoded = ks::processes::test::receive(p.client.connection);
+            return decoded.has_value();
+        },
+        kDecodeWait));
     REQUIRE(ks::processes::test::is<msg::DecodeEnded>(decoded, 0));
     // The decode worker's descriptors close when the track has been decoded.
     const std::optional<std::size_t> before = steady_descriptors(supervisor);
