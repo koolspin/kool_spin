@@ -7,6 +7,7 @@
 #include <ks/ipc/state.h>
 
 #include "state_support.h"
+#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/types.h>
 
@@ -62,44 +63,45 @@ void check_stopped(const Files& files, const fs::path& dir, const fs::path& stat
     CHECK(launch.process().wait(kLaunchWait) == 0);
 }
 
-/// Checks that `orphan`, which has ended, faded out: its last block says so,
-/// and its recording falls to silence without a step.
-void check_faded(const Playing& orphan) {
+/// Checks that `orphan`, which has ended, faded out: its last block says so.
+/// Returns "" if its recording falls to silence without a step, or else what
+/// the recording shows.
+///
+/// The recording is a wall-clock check (docs/process.md): if the device thread
+/// is held up past the stall timeout during the fade, the engine freewheels
+/// through it, and the recording doesn't have it.
+std::string faded(const Playing& orphan) {
     const auto status = restart::require(orphan.client.state.status());
     constexpr std::uint64_t kBoth = ks::ipc::kStatusMuted | ks::ipc::kStatusSilenced;
     CHECK((status.flags & kBoth) == kBoth);
+    // An engine held up records less.
     const std::uint64_t written = orphan.recording.reader().frames_written();
-    REQUIRE(written > 20'000);
+    if (written <= 20'000) {
+        return ks::test::concat("only ", written, " frames recorded; ");
+    }
     const auto end = restart::require(orphan.recording.left(written - 20'000, 20'000));
-    CHECK(std::abs(end.back()) < 1e-4F);
     float highest = 0.0F;
     float widest = 0.0F;
     for (std::size_t i = 1; i < end.size(); ++i) {
         highest = std::max(highest, end[i]);
         widest = std::max(widest, std::abs(end[i] - end[i - 1]));
     }
-    CAPTURE(highest, widest);
-    CHECK(highest > 0.1F);
-    CHECK(widest < 0.01F * highest);
+    std::string missed;
+    if (!(std::abs(end.back()) < 1e-4F)) {
+        missed += ks::test::concat("the recording ends at ", end.back(), "; ");
+    }
+    if (!(highest > 0.1F)) {
+        missed += ks::test::concat("its last 20000 frames are no louder than ", highest, "; ");
+    }
+    if (!(widest < 0.01F * highest)) {
+        missed += ks::test::concat("a step of ", widest, " in its last 20000 frames; ");
+    }
+    return missed;
 }
 
-} // namespace
-
-TEST_CASE("State orphan: another runtime directory", "[state-folder][orphan]") {
-    const Files files;
-    const Folder state;
-    const Folder other;
-    const auto orphan = orphaned_with(files, state.path());
-    const pid_t engine = orphan->session.engine();
-
-    check_found(files, other.path(), state.path(), *orphan, engine);
-    CHECK(all_free(other.path()));
-    check_stopped(files, other.path(), state.path(), engine);
-    check_faded(*orphan);
-    CHECK(all_free(state.path()));
-}
-
-TEST_CASE("State orphan: a removed runtime directory", "[state-folder][orphan]") {
+/// An orphan found, and stopped, from another runtime directory, or from its
+/// own once that has been removed and `created_again`. What faded() missed.
+std::string found_after_removal(bool created_again) {
     const Files files;
     const Folder state;
     const auto orphan = orphaned_with(files, state.path());
@@ -114,16 +116,47 @@ TEST_CASE("State orphan: a removed runtime directory", "[state-folder][orphan]")
     fs::remove_all(removed);
     REQUIRE(!fs::exists(removed));
 
-    SECTION("another one") {
+    const Folder other;
+    const fs::path dir = created_again ? removed : other.path();
+    check_found(files, dir, state.path(), *orphan, engine);
+    check_stopped(files, dir, state.path(), engine);
+    return faded(*orphan);
+}
+
+} // namespace
+
+TEST_CASE("State orphan: another runtime directory", "[state-folder][orphan][wall-clock]") {
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int) {
+        const Files files;
+        const Folder state;
         const Folder other;
+        const auto orphan = orphaned_with(files, state.path());
+        const pid_t engine = orphan->session.engine();
+
         check_found(files, other.path(), state.path(), *orphan, engine);
+        CHECK(all_free(other.path()));
         check_stopped(files, other.path(), state.path(), engine);
+        std::string missed = faded(*orphan);
+        CHECK(all_free(state.path()));
+        return missed;
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
+}
+
+TEST_CASE("State orphan: a removed runtime directory", "[state-folder][orphan][wall-clock]") {
+    SECTION("another one") {
+        const ks::test::WallClock result =
+            ks::test::on_time_in_one_try([](int) { return found_after_removal(false); });
+        CAPTURE(result.late);
+        CHECK(result.on_time);
     }
     SECTION("the same one, created again") {
-        check_found(files, removed, state.path(), *orphan, engine);
-        check_stopped(files, removed, state.path(), engine);
+        const ks::test::WallClock result =
+            ks::test::on_time_in_one_try([](int) { return found_after_removal(true); });
+        CAPTURE(result.late);
+        CHECK(result.on_time);
     }
-    check_faded(*orphan);
 }
 
 TEST_CASE("State orphan: found through the runtime directory", "[state-folder][orphan]") {
@@ -183,23 +216,27 @@ TEST_CASE("State orphan: never found in a folder that's refused", "[state-folder
     CHECK(launch.process().wait(kLaunchWait) == 0);
 }
 
-TEST_CASE("State orphan: a read-only state folder", "[state-folder][orphan]") {
+TEST_CASE("State orphan: a read-only state folder", "[state-folder][orphan][wall-clock]") {
     skip_as_root();
-    const Files files;
-    const Folder place;
-    const Folder other;
-    const fs::path state = place.path() / "state";
-    make_private(state);
-    const auto orphan = orphaned_with(files, state);
-    const pid_t engine = orphan->session.engine();
-    const Mode folder{state, 0500};
-    const Mode supervisor_lock{lock_path(state, kSupervisorLockName), 0400};
-    const Mode engine_lock{lock_path(state, kEngineLockName), 0400};
+    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int) {
+        const Files files;
+        const Folder place;
+        const Folder other;
+        const fs::path state = place.path() / "state";
+        make_private(state);
+        const auto orphan = orphaned_with(files, state);
+        const pid_t engine = orphan->session.engine();
+        const Mode folder{state, 0500};
+        const Mode supervisor_lock{lock_path(state, kSupervisorLockName), 0400};
+        const Mode engine_lock{lock_path(state, kEngineLockName), 0400};
 
-    const std::string said = check_found(files, other.path(), state, *orphan, engine);
-    CHECK(has(said, state.string()));
-    check_stopped(files, other.path(), state, engine, false);
-    check_faded(*orphan);
+        const std::string said = check_found(files, other.path(), state, *orphan, engine);
+        CHECK(has(said, state.string()));
+        check_stopped(files, other.path(), state, engine, false);
+        return faded(*orphan);
+    });
+    CAPTURE(result.late);
+    CHECK(result.on_time);
 }
 
 TEST_CASE("State orphan: two of them", "[state-folder][orphan]") {
