@@ -82,6 +82,11 @@ inline constexpr Milliseconds kRestartLimit =
 /// How long a test waits for a restarted engine.
 inline constexpr Milliseconds kRestartWait{5'000};
 
+/// How long a test waits for a track of minutes to be decoded. A 600 s track
+/// takes about 3 s in the fuzz build, and a busy CI runner can take twice as
+/// long as that, so this leaves a wide margin.
+inline constexpr Milliseconds kDecodeWait{30'000};
+
 // ---- WAV files -----------------------------------------------------------------------
 
 /// Writes `<dir>/<name>`: a mono, 16-bit, 44.1 kHz WAV of `seconds` seconds, whose
