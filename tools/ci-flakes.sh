@@ -71,19 +71,19 @@ fetch() {
         fi
         case "$(cat "$work/error")" in
             *"HTTP 404"* | *"HTTP 410"*) break ;;
+            # Job logs hold terminal escape sequences (colours). Newer versions
+            # of gh refuse to print them without this option; older ones don't
+            # know it, so it's added only when gh asks for it.
+            *--allow-escape-sequences*)
+                set -- "$@" --allow-escape-sequences
+                continue
+                ;;
         esac
         sleep $((try * 2))
     done
     echo "error: gh api $1: $(cat "$work/error")" >&2
     return 1
 }
-
-# Job logs hold terminal escape sequences (colours), which newer versions of gh
-# refuse to print unless told to; older ones don't know the option.
-raw_logs=""
-if gh api --help 2>&1 | grep -q -- --allow-escape-sequences; then
-    raw_logs=--allow-escape-sequences
-fi
 
 progress() {
     [[ -t 2 ]] && printf '\r\033[K%s' "$*" >&2
@@ -229,7 +229,7 @@ parse_log() {
 job_failures() {
     local id="$1" name="$2" file="$cache/jobs/$1.tsv"
     if [[ ! -f "$file" ]]; then
-        if fetch "$work/log" "$api/jobs/$id/logs" ${raw_logs:+"$raw_logs"}; then
+        if fetch "$work/log" "$api/jobs/$id/logs"; then
             parse_log "$name" <"$work/log" >"$file"
         elif grep -q "HTTP 404\|HTTP 410" "$work/error"; then
             printf 'other\t%s\tno log (GitHub keeps them for 90 days)\n' "$name" >"$file"
