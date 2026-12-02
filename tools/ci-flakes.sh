@@ -147,6 +147,8 @@ parse_log() {
             num = n
             sub(/:.*/, "", num)
             sub(/^[0-9]+: /, "", n)
+            # Newer versions of ctest add " (run 3/10)" when they repeat a test.
+            sub(/ \(run [0-9]+\/[0-9]+\)$/, "", n)
             started[num] = n
             order[++count] = num
             current = ""
