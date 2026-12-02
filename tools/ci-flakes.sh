@@ -152,9 +152,10 @@ parse_log() {
             current = ""
             next
         }
-        /^ *[0-9]+\/[0-9]+ Test +#[0-9]+: / {
+        # "12/700 Test #12: ...", or "Test #12: ..." when ctest repeats a test.
+        /^ *([0-9]+\/[0-9]+ )?Test +#[0-9]+: / {
             num = $0
-            sub(/^ *[0-9]+\/[0-9]+ Test +#/, "", num)
+            sub(/^ *([0-9]+\/[0-9]+ )?Test +#/, "", num)
             sub(/:.*/, "", num)
             done[num] = 1
             current = ""

@@ -4,14 +4,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The stress jobs, every night on main.
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
+    inputs:
+      stress:
+        description: Run the stress jobs instead of the usual ones
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A newer push to the same branch or pull request cancels the older run.
+# A newer push to the same branch or pull request cancels the older run. A
+# push to main doesn't cancel the stress run, nor a stress run a push's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.stress) && 'stress' || 'checks' }}
   cancel-in-progress: true
 
 env:
@@ -25,6 +34,7 @@ jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
+    if: github.event_name != 'schedule' && !inputs.stress
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -42,6 +52,7 @@ jobs:
     # Apple Silicon: its weaker memory ordering exposes threading bugs that x86 hides.
     name: macOS / ${{ matrix.preset }}
     runs-on: macos-15
+    if: github.event_name != 'schedule' && !inputs.stress
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -58,6 +69,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
+    if: github.event_name != 'schedule' && !inputs.stress
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,3 +80,32 @@ jobs:
         run: cmake --preset debug
       - name: clang-format and clang-tidy
         run: tools/lint.sh build/debug
+
+  stress:
+    # Every test, ten times over, on the two jobs that have found the most
+    # races: a race that fails one run in fifty shows up here, not in a pull
+    # request. A test stops repeating at its first failure.
+    # tools/ci-flakes.sh --branch main lists what these found.
+    name: Stress / ${{ matrix.os }} / ${{ matrix.preset }}
+    runs-on: ${{ matrix.runner }}
+    if: github.event_name == 'schedule' || inputs.stress
+    # Ten times the tests (about 12 minutes on Linux tsan, 8 on macOS
+    # release), plus the build, and as much again.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, timeout: 240 }
+          - { os: macOS, runner: macos-15, preset: release, timeout: 210 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          llvm-version: ${{ env.LLVM_VERSION }}
+      - name: Configure and build
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+      - name: Test, ten times each
+        run: ctest --preset ${{ matrix.preset }} --repeat until-fail:10
