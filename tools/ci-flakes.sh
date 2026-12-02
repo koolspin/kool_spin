@@ -78,6 +78,13 @@ fetch() {
     return 1
 }
 
+# Job logs hold terminal escape sequences (colours), which newer versions of gh
+# refuse to print unless told to; older ones don't know the option.
+raw_logs=""
+if gh api --help 2>&1 | grep -q -- --allow-escape-sequences; then
+    raw_logs=--allow-escape-sequences
+fi
+
 progress() {
     [[ -t 2 ]] && printf '\r\033[K%s' "$*" >&2
     return 0
@@ -222,7 +229,7 @@ parse_log() {
 job_failures() {
     local id="$1" name="$2" file="$cache/jobs/$1.tsv"
     if [[ ! -f "$file" ]]; then
-        if fetch "$work/log" "$api/jobs/$id/logs"; then
+        if fetch "$work/log" "$api/jobs/$id/logs" ${raw_logs:+"$raw_logs"}; then
             parse_log "$name" <"$work/log" >"$file"
         elif grep -q "HTTP 404\|HTTP 410" "$work/error"; then
             printf 'other\t%s\tno log (GitHub keeps them for 90 days)\n' "$name" >"$file"
