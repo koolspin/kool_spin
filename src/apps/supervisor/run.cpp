@@ -255,6 +255,64 @@ bool is_executable_file(const std::filesystem::path& path) {
            ::access(path.c_str(), X_OK) == 0;
 }
 
+/// A pipe whose ends are both close-on-exec, or nothing if it can't be made.
+std::optional<std::pair<ipc::Fd, ipc::Fd>> cloexec_pipe() noexcept {
+    std::array<int, 2> ends{-1, -1};
+    if (::pipe(ends.data()) != 0) {
+        return std::nullopt;
+    }
+    std::pair<ipc::Fd, ipc::Fd> pipe{ipc::Fd{ends[0]}, ipc::Fd{ends[1]}};
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
+    if (::fcntl(pipe.first.get(), F_SETFD, FD_CLOEXEC) == -1 ||
+        ::fcntl(pipe.second.get(), F_SETFD, FD_CLOEXEC) == -1) {
+        return std::nullopt;
+    }
+    // NOLINTEND(cppcoreguidelines-pro-type-vararg)
+    return pipe;
+}
+
+#ifndef __APPLE__
+/// The first executable file named `name` in a folder on PATH.
+std::optional<std::filesystem::path> find_on_path(std::string_view name) {
+    const char* const path = std::getenv("PATH"); // NOLINT(concurrency-mt-unsafe): read only
+    if (path == nullptr) {
+        return std::nullopt;
+    }
+    const std::string_view folders{path};
+    std::size_t start = 0;
+    while (start <= folders.size()) {
+        const std::size_t end = std::min(folders.find(':', start), folders.size());
+        const std::string_view folder = folders.substr(start, end - start);
+        // An empty entry, or a relative one, would depend on the working
+        // folder: skipped.
+        if (folder.starts_with('/')) {
+            std::filesystem::path candidate = std::filesystem::path{folder} / name;
+            if (is_executable_file(candidate)) {
+                return candidate;
+            }
+        }
+        start = end + 1;
+    }
+    return std::nullopt;
+}
+#endif
+
+/// The first line of `text`, without surrounding white space, at most 200
+/// bytes: the start of a tool's standard error, for a warning.
+std::string first_line(std::string_view text) {
+    constexpr std::size_t kMaxSize = 200;
+    const std::size_t begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string_view::npos) {
+        return {};
+    }
+    text.remove_prefix(begin);
+    text = text.substr(0, text.find('\n'));
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) {
+        text.remove_suffix(1);
+    }
+    return std::string{text.substr(0, kMaxSize)};
+}
+
 /// A Wait that waits.
 void sleep_for(std::chrono::milliseconds time) {
     std::this_thread::sleep_for(time);
@@ -383,6 +441,22 @@ enum class EngineHold : std::uint8_t {
     Done,    ///< It refused the track, or released it.
 };
 
+/// Keeping the machine awake (specs/health-checks/spec.md requirements 22 and
+/// 25): how long after the last deck is unloaded the machine may sleep; how
+/// long after a failure the inhibitor is tried again; and how long it must
+/// run, after a warning, to count as working again.
+constexpr std::chrono::seconds kAwakeGrace{5};
+constexpr std::chrono::seconds kInhibitorRetry{30};
+constexpr std::chrono::seconds kInhibitorSettle{1};
+/// The most of an inhibitor's standard error kept for its warning.
+constexpr std::size_t kInhibitorErrorSize = 1'024;
+/// The tool that blocks sleep, as warnings name it.
+#ifdef __APPLE__
+constexpr std::string_view kInhibitorName = "caffeinate";
+#else
+constexpr std::string_view kInhibitorName = "systemd-inhibit";
+#endif
+
 /// The request IDs the supervisor gives a worker's Probe and Decode.
 constexpr std::uint32_t kProbeRequest = 1;
 constexpr std::uint32_t kDecodeRequest = 2;
@@ -464,6 +538,7 @@ public:
         // No worker outlives the supervisor (specs/track-loading/spec.md
         // requirement 18). After a clean stop, none is left by now.
         stop_workers(Clock::now() + kWorkerStopTimeout);
+        stop_inhibitor();
         finish_journal();
         return status;
     }
@@ -807,6 +882,33 @@ private:
     /// running at `deadline`. Reaps them all (requirement 18).
     void stop_workers(Clock::time_point deadline);
     [[nodiscard]] std::size_t running_workers() const;
+
+    // ---- Keeping the machine awake (specs/health-checks/spec.md, 10b) ----
+
+    /// Creates the keep-awake pipe (requirement 21). Returns kExitOk, or
+    /// reports and returns kExitStartFailed.
+    int open_keep_awake();
+    /// Once a step: decides whether to keep the machine awake (requirement
+    /// 22), and starts or stops the inhibitor to match (requirements 23 and
+    /// 25).
+    void keep_awake();
+    /// True if a deck is loaded: by the engine's deck blocks, or a load sent
+    /// to it that it holds or hasn't answered.
+    bool deck_loaded();
+    void start_inhibitor();
+    /// Sends the inhibitor's process group SIGTERM, and reaps it; SIGKILL if
+    /// it hasn't ended within a second.
+    void stop_inhibitor();
+    /// Reaps the inhibitor if it has ended, and reports it.
+    void reap_inhibitor();
+    void inhibitor_failed(std::string_view why);
+    void drain_inhibitor_error();
+    /// The state to report: blocked while the inhibitor runs.
+    [[nodiscard]] ipc::msg::KeepAwakeState awake_state() const noexcept;
+    /// Sends the engine KeepAwake with the state (requirement 26).
+    void tell_keep_awake();
+    /// When keep_awake() next has something to do, if ever.
+    [[nodiscard]] std::optional<Clock::time_point> awake_deadline() const;
     /// The bytes counted against the budget.
     [[nodiscard]] std::uint64_t in_use() const;
 
@@ -940,6 +1042,34 @@ private:
         bool unresponsive = false;
     };
     Watch watch_;
+
+    /// Keeping the machine awake (specs/health-checks/spec.md requirements 21
+    /// to 26).
+    struct Awake {
+        /// The keep-awake pipe: the inhibitor's standard input reads it, and
+        /// every engine holds the write end.
+        ipc::Fd read;
+        ipc::Fd write;
+        /// The inhibitor, which leads its own process group; 0 if none runs.
+        pid_t pid = 0;
+        /// When it was started, and the read end of its standard error.
+        Clock::time_point started;
+        ipc::Fd error;
+        std::string error_text;
+        /// A deck is loaded, or was within kAwakeGrace.
+        bool wanted = false;
+        /// No deck is loaded since then: the machine may sleep from then.
+        std::optional<Clock::time_point> release_at;
+        /// It failed: the next try.
+        std::optional<Clock::time_point> retry_at;
+        /// A warning was logged, and it hasn't worked since.
+        bool warned = false;
+        /// The state last told to the engine, and whether to tell it again
+        /// even if it hasn't changed: after a Ready.
+        ipc::msg::KeepAwakeState told = ipc::msg::KeepAwakeState::NotBlocked;
+        bool tell_next = false;
+    };
+    Awake awake_;
 
     std::unique_ptr<ipc::Listener> listener_;
     std::vector<Client> clients_;
@@ -1078,6 +1208,9 @@ int Supervisor::start() {
         return stopped;
     }
     open_engine_log();
+    if (const int opened = open_keep_awake(); opened != kExitOk) {
+        return opened;
+    }
     return begin_restore();
 }
 
@@ -1265,6 +1398,8 @@ std::expected<void, std::string> Supervisor::spawn_engine(bool clean) {
         args.insert(args.end(), {"--record-fd", "6"});
         fds.push_back(Inherit{.parent = recording_.get(), .child = 6});
     }
+    // Tracks, then the keep-awake pipe, from descriptor 7.
+    int next = 7;
     if (clean) {
         args.emplace_back("--clean");
     } else {
@@ -1281,12 +1416,15 @@ std::expected<void, std::string> Supervisor::spawn_engine(bool clean) {
         if (held.size() > kRestartTracks) {
             held.resize(kRestartTracks);
         }
-        int next = 7;
         for (const Load* const load : held) {
             args.insert(args.end(), {"--track", std::format("{}:{}", load->track_id, next)});
             fds.push_back(Inherit{.parent = load->segment.get(), .child = next});
             ++next;
         }
+    }
+    if (awake_.write.valid()) {
+        args.insert(args.end(), {"--keep-awake-fd", std::to_string(next)});
+        fds.push_back(Inherit{.parent = awake_.write.get(), .child = next});
     }
     args.insert(args.end(), options_->engine_args.begin(), options_->engine_args.end());
     const std::expected<pid_t, std::error_code> pid = spawn(engine_path_, args, fds);
@@ -1731,6 +1869,10 @@ int Supervisor::poll_wait() const {
     // While the engine runs, its log ring is read at least every
     // kLogDrainInterval (specs/logs/spec.md requirement 14).
     int timeout = poll_timeout(deadline_);
+    if (const std::optional<Clock::time_point> awake = awake_deadline()) {
+        const int left = poll_timeout(awake);
+        timeout = timeout == -1 ? left : std::min(timeout, left);
+    }
     if (engine_pid_ > 0) {
         const auto drain = static_cast<int>(kLogDrainInterval.count());
         timeout = timeout == -1 ? drain : std::min(timeout, drain);
@@ -1807,6 +1949,7 @@ std::optional<int> Supervisor::step() {
     // Closes each finished load's segment, and frees what it counted.
     std::erase_if(loads_, [](const std::unique_ptr<Load>& load) { return load->over(); });
     watch_engine();
+    keep_awake();
     record_journal();
     check_journal();
     if (const std::optional<int> status = settle_restore()) {
@@ -1829,6 +1972,7 @@ std::optional<int> Supervisor::handle_signals() {
             continue;
         }
         reap_workers();
+        reap_inhibitor();
         if (engine_pid_ <= 0) {
             continue;
         }
@@ -1964,6 +2108,8 @@ void Supervisor::handle_engine_message(const ipc::Message& message) {
         info(std::format(
             "ks-engine restarted in {} ms",
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - reaped_).count()));
+        awake_.tell_next = true;
+        tell_keep_awake();
         reattach_rings();
         return;
     }
@@ -1981,6 +2127,8 @@ void Supervisor::handle_engine_message(const ipc::Message& message) {
         phase_ = Phase::Running;
         deadline_.reset();
         start_watch();
+        awake_.tell_next = true;
+        tell_keep_awake();
         return;
     }
     if (std::holds_alternative<ipc::msg::Pong>(message.body)) {
@@ -3014,6 +3162,242 @@ std::optional<int> Supervisor::start_clean(std::string_view how) {
         return kExitStartFailed;
     }
     return std::nullopt;
+}
+
+// ---- Keeping the machine awake (specs/health-checks/spec.md, step 10b) --------------
+
+int Supervisor::open_keep_awake() {
+    std::optional<std::pair<ipc::Fd, ipc::Fd>> pipe = cloexec_pipe();
+    if (!pipe) {
+        error(std::format("can't create the keep-awake pipe: {}",
+                          std::error_code{errno, std::system_category()}.message()));
+        return kExitStartFailed;
+    }
+    awake_.read = std::move(pipe->first);
+    awake_.write = std::move(pipe->second);
+    return kExitOk;
+}
+
+bool Supervisor::deck_loaded() {
+    if (std::ranges::any_of(loads_, [](const std::unique_ptr<Load>& load) {
+            return load->engine == EngineHold::Waiting || load->engine == EngineHold::Holds;
+        })) {
+        return true;
+    }
+    ipc::EngineState* const state = engine_state();
+    if (state == nullptr) {
+        return false;
+    }
+    // Every call into a seqlock runs inside this (see SignalsBlocked).
+    const SignalsBlocked blocked;
+    for (auto& slot : state->decks) {
+        const std::optional<ipc::DeckState> deck =
+            ipc::SeqlockReader<ipc::DeckState>{slot}.try_read(1'000);
+        // A deck that can't be read counts as loaded: the machine stays awake.
+        if (!deck || (deck->heartbeat != 0 && (deck->flags & ipc::kDeckLoaded) != 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Supervisor::keep_awake() {
+    drain_inhibitor_error();
+    const Clock::time_point now = Clock::now();
+    // While an engine restarts, or the session stops, what was wanted stays
+    // wanted.
+    if (phase_ == Phase::Running && !restarting_) {
+        if (deck_loaded()) {
+            awake_.wanted = true;
+            awake_.release_at.reset();
+        } else if (awake_.wanted && !awake_.release_at) {
+            awake_.release_at = now + kAwakeGrace;
+        } else if (awake_.release_at && now >= *awake_.release_at) {
+            awake_.wanted = false;
+            awake_.release_at.reset();
+        }
+    }
+
+    if (!awake_.wanted) {
+        awake_.retry_at.reset();
+        if (awake_.pid > 0) {
+            info("no deck is loaded: letting the machine sleep");
+            stop_inhibitor();
+        }
+    } else if (awake_.pid <= 0 && phase_ != Phase::Stopping && phase_ != Phase::Terminating &&
+               (!awake_.retry_at || now >= *awake_.retry_at)) {
+        awake_.retry_at.reset();
+        start_inhibitor();
+    } else if (awake_.pid > 0 && awake_.warned && now - awake_.started >= kInhibitorSettle) {
+        awake_.warned = false;
+        info("keeping the machine awake again");
+    }
+    tell_keep_awake();
+}
+
+void Supervisor::start_inhibitor() {
+    std::filesystem::path program;
+    std::vector<std::string> args;
+#ifdef __APPLE__
+    program = "/usr/bin/caffeinate";
+    args = {"-i", "-d", "cat"};
+#else
+    program = "systemd-inhibit";
+    args = {"--what=sleep:idle", "--who=kool_spin", "--why=A deck is loaded", "--mode=block",
+            "cat"};
+    if (!options_->inhibit_command) {
+        std::optional<std::filesystem::path> found = find_on_path("systemd-inhibit");
+        if (!found) {
+            inhibitor_failed("can't start systemd-inhibit: it isn't on PATH");
+            return;
+        }
+        program = std::move(*found);
+    }
+#endif
+    if (options_->inhibit_command) {
+        program = *options_->inhibit_command;
+    }
+
+    std::optional<std::pair<ipc::Fd, ipc::Fd>> error_pipe = cloexec_pipe();
+    const ipc::Fd null{::open("/dev/null", O_WRONLY | O_CLOEXEC)}; // NOLINT(*-vararg)
+    if (!error_pipe || !null.valid() || !set_nonblocking_cloexec(error_pipe->first.get())) {
+        inhibitor_failed(std::format("can't start {}: {}", program.string(),
+                                     std::error_code{errno, std::system_category()}.message()));
+        return;
+    }
+    const std::expected<pid_t, std::error_code> pid =
+        spawn(program, args, {},
+              Stdio{.in = awake_.read.get(), .out = null.get(), .err = error_pipe->second.get()});
+    if (!pid) {
+        inhibitor_failed(
+            std::format("can't start {}: {}", program.string(), pid.error().message()));
+        return;
+    }
+    awake_.pid = *pid;
+    awake_.started = Clock::now();
+    awake_.error = std::move(error_pipe->first);
+    awake_.error_text.clear();
+    info(std::format("keeping the machine awake while a deck is loaded: started {} (process {})",
+                     program.string(), *pid));
+}
+
+void Supervisor::stop_inhibitor() {
+    if (awake_.pid <= 0) {
+        return;
+    }
+    const pid_t pid = std::exchange(awake_.pid, 0);
+    ::kill(-pid, SIGTERM);
+    const Clock::time_point deadline = Clock::now() + std::chrono::seconds{1};
+    int status = 0;
+    for (;;) {
+        const pid_t reaped = ::waitpid(pid, &status, WNOHANG);
+        if (reaped == pid || (reaped == -1 && errno != EINTR)) {
+            break;
+        }
+        if (Clock::now() >= deadline) {
+            ::kill(-pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+            }
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    // Whatever else is left in its group, such as its cat, goes too.
+    ::kill(-pid, SIGKILL);
+    awake_.error.reset();
+    awake_.error_text.clear();
+}
+
+void Supervisor::reap_inhibitor() {
+    if (awake_.pid <= 0) {
+        return;
+    }
+    int status = 0;
+    pid_t reaped = ::waitpid(awake_.pid, &status, WNOHANG);
+    while (reaped == -1 && errno == EINTR) {
+        reaped = ::waitpid(awake_.pid, &status, WNOHANG);
+    }
+    if (reaped != awake_.pid) {
+        return;
+    }
+    const pid_t pid = std::exchange(awake_.pid, 0);
+    // What's left of its group, such as its cat.
+    ::kill(-pid, SIGKILL);
+    drain_inhibitor_error();
+    const std::string said = first_line(awake_.error_text);
+    awake_.error.reset();
+    awake_.error_text.clear();
+    const std::string program = options_->inhibit_command.value_or(kInhibitorName).string();
+    std::string why = std::format("{} {}", program, how_it_ended(status));
+    if (!said.empty()) {
+        why += ": " + said;
+    }
+    inhibitor_failed(why);
+}
+
+void Supervisor::inhibitor_failed(std::string_view why) {
+    if (!awake_.warned) {
+        warning(std::format("can't keep the machine awake: {}; trying again every {} s while a "
+                            "deck is loaded",
+                            why, kInhibitorRetry.count()));
+        awake_.warned = true;
+    }
+    awake_.retry_at = Clock::now() + kInhibitorRetry;
+    tell_keep_awake();
+}
+
+void Supervisor::drain_inhibitor_error() {
+    if (!awake_.error.valid()) {
+        return;
+    }
+    std::array<char, 512> buffer{};
+    for (;;) {
+        const ssize_t got = ::read(awake_.error.get(), buffer.data(), buffer.size());
+        if (got > 0) {
+            const std::size_t room =
+                kInhibitorErrorSize - std::min(kInhibitorErrorSize, awake_.error_text.size());
+            awake_.error_text.append(buffer.data(), std::min(room, static_cast<std::size_t>(got)));
+            continue;
+        }
+        if (got == -1 && errno == EINTR) {
+            continue;
+        }
+        if (got == 0) {
+            // Every write end has closed.
+            awake_.error.reset();
+        }
+        return;
+    }
+}
+
+ipc::msg::KeepAwakeState Supervisor::awake_state() const noexcept {
+    return awake_.pid > 0 ? ipc::msg::KeepAwakeState::Blocked
+                          : ipc::msg::KeepAwakeState::NotBlocked;
+}
+
+void Supervisor::tell_keep_awake() {
+    const ipc::msg::KeepAwakeState state = awake_state();
+    if (phase_ != Phase::Running || !engine_) {
+        return;
+    }
+    // After a Ready, always; otherwise on a change.
+    if (state == awake_.told && !std::exchange(awake_.tell_next, false)) {
+        return;
+    }
+    awake_.told = state;
+    send_to_engine(ipc::Message{.request_id = 0, .body = ipc::msg::KeepAwake{.state = state}});
+}
+
+std::optional<Clock::time_point> Supervisor::awake_deadline() const {
+    std::optional<Clock::time_point> next = awake_.release_at;
+    if (awake_.wanted && awake_.pid <= 0 && awake_.retry_at) {
+        next = next ? std::min(*next, *awake_.retry_at) : awake_.retry_at;
+    }
+    if (awake_.pid > 0 && awake_.warned) {
+        const Clock::time_point settled = awake_.started + kInhibitorSettle;
+        next = next ? std::min(*next, settled) : settled;
+    }
+    return next;
 }
 
 // ---- Loading tracks (specs/track-loading/spec.md) -----------------------------------

@@ -346,7 +346,7 @@ std::vector<engine::EventLine> HealthMonitor::pass(Clock::time_point now,
         memory_failure += std::format("{} bytes of tracks", readings.unlocked_bytes);
     }
 
-    const std::array<Check, 5> checks{
+    const std::array<Check, 6> checks{
         Check{.bit = ipc::kHealthRealtime,
               .known = readings.policy != ipc::kPolicyUnknown,
               .failing = !realtime,
@@ -378,6 +378,12 @@ std::vector<engine::EventLine> HealthMonitor::pass(Clock::time_point now,
               .failing = peak >= kLoadLimit,
               .warning = std::format("health: render load reached {:.6g} in the last 10 s", peak),
               .name = "render load"},
+        Check{.bit = ipc::kHealthAwake,
+              .known =
+                  readings.awake == ipc::kAwakeBlocked || readings.awake == ipc::kAwakeNotBlocked,
+              .failing = readings.deck_loaded && readings.awake == ipc::kAwakeNotBlocked,
+              .warning = "health: the machine may sleep while a deck is loaded",
+              .name = "keeping awake"},
     };
 
     std::vector<engine::EventLine> lines;
@@ -419,7 +425,9 @@ std::vector<engine::EventLine> HealthMonitor::pass(Clock::time_point now,
     state_.power_profile = readings.power_profile.profile;
     state_.power_source = readings.power_source;
     state_.peak_load = std::bit_cast<std::uint64_t>(peak);
-    state_.awake = ipc::kAwakeUnknown;
+    state_.awake = readings.awake == ipc::kAwakeBlocked || readings.awake == ipc::kAwakeNotBlocked
+                       ? readings.awake
+                       : ipc::kAwakeUnknown;
     return lines;
 }
 

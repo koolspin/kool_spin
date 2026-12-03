@@ -67,6 +67,10 @@ struct Options {
     /// `--journal-stall-after <n>`, for tests only: the journal's writer
     /// stalls on its nth write, 1 to 1,000 (requirement 31).
     std::optional<std::uint32_t> journal_stall_after;
+    /// `--inhibit-command <path>`, for tests only: an absolute path, run in
+    /// place of systemd-inhibit or caffeinate, with the same arguments
+    /// (specs/health-checks/spec.md requirement 23).
+    std::optional<std::filesystem::path> inhibit_command;
     /// Everything after "--", for ks-engine, unchecked.
     std::vector<std::string> engine_args;
     bool help = false;

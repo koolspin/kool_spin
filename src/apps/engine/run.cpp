@@ -208,6 +208,10 @@ private:
     /// Maps `--record-fd`'s segment and starts the writer on it (requirement
     /// 16).
     std::expected<void, StartFailure> open_recording();
+    /// Takes on `--log-fd` and opens the log, and takes on `--keep-awake-fd`
+    /// to hold until the engine exits (specs/health-checks/spec.md
+    /// requirement 21), for those given.
+    std::expected<void, StartFailure> hold_optional_fds();
     /// The device source for the options: a paced one, or miniaudio's.
     std::expected<engine::DeviceSource*, StartFailure> make_source();
     /// Sends TrackReleased for each track given and not held by a deck
@@ -298,6 +302,11 @@ private:
     /// The recording segment, with --record-fd, and the writer on it.
     ipc::Fd record_fd_;
     std::unique_ptr<ipc::Region> record_region_;
+    /// The keep-awake pipe's write end, with --keep-awake-fd: held until the
+    /// engine exits (specs/health-checks/spec.md requirement 21).
+    ipc::Fd keep_awake_fd_;
+    /// The last KeepAwake's state: ipc::kAwakeUnknown until the first.
+    std::uint64_t awake_ = ipc::kAwakeUnknown;
     std::unique_ptr<ipc::RecordingWriter> recorder_;
     std::unique_ptr<engine::OutputController> controller_;
     std::unique_ptr<ipc::Connection> supervisor_;
@@ -375,15 +384,8 @@ std::expected<void, StartFailure> EngineProcess::start() {
         return failure(std::format("--state-fd {} isn't open", state_fd));
     }
     state_fd_ = ipc::Fd{state_fd};
-    if (options_->log_fd) {
-        const int log_fd = *options_->log_fd;
-        if (!ipc::adopt_descriptor(log_fd)) {
-            return failure(std::format("--log-fd {} isn't open", log_fd));
-        }
-        log_fd_ = ipc::Fd{log_fd};
-        if (std::expected<void, StartFailure> opened = open_log(); !opened) {
-            return opened;
-        }
+    if (std::expected<void, StartFailure> held = hold_optional_fds(); !held) {
+        return held;
     }
 
     // 2. The engine lock.
@@ -502,8 +504,9 @@ bool EngineProcess::wait_start_delay() {
 }
 
 void EngineProcess::map_tracks() {
-    const std::array<std::optional<int>, 4> others{options_->supervisor_fd, options_->state_fd,
-                                                   options_->log_fd, options_->record_fd};
+    const std::array<std::optional<int>, 5> others{options_->supervisor_fd, options_->state_fd,
+                                                   options_->log_fd, options_->record_fd,
+                                                   options_->keep_awake_fd};
     for (const TrackOption& option : options_->tracks) {
         const auto clashes = [&option](const std::optional<int>& other) {
             return other == option.fd;
@@ -535,6 +538,27 @@ void EngineProcess::map_tracks() {
         }
         tracks_.push_back(std::move(*track));
     }
+}
+
+std::expected<void, StartFailure> EngineProcess::hold_optional_fds() {
+    if (options_->log_fd) {
+        const int log_fd = *options_->log_fd;
+        if (!ipc::adopt_descriptor(log_fd)) {
+            return failure(std::format("--log-fd {} isn't open", log_fd));
+        }
+        log_fd_ = ipc::Fd{log_fd};
+        if (std::expected<void, StartFailure> opened = open_log(); !opened) {
+            return opened;
+        }
+    }
+    if (options_->keep_awake_fd) {
+        const int fd = *options_->keep_awake_fd;
+        if (!ipc::adopt_descriptor(fd)) {
+            return failure(std::format("--keep-awake-fd {} isn't open", fd));
+        }
+        keep_awake_fd_ = ipc::Fd{fd};
+    }
+    return {};
 }
 
 std::expected<void, StartFailure> EngineProcess::open_recording() {
@@ -762,6 +786,9 @@ std::optional<std::uint32_t> EngineProcess::handle(const ipc::Message& message,
         } else {
             unavailable(id, "an UnloadDeck", "the engine's give ring is full");
         }
+    } else if (const auto* const keep = std::get_if<ipc::msg::KeepAwake>(&message.body)) {
+        awake_ = keep->state == ipc::msg::KeepAwakeState::Blocked ? ipc::kAwakeBlocked
+                                                                  : ipc::kAwakeNotBlocked;
     } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
         report(ipc::LogLevel::Warning, "the supervisor reported an error: " + error->text);
     } else {
@@ -1009,6 +1036,8 @@ void EngineProcess::health_pass(Clock::time_point now) {
     readings.power_profile = read_power_profile(root);
     readings.power_source = read_power_source(root);
     readings.peak_load = engine_->take_peak_load();
+    readings.awake = awake_;
+    readings.deck_loaded = !tracks_.empty();
 
     const std::vector<engine::EventLine> lines = health_.pass(now, readings);
     if (health_writer_) {

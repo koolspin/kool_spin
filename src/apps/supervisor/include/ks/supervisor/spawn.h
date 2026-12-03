@@ -40,4 +40,19 @@ struct Inherit {
                                                           std::span<const std::string> args,
                                                           std::span<const Inherit> fds);
 
+/// The descriptors a child gets as its standard input, output, and error;
+/// -1 to inherit this process's.
+struct Stdio {
+    int in = -1;
+    int out = -1;
+    int err = -1;
+};
+
+/// As spawn() above, but with `stdio` in place of descriptors 0, 1, and 2
+/// where it gives one.
+[[nodiscard]] std::expected<pid_t, std::error_code> spawn(const std::filesystem::path& program,
+                                                          std::span<const std::string> args,
+                                                          std::span<const Inherit> fds,
+                                                          const Stdio& stdio);
+
 } // namespace ks::supervisor

@@ -62,6 +62,10 @@ struct Options {
     /// The recording segment, if the supervisor gives one (`--record-fd`,
     /// specs/engine-restart/spec.md requirement 14).
     std::optional<int> record_fd;
+    /// The keep-awake pipe's write end (`--keep-awake-fd`,
+    /// specs/health-checks/spec.md requirement 21): held, never read or
+    /// written, so that the machine stays awake while the engine runs.
+    std::optional<int> keep_awake_fd;
     /// The tracks a restarted engine is given, in the order of the command
     /// line (`--track`, requirement 5): at most kMaxTrackOptions, with no
     /// repeated ID or descriptor.
