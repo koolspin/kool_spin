@@ -32,6 +32,7 @@ The engine checks what it can't control but can see: whether its audio thread ru
   - `specs/state-out/spec.md` and `specs/resume-state/spec.md`: the engine-state segment gains a health block, after the resume slots, and its layout version becomes 3. `tests/acceptance/resume-state/layout_test.cpp` and `tests/acceptance/state-out/layout_test.cpp` check version 2 today; that line changes to 3 in both, which this spec approves.
   - `specs/ks-play/spec.md` requirement 22's command table: a `health` command (requirement 19).
   - `specs/processes/spec.md`: `ks-engine`'s command line and start (requirements 8 and 9), and `kool_spin`'s command line and start (requirements 13 and 15).
+  - `specs/engine-restart/spec.md`: `tests/acceptance/engine-restart/messages_test.cpp` checks that type 29 is unknown; with `KeepAwake` (requirement 26), it checks 30 instead, which this spec approves.
   - Everything else in them still applies.
 - **Terms:** a *check* is one of five: real-time priority, memory locking, power profile, power source, render load. A check *fails* when it finds a problem; it's *unknown* when it can't tell, which isn't a failure.
 
@@ -175,8 +176,9 @@ Health checks (10a; `health_test.cpp` and `health_process_test.cpp`):
 Keeping awake (10b; `awake_test.cpp`):
 
 - [ ] `[auto]` **While a deck is loaded:** with `--inhibit-command` a fake that records its arguments and process group and then runs `cat`, nothing runs with no deck loaded; within 1 s of a load it runs, with exactly requirement 23's arguments for the platform; `ks-play health` shows `awake=blocked`. 5 s after the unload, its process group is gone. An unload and a load 1 s apart leave the same process running. (test: "Awake: while a deck is loaded")
+- [ ] `[auto]` **An engine restart keeps it:** with a deck loaded, after `kill -9` of the engine, the same fake process keeps running, it runs only once, and the new engine's health block, from its first passes, has `awake` blocked (requirements 22 and 26). (test: "Awake: an engine restart keeps it")
 - [ ] `[auto]` **Outlives a supervisor crash:** with a deck loaded, after `kill -9` of `kool_spin`, the fake's `cat` keeps running while the engine plays; it exits within 1 s of the engine's `SIGTERM`. (test: "Awake: a supervisor crash keeps it")
-- [ ] `[auto]` **An inhibitor that fails:** a fake that writes `Access denied` to standard error and exits with status 1 gives one warning with both, `awake=not-blocked` and `awake` in `failing`; playback carries on; it's retried 30 s later (the fake counts its runs). With `--inhibit-command` a path that doesn't exist, the same. (test: "Awake: an inhibitor that fails")
+- [ ] `[auto]` **An inhibitor that fails:** a fake that writes `Access denied` to standard error and exits with status 1 gives one warning with both, `awake=not-blocked` and `awake` in `failing`; playback carries on; it's retried 30 s later (the fake counts its runs). With `--inhibit-command` a path that doesn't exist, the same; once the path exists, the next try runs it, and logs one info line. (test: "Awake: an inhibitor that fails")
 - [ ] `[auto]` **Stopping:** after `SIGTERM` to `kool_spin` with a deck loaded, no fake process is left once it has exited. (test: "Awake: stopping")
 - [ ] `[auto]` **macOS assertions** (macOS, with the real `caffeinate`; skipped on Linux): with a deck loaded, `pmset -g assertions` lists `PreventUserIdleSystemSleep` and `PreventUserIdleDisplaySleep` held by a `caffeinate` process whose process group the supervisor started; 5 s after the unload, neither is listed for it. (test: "Awake: macOS assertions")
 - [ ] `[auto]` **The message:** `KeepAwake` encodes and decodes; state 0 and 3, a request ID of 1, and a body a byte short or long are refused. (test: "Awake: the KeepAwake message")
@@ -184,7 +186,7 @@ Keeping awake (10b; `awake_test.cpp`):
 
 Everywhere:
 
-- [ ] `[auto]` **The earlier steps' tests** all pass, unchanged except the two `layout_test.cpp` files' layout version (requirement 12).
+- [ ] `[auto]` **The earlier steps' tests** all pass, unchanged except the two `layout_test.cpp` files' layout version (requirement 12), and the first unknown message type in `engine-restart/messages_test.cpp` (requirement 26).
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
 - [ ] `[manual]` **Linux laptop:** with suspend after 2 minutes idle, a loaded deck keeps it awake for 5 minutes; 2 minutes after the unload, it suspends. `ks-play health` on the maintainer's laptop shows what it should: on battery, and with the CPU set to power-saving.
 - [ ] `[manual]` **macOS:** the same with the Mac's sleep settings; `pmset -g assertions` shows both while a deck is loaded.
