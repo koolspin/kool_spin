@@ -40,6 +40,7 @@
 #include <cstdio>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <regex>
@@ -325,42 +326,83 @@ std::string output_of(const std::string& command) {
     return out;
 }
 
-/// The process group of `pid`, from ps; 0 if it can't tell.
-pid_t group_of(pid_t pid) {
-    const std::string out = output_of("/bin/ps -o pgid= -p " + std::to_string(pid));
-    std::istringstream in{out};
+/// One process, as ps lists it.
+struct Listed {
+    pid_t pid = 0;
+    pid_t parent = 0;
     pid_t group = 0;
-    in >> group;
-    return group;
-}
+    /// Its command's path, or its name.
+    std::string command;
+};
 
-/// The caffeinate processes whose parent is `parent`.
-std::vector<pid_t> caffeinates_of(pid_t parent) {
-    const std::string out =
-        output_of("/usr/bin/pgrep -P " + std::to_string(parent) + " -x caffeinate");
-    std::vector<pid_t> pids;
-    std::istringstream in{out};
-    for (pid_t pid = 0; in >> pid;) {
-        pids.push_back(pid);
+/// Every process, from one ps listing.
+std::vector<Listed> list_processes() {
+    std::vector<Listed> listed;
+    std::istringstream in{output_of("/bin/ps -A -o pid=,ppid=,pgid=,comm=")};
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream fields{line};
+        Listed process;
+        if (!(fields >> process.pid >> process.parent >> process.group)) {
+            continue;
+        }
+        std::getline(fields >> std::ws, process.command);
+        listed.push_back(std::move(process));
     }
-    return pids;
+    return listed;
 }
 
-/// The assertions `pmset -g assertions` lists for processes in group `group`.
-std::set<std::string> assertions_in_group(pid_t group) {
+/// The caffeinate processes in a process group of its own that `supervisor`
+/// started: the group's leader is its child, and the group isn't its own.
+/// Given a command, caffeinate runs it in the process it was started as, and
+/// holds its assertions in a child, in the same group.
+std::vector<Listed> caffeinates_under(const std::vector<Listed>& listed, pid_t supervisor) {
+    const auto find = [&](pid_t pid) {
+        return std::ranges::find_if(listed, [&](const Listed& p) { return p.pid == pid; });
+    };
+    const auto own = find(supervisor);
+    std::vector<Listed> found;
+    for (const Listed& process : listed) {
+        if (std::filesystem::path{process.command}.filename() != "caffeinate") {
+            continue;
+        }
+        const auto leader = find(process.group);
+        if (leader != listed.end() && leader->parent == supervisor &&
+            (own == listed.end() || own->group != process.group)) {
+            found.push_back(process);
+        }
+    }
+    return found;
+}
+
+/// The assertions `pmset -g assertions` lists for processes in group `group`,
+/// by `listed`.
+std::set<std::string> assertions_in_group(const std::string& assertions,
+                                          const std::vector<Listed>& listed, pid_t group) {
     static const std::regex kLine{R"(pid (\d+)\([^)]*\): .*?(PreventUser\w+))"};
     std::set<std::string> found;
-    std::istringstream in{output_of("/usr/bin/pmset -g assertions")};
+    std::istringstream in{assertions};
     for (std::string line; std::getline(in, line);) {
         std::smatch match;
         if (std::regex_search(line, match, kLine)) {
             const pid_t pid = std::stoi(match[1].str());
-            if (pid == group || group_of(pid) == group) {
+            if (std::ranges::any_of(
+                    listed, [&](const Listed& p) { return p.pid == pid && p.group == group; })) {
                 found.insert(match[2].str());
             }
         }
     }
     return found;
+}
+
+/// Every process in `listed` in group `group`, one per line, for messages.
+std::string describe_group(const std::vector<Listed>& listed, pid_t group) {
+    std::string text;
+    for (const Listed& p : listed) {
+        if (p.group == group) {
+            text += std::format("{} parent {} group {} {}\n", p.pid, p.parent, p.group, p.command);
+        }
+    }
+    return text;
 }
 
 #endif // __APPLE__
@@ -618,29 +660,50 @@ TEST_CASE("Awake: macOS assertions", "[awake][process]") {
     load(session.dir(), files.track());
 
     const std::set<std::string> both{"PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep"};
-    pid_t caffeinate = 0;
+    const pid_t supervisor = session.process().pid();
+    std::vector<Listed> listed;
+    std::vector<Listed> caffeinates;
+    std::string assertions;
     std::set<std::string> held;
     CHECK(eventually(
         [&] {
-            const std::vector<pid_t> pids = caffeinates_of(session.process().pid());
-            if (pids.size() != 1) {
+            listed = list_processes();
+            assertions = output_of("/usr/bin/pmset -g assertions");
+            caffeinates = caffeinates_under(listed, supervisor);
+            if (caffeinates.size() != 1) {
                 return false;
             }
-            caffeinate = pids.front();
-            held = assertions_in_group(caffeinate);
+            held = assertions_in_group(assertions, listed, caffeinates.front().group);
             return std::ranges::includes(held, both);
         },
         Milliseconds{5'000} * kSlack));
-    CAPTURE(caffeinate, held, play::slurp(kool_spin_log(session)));
-    REQUIRE(caffeinate > 0);
-    // A process group of its own, which kool_spin started.
-    CHECK(group_of(caffeinate) == caffeinate);
+    // What was looked at last, if that fails.
+    const auto own =
+        std::ranges::find_if(listed, [&](const Listed& p) { return p.pid == supervisor; });
+    std::set<pid_t> groups;
+    for (const Listed& p : listed) {
+        if (p.parent == supervisor) {
+            groups.insert(p.group);
+        }
+    }
+    std::string children;
+    for (const pid_t g : groups) {
+        children += describe_group(listed, g);
+    }
+    CAPTURE(held, children, assertions, play::slurp(kool_spin_log(session)));
+    REQUIRE(caffeinates.size() == 1);
+    // In a process group of its own, which kool_spin started (caffeinates_under
+    // checks that its leader is kool_spin's child).
+    const pid_t group = caffeinates.front().group;
+    REQUIRE(own != listed.end());
+    CHECK(group != own->group);
     CHECK(std::ranges::includes(held, both));
 
     unload(session.dir());
     CHECK(eventually(
         [&] {
-            held = assertions_in_group(caffeinate);
+            held = assertions_in_group(output_of("/usr/bin/pmset -g assertions"), list_processes(),
+                                       group);
             return std::ranges::none_of(
                 both, [&](const std::string& name) { return held.contains(name); });
         },
