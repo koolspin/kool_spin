@@ -24,6 +24,7 @@
 
 #include "health_support.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -158,10 +159,14 @@ public:
 
     /// From now on, each run writes "Access denied" to standard error and
     /// exits with status 1.
-    void fail() const {
-        const std::ofstream out{dir_.path() / "fail"};
-        REQUIRE(out.good());
-    }
+    void fail() const { touch("fail"); }
+
+    /// From now on, each run's `cat` ignores SIGTERM.
+    void stubborn() const { touch("stubborn"); }
+
+    /// From now on, each run stays after its `cat` has ended, until a signal
+    /// ends it.
+    void linger() const { touch("linger"); }
 
     /// Every run so far, in order: only lines written whole.
     [[nodiscard]] std::vector<Run> runs() const {
@@ -201,6 +206,11 @@ public:
     }
 
 private:
+    void touch(const char* name) const {
+        const std::ofstream out{dir_.path() / name};
+        REQUIRE(out.good());
+    }
+
     ipc::test::TempDir dir_;
 };
 
@@ -355,9 +365,16 @@ std::set<std::string> assertions_in_group(pid_t group) {
 } // namespace
 
 TEST_CASE("Awake: while a deck is loaded", "[awake][process]") {
+    // Once with a cat that ignores SIGTERM, which only the supervisor's
+    // SIGKILL to what's left of the group ends.
+    const bool stubborn = GENERATE(false, true);
+    CAPTURE(stubborn);
     const Files files;
     const std::filesystem::path track = files.track();
     const FakeInhibitor fake;
+    if (stubborn) {
+        fake.stubborn();
+    }
     HealthSession session{inhibited_by(fake.command())};
     CAPTURE(session.stderr_text());
 
@@ -407,6 +424,7 @@ TEST_CASE("Awake: while a deck is loaded", "[awake][process]") {
     CHECK_FALSE(group_gone(run.group));
     CHECK(eventually([&] { return group_gone(run.group); },
                      Milliseconds{1'000} + Milliseconds{2'000} * kSlack));
+    CHECK(gone(run.child));
     CHECK(fake.runs().size() == 1);
 
     const HealthRun after = health_until(
@@ -561,6 +579,9 @@ TEST_CASE("Awake: an inhibitor that fails", "[awake][process]") {
 TEST_CASE("Awake: stopping", "[awake][process]") {
     const Files files;
     const FakeInhibitor fake;
+    // The fake doesn't exit when its cat sees the engine's end of the pipe
+    // close: only kool_spin's signal ends it.
+    fake.linger();
     HealthSession session{inhibited_by(fake.command())};
     CAPTURE(session.stderr_text());
     load_and_play(session.dir(), files.track());

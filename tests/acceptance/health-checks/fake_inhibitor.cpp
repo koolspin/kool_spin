@@ -18,6 +18,13 @@
 // - otherwise it runs the command, the first argument that doesn't start with
 //   '-', as a child, with its own standard input, and exits as the child
 //   does. Like the real tools, it holds its "block" while the command runs.
+//
+// Two more files change how it runs the command:
+//
+// - <dir>/stubborn: the command runs with SIGTERM ignored, so that only
+//   SIGKILL ends it (an ignored signal stays ignored across exec);
+// - <dir>/linger: once the command has ended, the fake stays until a signal
+//   ends it, rather than exiting as the real tools do.
 
 #include <fcntl.h>
 #include <sys/types.h>
@@ -26,6 +33,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -97,12 +105,17 @@ int main(int argc, char** argv) {
     }
     command_argv.push_back(nullptr);
 
+    const bool stubborn = std::filesystem::exists(dir / "stubborn");
+    const bool linger = std::filesystem::exists(dir / "linger");
     const pid_t child = ::fork();
     if (child < 0) {
         std::perror("ks_fake_inhibitor: fork");
         return 126;
     }
     if (child == 0) {
+        if (stubborn) {
+            static_cast<void>(std::signal(SIGTERM, SIG_IGN));
+        }
         ::execvp(command_argv.front(), command_argv.data());
         std::_Exit(127);
     }
@@ -115,6 +128,11 @@ int main(int argc, char** argv) {
     }
     if (result != child) {
         return 126;
+    }
+    if (linger) {
+        for (;;) {
+            ::pause();
+        }
     }
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
