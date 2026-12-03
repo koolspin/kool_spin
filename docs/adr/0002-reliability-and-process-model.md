@@ -39,7 +39,7 @@ The maintainer's DJ software from the 1990s lost sets when Windows kernel audio 
 
 | Process | Contains | Allowed dependencies | If it crashes |
 |---|---|---|---|
-| **Supervisor** (`kool_spin`) | Starts, monitors, and restarts the other processes. Creates and owns the shared-memory regions, so they outlive any child. Writes the session journal. | Standard library only | The children keep running. Loading tracks and automatic recovery are unavailable until the orphaned engine is stopped (ADR 0003), and the UI says so. |
+| **Supervisor** (`kool_spin`) | Starts, monitors, and restarts the other processes. Creates and owns the shared-memory regions, so they outlive any child. Writes the session journal. Keeps the machine awake while a deck is loaded. | Standard library only. It runs system tools, `systemd-inhibit` on Linux and `caffeinate` on macOS, and links nothing for them | The children keep running. Loading tracks and automatic recovery are unavailable until the orphaned engine is stopped (ADR 0003), and the UI says so. |
 | **Engine** (`ks-engine`) | Audio device I/O, decks, mixer, output safety stage, MIDI I/O, controller mapping scripts. | miniaudio, libremidi, QuickJS-ng; later, a time-stretch library. On macOS, the IOKit and CoreFoundation system frameworks, for the power source | The supervisor restarts it. It maps the decoded tracks and its last published state from shared memory, and resumes playing with a short fade-in. |
 | **UI** (`ks-ui`) | Qt Quick interface, GPU waveforms. Hosts the library component, which owns the database. | Qt, SQLite | Audio and controllers are unaffected. The supervisor restarts it, and it rebuilds its view from the engine's state. |
 | **Workers** (`ks-worker`) | Decoding, tag reading, analysis. One job at a time; disposable. | FFmpeg, TagLib, qm-dsp, libebur128 | That job fails with an error, and the file is flagged so it isn't retried in a loop. Nothing else is affected. |
@@ -95,6 +95,7 @@ A bug must never become a full-scale blast through a PA.
   - a power-saving CPU profile, or running on battery;
   - audio callback load too close to the buffer deadline.
 - System sleep, display sleep, and macOS App Nap are blocked while any deck is loaded.
+- The supervisor blocks sleep by running a system tool around a `cat` that reads a pipe: `systemd-inhibit --what=sleep:idle --mode=block` on Linux, and `caffeinate -i -d` on macOS. Every engine holds the pipe's write end, so if the supervisor crashes, `cat` waits for the orphaned engine to exit, and sleep stays blocked while it plays. The supervisor stops the tool 5 s after the last deck is unloaded, tries a tool that fails again every 30 s, and tells the engine whether sleep is blocked, which its health check reports (`specs/health-checks/spec.md`, step 10b). Display sleep on Linux is the desktop's to block, through D-Bus, and waits for the Qt UI.
 - The engine runs the checks, and reports them in its log and in shared state (ADR 0003 §6; `specs/health-checks/spec.md`). On macOS, it reads the power source through IOKit.
 - macOS's App Nap and Low Power Mode wait for the Qt UI (Phase 3): App Nap applies to apps, and both need Foundation, which is Objective-C. Until then, the power-profile check is unknown on macOS.
 

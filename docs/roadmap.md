@@ -106,7 +106,7 @@ Exit criteria:
 - Per-process logs through shared memory, with shared timestamps.
 - Health checks reported by `ks-play`: real-time priority, memory locking, CPU power profile, battery. System sleep is blocked while decks are loaded.
   - **Step 10a, the health checks and memory locking: done** (`specs/health-checks/spec.md`). The engine raises its device thread to real-time priority if it can, locks its memory with `mlockall(MCL_CURRENT | MCL_ONFAULT)` on Linux and each track as it decodes, and once a second checks priority, memory locking, the power profile and source, and render load. It logs what starts failing, and `ks-play health` prints the health block.
-  - Step 10b, keeping the machine awake while a deck is loaded, through `systemd-inhibit` or `caffeinate`, is next.
+  - **Step 10b, keeping the machine awake: done** (`specs/health-checks/spec.md`). While a deck is loaded, and for 5 s after, the supervisor runs `systemd-inhibit` (Linux) or `caffeinate` (macOS) around a `cat` on a pipe the engine also holds, so sleep stays blocked while the engine plays, even after a supervisor crash. A tool that fails is reported once and tried again every 30 s, and `ks-play health` shows whether sleep is blocked.
 
 Exit criteria:
 
