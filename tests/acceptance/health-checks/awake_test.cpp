@@ -168,6 +168,9 @@ public:
     /// ends it.
     void linger() const { touch("linger"); }
 
+    /// From now on, each run ignores SIGTERM itself (its `cat` doesn't).
+    void deaf() const { touch("deaf"); }
+
     /// Every run so far, in order: only lines written whole.
     [[nodiscard]] std::vector<Run> runs() const {
         std::vector<Run> runs;
@@ -578,10 +581,17 @@ TEST_CASE("Awake: an inhibitor that fails", "[awake][process]") {
 
 TEST_CASE("Awake: stopping", "[awake][process]") {
     const Files files;
+    // Once with a fake that ignores SIGTERM too, which only the SIGKILL that
+    // kool_spin sends 1 s later ends.
+    const bool deaf = GENERATE(false, true);
+    CAPTURE(deaf);
     const FakeInhibitor fake;
     // The fake doesn't exit when its cat sees the engine's end of the pipe
     // close: only kool_spin's signal ends it.
     fake.linger();
+    if (deaf) {
+        fake.deaf();
+    }
     HealthSession session{inhibited_by(fake.command())};
     CAPTURE(session.stderr_text());
     load_and_play(session.dir(), files.track());

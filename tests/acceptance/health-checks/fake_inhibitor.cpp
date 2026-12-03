@@ -19,12 +19,14 @@
 //   '-', as a child, with its own standard input, and exits as the child
 //   does. Like the real tools, it holds its "block" while the command runs.
 //
-// Two more files change how it runs the command:
+// Three more files change how it runs:
 //
 // - <dir>/stubborn: the command runs with SIGTERM ignored, so that only
 //   SIGKILL ends it (an ignored signal stays ignored across exec);
 // - <dir>/linger: once the command has ended, the fake stays until a signal
-//   ends it, rather than exiting as the real tools do.
+//   ends it, rather than exiting as the real tools do;
+// - <dir>/deaf: the fake itself ignores SIGTERM, so that only SIGKILL ends
+//   it (its command doesn't, unless <dir>/stubborn exists too).
 
 #include <fcntl.h>
 #include <sys/types.h>
@@ -107,15 +109,17 @@ int main(int argc, char** argv) {
 
     const bool stubborn = std::filesystem::exists(dir / "stubborn");
     const bool linger = std::filesystem::exists(dir / "linger");
+    // Ignored before the fork, so that no SIGTERM can come in between.
+    if (std::filesystem::exists(dir / "deaf")) {
+        static_cast<void>(std::signal(SIGTERM, SIG_IGN));
+    }
     const pid_t child = ::fork();
     if (child < 0) {
         std::perror("ks_fake_inhibitor: fork");
         return 126;
     }
     if (child == 0) {
-        if (stubborn) {
-            static_cast<void>(std::signal(SIGTERM, SIG_IGN));
-        }
+        static_cast<void>(std::signal(SIGTERM, stubborn ? SIG_IGN : SIG_DFL));
         ::execvp(command_argv.front(), command_argv.data());
         std::_Exit(127);
     }
