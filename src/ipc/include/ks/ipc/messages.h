@@ -44,12 +44,17 @@
 /// | UnloadDeck | 24    | Deck (32 bits)                | 0           | Non-zero            |
 /// | DeckUnloaded | 25  | Empty                         | 0           | The UnloadDeck's    |
 /// | DecodeEnded | 26   | Track ID (64); frames (64); status (8) | 0  | 0                   |
+/// | OpenRecording | 27 | Empty                         | 0           | Non-zero            |
+/// | RecordingOpened | 28 | Empty                       | 1           | The OpenRecording's |
+/// | KeepAwake  | 29    | State (8 bits): 1 or 2        | 0           | 0                   |
 ///
 /// Types 4 to 8 come from specs/processes/spec.md requirement 6, types 9 to
 /// 14 from specs/client-rings/spec.md requirement 3, types 15 to 18 from
 /// specs/decode-worker/spec.md requirement 8, and types 19 to 23 from
 /// specs/track-loading/spec.md requirement 1, and types 24 to 26 from
-/// specs/ks-play/spec.md requirement 1. A slot is a client slot's index,
+/// specs/ks-play/spec.md requirement 1; types 27 and 28 from
+/// specs/engine-restart/spec.md requirement 17, and type 29 from
+/// specs/health-checks/spec.md requirement 26. A slot is a client slot's index,
 /// below kStateClients; a deck is a deck's index, below kStateDecks. Later
 /// steps add types with the same rules, each in its own spec.
 
@@ -97,6 +102,7 @@ enum class MessageType : std::uint8_t {
     DecodeEnded = 26,     ///< The supervisor tells a client how decoding of its load ended.
     OpenRecording = 27,   ///< A client asks the supervisor for the recording segment.
     RecordingOpened = 28, ///< The supervisor answers an OpenRecording with the segment.
+    KeepAwake = 29,       ///< The supervisor tells the engine whether sleep is blocked.
 };
 
 /// What an Error message reports. The values are part of the protocol. The
@@ -347,6 +353,22 @@ struct RecordingOpened {
     friend bool operator==(const RecordingOpened&, const RecordingOpened&) = default;
 };
 
+/// Whether the supervisor keeps the machine awake (KeepAwake). The values
+/// are part of the protocol; the message carries them in 8 bits.
+enum class KeepAwakeState : std::uint8_t {
+    Blocked = 1,    ///< Sleep is blocked: the inhibitor runs.
+    NotBlocked = 2, ///< Sleep isn't blocked.
+};
+
+/// The supervisor tells the engine whether the machine is kept awake, when
+/// that changes and after each Ready (specs/health-checks/spec.md
+/// requirement 26). A notification, with request ID 0.
+struct KeepAwake {
+    KeepAwakeState state = KeepAwakeState::NotBlocked;
+
+    friend bool operator==(const KeepAwake&, const KeepAwake&) = default;
+};
+
 } // namespace msg
 
 /// A message: its request ID and its body.
@@ -357,7 +379,7 @@ struct Message {
                  msg::Detach, msg::Detached, msg::Probe, msg::Probed, msg::Decode, msg::Decoded,
                  msg::LoadFile, msg::FileLoaded, msg::LoadTrack, msg::TrackLoaded,
                  msg::TrackReleased, msg::UnloadDeck, msg::DeckUnloaded, msg::DecodeEnded,
-                 msg::OpenRecording, msg::RecordingOpened>
+                 msg::OpenRecording, msg::RecordingOpened, msg::KeepAwake>
         body;
 
     friend bool operator==(const Message&, const Message&) = default;
