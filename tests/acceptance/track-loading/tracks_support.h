@@ -127,7 +127,7 @@ public:
             return std::nullopt;
         }
         const std::optional<ipc::DeckState> state =
-            ipc::SeqlockReader<ipc::DeckState>{std::span{state_->decks}[deck]}.try_read(1'000);
+            processes::test::read_whole(std::span{state_->decks}[deck]);
         if (!state || state->heartbeat == 0) {
             return std::nullopt;
         }
@@ -143,8 +143,7 @@ public:
 
     /// The status block's heartbeat; 0 if there's none yet.
     [[nodiscard]] std::uint64_t heartbeat() const {
-        const std::optional<ipc::EngineStatus> status =
-            ipc::SeqlockReader<ipc::EngineStatus>{state_->status}.try_read(1'000);
+        const std::optional<ipc::EngineStatus> status = processes::test::read_whole(state_->status);
         return status ? status->heartbeat : 0;
     }
 

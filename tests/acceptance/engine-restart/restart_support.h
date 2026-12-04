@@ -310,7 +310,7 @@ public:
             return std::nullopt;
         }
         const std::optional<ipc::DeckState> block =
-            ipc::SeqlockReader<ipc::DeckState>{std::span{state_->decks}[deck]}.try_read(1'000);
+            processes::test::read_whole(std::span{state_->decks}[deck]);
         if (!block || block->heartbeat == 0) {
             return std::nullopt;
         }
@@ -318,8 +318,7 @@ public:
     }
 
     [[nodiscard]] std::optional<ipc::MixerState> mixer() const {
-        const std::optional<ipc::MixerState> block =
-            ipc::SeqlockReader<ipc::MixerState>{state_->mixer}.try_read(1'000);
+        const std::optional<ipc::MixerState> block = processes::test::read_whole(state_->mixer);
         if (!block || block->heartbeat == 0) {
             return std::nullopt;
         }
@@ -327,8 +326,7 @@ public:
     }
 
     [[nodiscard]] std::optional<ipc::EngineStatus> status() const {
-        const std::optional<ipc::EngineStatus> block =
-            ipc::SeqlockReader<ipc::EngineStatus>{state_->status}.try_read(1'000);
+        const std::optional<ipc::EngineStatus> block = processes::test::read_whole(state_->status);
         if (!block || block->heartbeat == 0) {
             return std::nullopt;
         }

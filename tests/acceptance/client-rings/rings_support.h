@@ -105,8 +105,7 @@ public:
     /// The last status block published, or nothing if none was, or it
     /// couldn't be read.
     [[nodiscard]] std::optional<ipc::EngineStatus> status() const {
-        const std::optional<ipc::EngineStatus> status =
-            ipc::SeqlockReader<ipc::EngineStatus>{state_->status}.try_read(1'000);
+        const std::optional<ipc::EngineStatus> status = processes::test::read_whole(state_->status);
         if (!status || status->heartbeat == 0) {
             return std::nullopt;
         }
@@ -122,8 +121,7 @@ public:
     /// The last mixer block published, or nothing if none was, or it
     /// couldn't be read.
     [[nodiscard]] std::optional<ipc::MixerState> mixer() const {
-        const std::optional<ipc::MixerState> mixer =
-            ipc::SeqlockReader<ipc::MixerState>{state_->mixer}.try_read(1'000);
+        const std::optional<ipc::MixerState> mixer = processes::test::read_whole(state_->mixer);
         if (!mixer || mixer->heartbeat == 0) {
             return std::nullopt;
         }
