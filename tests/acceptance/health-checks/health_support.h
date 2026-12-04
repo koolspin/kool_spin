@@ -348,7 +348,7 @@ public:
 
     /// The health block, if it could be read.
     [[nodiscard]] std::optional<ipc::HealthState> health() const {
-        return ipc::SeqlockReader<ipc::HealthState>{state_->health}.try_read(1'000);
+        return processes::test::read_whole(state_->health);
     }
 
     /// Its pass count; 0 if it couldn't be read.

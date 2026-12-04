@@ -88,6 +88,27 @@ bool eventually(Done done, Milliseconds timeout = kWait) {
     }
 }
 
+/// How long read_whole() keeps trying.
+inline constexpr Milliseconds kSeqlockWait{1'000};
+
+/// A whole copy of `lock`'s value, trying again, with a yield between tries,
+/// while a write is in progress, for up to `timeout`; nothing if no write
+/// ended in that time. One burst of tries isn't a fair look: a writer that
+/// is preempted, or whose CPU is paused, in the middle of a write leaves the
+/// sequence odd for as long as it's stopped (ks::client reads the same way).
+template <typename T>
+std::optional<T> read_whole(ipc::Seqlock<T>& lock, Milliseconds timeout = kSeqlockWait) {
+    const ipc::SeqlockReader<T> reader{lock};
+    const Clock::time_point deadline = Clock::now() + timeout;
+    for (;;) {
+        std::optional<T> value = reader.try_read(1'000);
+        if (value.has_value() || Clock::now() >= deadline) {
+            return value;
+        }
+        std::this_thread::yield();
+    }
+}
+
 /// True if a process with ID `pid` exists, as a zombie or otherwise.
 inline bool exists(pid_t pid) noexcept {
     return pid > 0 && (::kill(pid, 0) == 0 || errno != ESRCH);
@@ -251,8 +272,7 @@ public:
     /// The last status block published, or nothing if none was, or it
     /// couldn't be read.
     [[nodiscard]] std::optional<ipc::EngineStatus> status() const {
-        const std::optional<ipc::EngineStatus> status =
-            ipc::SeqlockReader<ipc::EngineStatus>{state_->status}.try_read(1'000);
+        const std::optional<ipc::EngineStatus> status = read_whole(state_->status);
         if (!status || status->heartbeat == 0) {
             return std::nullopt;
         }
