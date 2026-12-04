@@ -87,12 +87,14 @@ ks_add_test(ks_ipc_tests
 
 ks_add_test(ks_engine_app_tests
     SOURCES engine_app/segment_track_test.cpp
+            engine_app/keep_awake_test.cpp
     LIBRARIES ks::engine_app)
 
 ks_add_test(ks_supervisor_tests
     SOURCES supervisor/log_dir_test.cpp
             supervisor/log_file_test.cpp
             supervisor/run_logs_test.cpp
+            supervisor/keep_awake_test.cpp
     LIBRARIES ks::supervisor)
 # run_logs_test.cpp runs the real engine to a starting failure.
 target_compile_definitions(ks_supervisor_tests PRIVATE

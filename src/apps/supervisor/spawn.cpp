@@ -16,6 +16,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <expected>
 #include <filesystem>
@@ -143,7 +144,18 @@ int set_attributes(posix_spawnattr_t* attributes) noexcept {
 /// descriptor from 3 up. `sources` are close-on-exec copies above every child
 /// number, so no move overwrites a descriptor that a later one needs.
 int set_file_actions(posix_spawn_file_actions_t* actions, std::span<const Inherit> fds,
-                     std::span<const ipc::Fd> sources) noexcept {
+                     std::span<const ipc::Fd> sources, std::span<const ipc::Fd> stdio) noexcept {
+    // Standard input, output, and error first: their sources are above every
+    // child number too.
+    for (std::size_t fd = 0; fd < stdio.size(); ++fd) {
+        if (stdio[fd].valid()) {
+            const int error =
+                ::posix_spawn_file_actions_adddup2(actions, stdio[fd].get(), static_cast<int>(fd));
+            if (error != 0) {
+                return error;
+            }
+        }
+    }
     int highest_child = 2;
     for (std::size_t i = 0; i < fds.size(); ++i) {
         const int error =
@@ -157,6 +169,9 @@ int set_file_actions(posix_spawn_file_actions_t* actions, std::span<const Inheri
     // POSIX_SPAWN_CLOEXEC_DEFAULT closes everything else; keep 0 to 2.
     static_cast<void>(highest_child);
     for (int fd = 0; fd <= 2; ++fd) {
+        if (stdio[static_cast<std::size_t>(fd)].valid()) {
+            continue;
+        }
         const int error = ::posix_spawn_file_actions_addinherit_np(actions, fd);
         if (error != 0) {
             return error;
@@ -188,7 +203,13 @@ int set_file_actions(posix_spawn_file_actions_t* actions, std::span<const Inheri
 std::expected<pid_t, std::error_code> spawn(const std::filesystem::path& program,
                                             std::span<const std::string> args,
                                             std::span<const Inherit> fds) {
-    if (!valid(fds)) {
+    return spawn(program, args, fds, Stdio{});
+}
+
+std::expected<pid_t, std::error_code> spawn(const std::filesystem::path& program,
+                                            std::span<const std::string> args,
+                                            std::span<const Inherit> fds, const Stdio& stdio) {
+    if (!valid(fds) || stdio.in < -1 || stdio.out < -1 || stdio.err < -1) {
         return std::unexpected{std::make_error_code(std::errc::invalid_argument)};
     }
 
@@ -219,12 +240,23 @@ std::expected<pid_t, std::error_code> spawn(const std::filesystem::path& program
         }
         sources.push_back(std::move(copy));
     }
+    std::array<ipc::Fd, 3> standard;
+    for (std::size_t fd = 0; const int given : {stdio.in, stdio.out, stdio.err}) {
+        if (given >= 0) {
+            ipc::Fd copy = duplicate_above(given, above);
+            if (!copy.valid()) {
+                return std::unexpected{error_from(errno)};
+            }
+            std::span{standard}[fd] = std::move(copy);
+        }
+        ++fd;
+    }
 
     FileActions actions;
     if (actions.error() != 0) {
         return std::unexpected{error_from(actions.error())};
     }
-    if (const int error = set_file_actions(actions.get(), fds, sources); error != 0) {
+    if (const int error = set_file_actions(actions.get(), fds, sources, standard); error != 0) {
         return std::unexpected{error_from(error)};
     }
     Attributes attributes;

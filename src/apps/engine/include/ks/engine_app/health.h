@@ -91,6 +91,10 @@ struct HealthReadings {
     std::uint64_t power_source = ipc::kPowerSourceUnknown;
     /// Requirement 9: Engine::take_peak_load() at this pass.
     double peak_load = 0.0;
+    /// Requirement 26: the last KeepAwake's state (ipc::kAwake...), and
+    /// whether a deck is loaded: the engine holds a track.
+    std::uint64_t awake = ipc::kAwakeUnknown;
+    bool deck_loaded = false;
 };
 
 /// The health pass (requirements 10 to 13): it keeps the last 10 s of peak

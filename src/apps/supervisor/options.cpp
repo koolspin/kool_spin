@@ -95,6 +95,21 @@ std::expected<void, std::string> set_stall(std::optional<std::uint32_t>& field,
     return {};
 }
 
+/// Sets --inhibit-command's program, an absolute path, for tests
+/// (specs/health-checks/spec.md requirement 23).
+std::expected<void, std::string> set_inhibit_command(std::optional<std::filesystem::path>& field,
+                                                     std::string_view value) {
+    if (field) {
+        return std::unexpected{std::string{"kool_spin: --inhibit-command given twice"}};
+    }
+    if (value.empty() || !value.starts_with('/')) {
+        return std::unexpected{
+            std::format("kool_spin: --inhibit-command takes an absolute path, not '{}'", value)};
+    }
+    field = std::filesystem::path{value};
+    return {};
+}
+
 /// The field a path option sets, or null if `option` isn't one.
 std::optional<std::filesystem::path>* path_field(Options& options, std::string_view option) {
     if (option == "--runtime-dir") {
@@ -120,7 +135,7 @@ bool takes_value(Options& options, std::string_view arg) {
     return path_field(options, arg) != nullptr || arg == "--track-memory" ||
            arg == "--crash-window" || arg == "--ready-timeout" || arg == "--hang-timeout" ||
            arg == "--ping-interval" || arg == "--journal-interval" ||
-           arg == "--journal-stall-after";
+           arg == "--journal-stall-after" || arg == "--inhibit-command";
 }
 
 /// Applies `value` to the option `arg`, one of those takes_value() accepts.
@@ -146,6 +161,9 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
     }
     if (arg == "--journal-stall-after") {
         return set_stall(options.journal_stall_after, value);
+    }
+    if (arg == "--inhibit-command") {
+        return set_inhibit_command(options.inhibit_command, value);
     }
     return set_track_memory(options.track_memory_mib, value);
 }

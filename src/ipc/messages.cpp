@@ -69,6 +69,7 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::Ready):
     case static_cast<std::uint16_t>(MessageType::TrackReleased):
     case static_cast<std::uint16_t>(MessageType::DecodeEnded):
+    case static_cast<std::uint16_t>(MessageType::KeepAwake):
         return TypeRules{.descriptors = 0, .request = RequestRule::Zero};
     default:
         return std::nullopt;
@@ -507,6 +508,30 @@ std::expected<Message, MessageError> decode_ended_body(const Frame& frame) {
     return Message{.request_id = frame.request_id, .body = ended};
 }
 
+/// True if `state` is a KeepAwakeState.
+bool valid_keep_awake(std::uint32_t state) noexcept {
+    return state == static_cast<std::uint32_t>(msg::KeepAwakeState::Blocked) ||
+           state == static_cast<std::uint32_t>(msg::KeepAwakeState::NotBlocked);
+}
+
+/// A KeepAwake's body.
+std::expected<Message, MessageError> keep_awake_body(const Frame& frame) {
+    BodyReader reader{frame.body};
+    const std::expected<std::uint32_t, MessageError> state = reader.integer(1);
+    if (!state) {
+        return std::unexpected{state.error()};
+    }
+    if (!reader.done()) {
+        return std::unexpected{MessageError::LongBody};
+    }
+    // Checked before the cast, so no value outside KeepAwakeState is made.
+    if (!valid_keep_awake(*state)) {
+        return std::unexpected{MessageError::BadField};
+    }
+    return Message{.request_id = frame.request_id,
+                   .body = msg::KeepAwake{.state = static_cast<msg::KeepAwakeState>(*state)}};
+}
+
 /// An Error message's body.
 std::expected<msg::Error, MessageError> decode_error(std::span<const std::byte> body) {
     BodyReader reader{body};
@@ -586,8 +611,12 @@ static_assert(std::is_same_v<
               std::variant_alternative_t<static_cast<std::size_t>(MessageType::RecordingOpened) - 1,
                                          decltype(Message::body)>,
               msg::RecordingOpened>);
+static_assert(
+    std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::KeepAwake) - 1,
+                                              decltype(Message::body)>,
+                   msg::KeepAwake>);
 static_assert(std::variant_size_v<decltype(Message::body)> ==
-              static_cast<std::size_t>(MessageType::RecordingOpened));
+              static_cast<std::size_t>(MessageType::KeepAwake));
 
 std::optional<MessageType> type_of(const Message& message) noexcept {
     // The variant's alternatives are in the order of the types, which start
@@ -735,6 +764,15 @@ bool append_fields(std::vector<std::byte>& body, const msg::DecodeEnded& ended) 
     return true;
 }
 
+bool append_fields(std::vector<std::byte>& body, const msg::KeepAwake& keep_awake) {
+    const auto state = static_cast<std::uint32_t>(keep_awake.state);
+    if (!valid_keep_awake(state)) {
+        return false;
+    }
+    append_integer(body, state, 1);
+    return true;
+}
+
 } // namespace
 
 std::expected<Message, MessageError> decode(const Frame& frame) {
@@ -816,6 +854,8 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
         return empty_body<msg::OpenRecording>(frame);
     case MessageType::RecordingOpened:
         return empty_body<msg::RecordingOpened>(frame);
+    case MessageType::KeepAwake:
+        return keep_awake_body(frame);
     }
     return std::unexpected{MessageError::UnknownType};
 }

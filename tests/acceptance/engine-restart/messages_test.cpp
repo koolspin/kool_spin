@@ -105,7 +105,7 @@ TEST_CASE("Restart messages: round trip and refusals", "[messages]") {
     SECTION("the next type is unknown") {
         // The first number after the new types: not a MessageType.
         Frame unknown = frame(MessageType::Ping, 1, {});
-        unknown.type = 29;
+        unknown.type = 30;
         CHECK(decode(unknown) == std::unexpected{MessageError::UnknownType});
     }
 }

@@ -101,10 +101,10 @@ constexpr std::size_t kMaxSysfsRoot = 4'096;
 
 bool takes_value(std::string_view arg) noexcept {
     return arg == "--supervisor-fd" || arg == "--state-fd" || arg == "--log-fd" ||
-           arg == "--record-fd" || arg == "--track" || arg == "--start-delay" ||
-           arg == "--hang-control-after" || arg == "--runtime-dir" || arg == "--state-dir" ||
-           arg == "--backend" || arg == "--device" || arg == "--rate" || arg == "--channels" ||
-           arg == "--period" || (kHasSysfsRoot && arg == "--sysfs-root");
+           arg == "--record-fd" || arg == "--keep-awake-fd" || arg == "--track" ||
+           arg == "--start-delay" || arg == "--hang-control-after" || arg == "--runtime-dir" ||
+           arg == "--state-dir" || arg == "--backend" || arg == "--device" || arg == "--rate" ||
+           arg == "--channels" || arg == "--period" || (kHasSysfsRoot && arg == "--sysfs-root");
 }
 
 /// `--track <id>:<fd>`: adds the track, refusing an ID of 0, a repeated ID or
@@ -231,7 +231,7 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
         return set_once(options.hang_control_after_ms, arg, *after);
     }
     if (arg == "--supervisor-fd" || arg == "--state-fd" || arg == "--log-fd" ||
-        arg == "--record-fd") {
+        arg == "--record-fd" || arg == "--keep-awake-fd") {
         const std::expected<int, std::string> fd = parse_fd(arg, value);
         if (!fd) {
             return std::unexpected{fd.error()};
@@ -244,6 +244,9 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
         }
         if (arg == "--record-fd") {
             return set_once(options.record_fd, arg, *fd);
+        }
+        if (arg == "--keep-awake-fd") {
+            return set_once(options.keep_awake_fd, arg, *fd);
         }
         return set_once(options.supervisor_fd, arg, *fd);
     }
@@ -275,8 +278,11 @@ std::string usage() {
         "  --period <frames>  the device period, {} to {} (default: the backend's)\n"
         "  --help             print this text and exit\n"
         "\n"
-        "kool_spin gives every engine this, if it has a state folder:\n"
-        "  --state-dir <path> the folder to hold a second engine lock in\n"
+        "kool_spin gives every engine these:\n"
+        "  --state-dir <path> the folder to hold a second engine lock in, if it has\n"
+        "                     a state folder\n"
+        "  --keep-awake-fd <n> a pipe to hold open, so that the machine stays awake\n"
+        "                     while a deck is loaded, even if kool_spin has gone\n"
         "\n"
         "kool_spin gives a restarted engine these too:\n"
         "  --track <id>:<fd>  a track the old engine held, in the segment at <fd>;\n"
