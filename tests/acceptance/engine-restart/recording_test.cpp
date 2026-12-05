@@ -41,6 +41,28 @@ std::vector<float> pattern(std::uint64_t first, std::uint64_t count) {
     return samples;
 }
 
+/// Stops a writer thread and joins it when it goes out of scope, so that a
+/// failed REQUIRE ends the test rather than std::terminate.
+class StopsWriter {
+public:
+    StopsWriter(std::atomic<bool>& stop, std::thread& thread) noexcept
+        : stop_{&stop}, thread_{&thread} {}
+    StopsWriter(const StopsWriter&) = delete;
+    StopsWriter& operator=(const StopsWriter&) = delete;
+    StopsWriter(StopsWriter&&) = delete;
+    StopsWriter& operator=(StopsWriter&&) = delete;
+    ~StopsWriter() {
+        stop_->store(true);
+        if (thread_->joinable()) {
+            thread_->join();
+        }
+    }
+
+private:
+    std::atomic<bool>* stop_;
+    std::thread* thread_;
+};
+
 /// A zero-filled segment: valid, and empty.
 std::unique_ptr<RecordingSegment> empty_segment() {
     return std::make_unique<RecordingSegment>();
@@ -54,12 +76,13 @@ TEST_CASE("Recording segment: layout, wrap, and slow readers", "[recording]") {
         CHECK(kRecordingChannels == 2);
         CHECK(kMaxBoundaries == 64);
         CHECK(offsetof(RecordingSegment, frames_written) == 0);
+        CHECK(offsetof(RecordingSegment, frames_writing) == 8);
         CHECK(offsetof(RecordingSegment, starts) == ks::ipc::kSharedAlignment);
         CHECK(sizeof(ks::ipc::RecordingBoundary) == 16);
         CHECK(ks::ipc::kRecordingSegmentSize ==
               ks::ipc::kSegmentHeaderSize + sizeof(RecordingSegment));
         CHECK(static_cast<int>(ks::ipc::SegmentKind::Recording) == 5);
-        CHECK(ks::ipc::kRecordingLayoutVersion == 1);
+        CHECK(ks::ipc::kRecordingLayoutVersion == 2);
     }
 
     SECTION("zero-filled memory is an empty recording") {
@@ -194,4 +217,50 @@ TEST_CASE("Recording segment: layout, wrap, and slow readers", "[recording]") {
         CHECK(good > 0);
         static_cast<void>(told);
     }
+}
+
+TEST_CASE("Recording segment: a read the writer is overwriting", "[recording]") {
+    // Long writes, so that each one overwrites many frames before it stores
+    // frames_written, and reads of the oldest frames kept, which those
+    // writes are overwriting. A whole number of thousands of frames, so
+    // every write's frames are the same pattern.
+    constexpr std::uint64_t kLong = 64'000;
+    const std::vector<float> frames = pattern(0, kLong);
+    const auto segment = empty_segment();
+    RecordingWriter writer{*segment, 1};
+    const RecordingReader reader{*segment};
+    std::atomic<bool> stop{false};
+    std::thread thread{[&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            writer.write(frames);
+        }
+    }};
+    const StopsWriter stops{stop, thread};
+    std::uint64_t good = 0;
+    std::uint64_t told = 0;
+    std::uint64_t reads = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (std::chrono::steady_clock::now() < end) {
+        const std::uint64_t written = reader.frames_written();
+        if (written < kRecordingFrames) {
+            continue;
+        }
+        // From the oldest frames kept on through two long writes' worth:
+        // what the write in progress overwrites, then frames it can't reach.
+        const std::uint64_t first = written - kRecordingFrames + ((reads++ % 128) * 1'000);
+        const auto read = reader.read(first, 1'000);
+        if (read) {
+            ++good;
+            CAPTURE(first, written, reader.frames_written());
+            REQUIRE(*read == pattern(first, 1'000));
+        } else {
+            CHECK(read.error() == RecordingError::Overwritten);
+            ++told;
+        }
+    }
+    // Both kinds of read happened: frames the write in progress reaches are
+    // reported overwritten, and later ones are read whole.
+    CAPTURE(good, told);
+    CHECK(good > 0);
+    CHECK(told > 0);
 }
