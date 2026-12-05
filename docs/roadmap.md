@@ -88,6 +88,8 @@ Exit criteria:
 
 ### Phase 1b: Processes and crash recovery
 
+**Status:** complete on 2026-12-05.
+
 **How it's built:** interactively for the shared-memory segments, the sockets, and the supervisor's restart logic. Loops for the decode worker, `ks-play`, and the fuzz tests.
 
 - Supervisor, engine, and decode-worker processes, plus `ks-play`, a CLI client for manual testing. The supervisor is the hub: it creates every shared-memory segment and passes it on.
@@ -110,17 +112,17 @@ Exit criteria:
 
 Exit criteria:
 
-- [ ] `[auto]` Tests are clean under the `rtsan`, `tsan`, and `asan` presets. Socket message parsing, the track segment header, and the session journal are fuzzed under `fuzz`.
+- [x] `[auto]` Tests are clean under the `rtsan`, `tsan`, and `asan` presets. Socket message parsing, the track segment header, and the session journal are fuzzed under `fuzz`. *In CI on every pull request, and in the nightly stress jobs (every test ten times on Linux `tsan` and macOS `release`), which first passed on 2026-12-04. Fuzz targets: the socket protocol, the track segment, and the session journal, besides the command decoder, the resume state, the harness's script parser, log records, and `ks-play`'s arguments.*
 - [x] `[auto]` Killing `ks-play` or a decode worker with `kill -9` during playback leaves no gap in the recorded output. *"Chaos: killing a client, a worker, or a file leaves no gap" (step 7a): a 440 Hz sine's zero crossings stay within one frame of their spacing across each kill.*
 - [x] `[auto]` Killing the engine with `kill -9` resumes playback at the right position with a fade-in. Restart time is measured; target under 1 second. *"Restart: kill -9 resumes at the right position" (step 7a): the position is within 10 ms and the restart time is printed.*
-- [x] `[auto]` An engine whose audio thread stops making progress is killed and restarted, and resumes the same way as after a crash. *"Hang: a stalled heartbeat is killed and the deck resumes" (step 7b): `SIGSTOP` freezes the engine, the supervisor kills it within 1.5 s, and the deck resumes at the right position with a fade-in. The manual check on the Inpulse 500 is still to do.*
-- [x] `[auto]` Killing the supervisor with `kill -9` leaves playback running. Relaunching reports the running engine and can stop it. *"Supervisor crash: playback has no gap", "Relaunch: without a terminal, the engine is left running", and "Relaunch: --stop-previous stops it and starts a session" (step 8). The manual check on the Inpulse 500 is still to do.*
+- [x] `[auto]` An engine whose audio thread stops making progress is killed and restarted, and resumes the same way as after a crash. *"Hang: a stalled heartbeat is killed and the deck resumes" (step 7b): `SIGSTOP` freezes the engine, the supervisor kills it within 1.5 s, and the deck resumes at the right position with a fade-in. On the Inpulse 500, confirmed by the maintainer on 2026-12-05 on Linux and macOS: `kill -STOP` on `ks-engine` is killed and restarted, and the deck fades back in where it would have been.*
+- [x] `[auto]` Killing the supervisor with `kill -9` leaves playback running. Relaunching reports the running engine and can stop it. *"Supervisor crash: playback has no gap", "Relaunch: without a terminal, the engine is left running", and "Relaunch: --stop-previous stops it and starts a session" (step 8). On the Inpulse 500, confirmed by the maintainer on 2026-12-05 on Linux and macOS: playback goes on after `kill -9` with sleep still blocked, and a relaunch reports the engine and stops it.*
 - [x] `[auto]` Corrupted shared state makes the engine start clean with decks paused; it never crashes. *"Engine process: corrupted state starts clean" (step 7a), and the crash-loop guard's clean restart.*
 - [x] `[auto]` Deleting a playing track's file doesn't interrupt playback. *"Supervisor tracks: deleting the file while it plays" (pull request #39): a 10-minute WAV is deleted as soon as it loads, and it still decodes in full while the deck plays on, on Linux and macOS. The recorded output has no gap: "Chaos: killing a client, a worker, or a file leaves no gap" (step 7a).*
 - [x] `[auto]` After all processes are killed, relaunching restores the previous session with decks paused. *"Journal restore: after everything is killed" (step 9c): two decks, their rates, cue points, and the mixer come back, each deck within a block of the journal's position.*
-- [ ] `[manual]` Removing the USB drive that holds a playing track doesn't interrupt it.
-- [ ] `[manual]` The one-hour soak test passes again with all processes running, driven through `ks-play`.
-- [ ] `[manual]` After a reboot, launching restores the previous session with decks paused.
+- [x] `[manual]` Removing the USB drive that holds a playing track doesn't interrupt it. *Confirmed by the maintainer on 2026-12-05 on Linux and macOS: the track, loaded through `ks-play`, played on with no gap.*
+- [x] `[manual]` The one-hour soak test passes again with all processes running, driven through `ks-play`. *Confirmed by the maintainer on 2026-12-05 on Linux and macOS, on the Inpulse 500 at 128 frames and 44.1 kHz: a script drove `ks-play` as `soak.harness` drives the harness (4 decks; every minute a reload, seeks, and rate changes, reverse included; the crossfader every 5 s), with no late blocks and no failed commands.*
+- [x] `[manual]` After a reboot, launching restores the previous session with decks paused. *Confirmed by the maintainer on 2026-12-05 on Linux and macOS: two decks came back paused near their positions, with their rate, cue point, crossfader, and fader.*
 
 ## Phase 2: Library and analysis
 
