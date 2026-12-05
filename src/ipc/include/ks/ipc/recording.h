@@ -25,7 +25,7 @@
 namespace ks::ipc {
 
 /// The layout version in a recording segment's header.
-inline constexpr std::uint32_t kRecordingLayoutVersion = 1;
+inline constexpr std::uint32_t kRecordingLayoutVersion = 2;
 
 /// Frames the ring keeps: 2^22, about 95 s at 44.1 kHz.
 inline constexpr std::size_t kRecordingFrames = std::size_t{1} << 22U;
@@ -50,6 +50,10 @@ struct RecordingBoundary {
 struct RecordingSegment {
     /// Total frames ever recorded, release-stored after each write's frames.
     alignas(kSharedAlignment) std::uint64_t frames_written;
+    /// Where the latest write ends, stored before its frames, behind a release
+    /// fence: frames before `frames_writing - kRecordingFrames` may be
+    /// overwritten. Never less than `frames_written`, and never goes back.
+    std::uint64_t frames_writing;
     /// How many engines have started on the segment.
     alignas(kSharedAlignment) std::uint64_t starts;
     std::array<RecordingBoundary, kMaxBoundaries> boundaries;
@@ -62,6 +66,7 @@ struct RecordingSegment {
 static_assert(std::is_standard_layout_v<RecordingSegment>);
 static_assert(std::is_trivially_copyable_v<RecordingSegment>);
 static_assert(offsetof(RecordingSegment, frames_written) == 0);
+static_assert(offsetof(RecordingSegment, frames_writing) == 8);
 static_assert(offsetof(RecordingSegment, starts) == kSharedAlignment);
 static_assert(offsetof(RecordingSegment, boundaries) == kSharedAlignment + 8);
 static_assert(offsetof(RecordingSegment, samples) % kSharedAlignment == 0);
@@ -78,7 +83,9 @@ public:
     /// Attaches to `segment`, which must outlive the writer, as an engine
     /// starting at `host_time`: records a boundary at the segment's
     /// `frames_written` (the last one's slot again after kMaxBoundaries),
-    /// adds one to `starts`, and continues `frames_written` from there.
+    /// adds one to `starts`, and continues `frames_written` from there. It
+    /// keeps `frames_writing` where a writer that died mid-write left it, if
+    /// that's ahead of `frames_written` by at most kRecordingFrames.
     RecordingWriter(RecordingSegment& segment, std::uint64_t host_time) noexcept;
 
     RecordingWriter(const RecordingWriter&) = delete;
@@ -88,9 +95,10 @@ public:
     ~RecordingWriter() = default;
 
     /// Appends `interleaved`, which holds whole frames (a multiple of
-    /// kRecordingChannels samples; a trailing part of a frame is ignored),
-    /// then release-stores `frames_written`. Never waits, allocates, or
-    /// reads the segment's counters back.
+    /// kRecordingChannels samples; a trailing part of a frame is ignored):
+    /// stores `frames_writing`, a release fence, the frames, then a release
+    /// store of `frames_written`. Never waits, allocates, or reads the
+    /// segment's counters back.
     void write(std::span<const float> interleaved) noexcept KS_NONBLOCKING;
 
     /// Total frames recorded, from the writer's own copy.
@@ -99,6 +107,8 @@ public:
 private:
     RecordingSegment* segment_;
     std::uint64_t frames_ = 0;
+    /// The writer's copy of `frames_writing`.
+    std::uint64_t writing_ = 0;
 };
 
 /// Why a read failed.
@@ -128,9 +138,9 @@ public:
     [[nodiscard]] std::vector<RecordingBoundary> boundaries() const;
 
     /// Frames [first, first + count), interleaved (`count` × kRecordingChannels
-    /// samples), copied, then checked: if the writer reached the range while
-    /// it was copied, or before, the error is Overwritten; if the range
-    /// extends past `frames_written`, NotYet.
+    /// samples), copied, then checked against `frames_writing`: if the writer
+    /// reached the range while it was copied, or before, the error is
+    /// Overwritten; if the range extends past `frames_written`, NotYet.
     [[nodiscard]] std::expected<std::vector<float>, RecordingError> read(std::uint64_t first,
                                                                          std::uint64_t count) const;
 

@@ -27,11 +27,23 @@ RecordingWriter::RecordingWriter(RecordingSegment& segment, std::uint64_t host_t
     store_shared(boundary.frame, frames_, std::memory_order_relaxed);
     store_shared(boundary.host_time, host_time, std::memory_order_relaxed);
     store_shared(segment.starts, starts + 1, std::memory_order_release);
+    // Another process wrote it: kept only if it's where a write that began
+    // at frames_written could have ended.
+    const std::uint64_t writing = load_shared(segment.frames_writing, std::memory_order_relaxed);
+    writing_ = writing >= frames_ && writing - frames_ <= kRecordingFrames ? writing : frames_;
+    store_shared(segment.frames_writing, writing_, std::memory_order_relaxed);
 }
 
 void RecordingWriter::write(std::span<const float> interleaved) noexcept KS_NONBLOCKING {
     const std::size_t frames = interleaved.size() / kRecordingChannels;
     const std::span<std::uint32_t> samples{segment_->samples};
+    // Announces the write before any of its frames: a reader that copies one
+    // of them then sees this store, through this fence and its own (Boehm
+    // 2012, as for the seqlock), and knows which frames it may have caught
+    // being overwritten.
+    writing_ = std::max<std::uint64_t>(writing_, frames_ + frames);
+    store_shared(segment_->frames_writing, writing_, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
     for (std::size_t i = 0; i < frames; ++i) {
         for (std::size_t channel = 0; channel < kRecordingChannels; ++channel) {
             std::atomic_ref{samples[index_of(frames_ + i, channel)]}.store(
@@ -77,11 +89,10 @@ std::expected<std::vector<float>, RecordingError> RecordingReader::read(std::uin
     if (count > written || first > written - count) {
         return std::unexpected{RecordingError::NotYet};
     }
-    // The writer is at `written`, so only the newest kRecordingFrames are intact.
-    const auto overtaken = [first](std::uint64_t at) {
-        return at > kRecordingFrames && first < at - kRecordingFrames;
-    };
-    if (overtaken(written)) {
+    // A write that ends at `at` overwrites frames before
+    // `at - kRecordingFrames`. (Written as a sum: no unsigned wrap.)
+    const auto overtaken = [first](std::uint64_t at) { return first + kRecordingFrames < at; };
+    if (overtaken(load_shared(segment_->frames_writing, std::memory_order_relaxed))) {
         return std::unexpected{RecordingError::Overwritten};
     }
     std::vector<float> samples;
@@ -93,9 +104,10 @@ std::expected<std::vector<float>, RecordingError> RecordingReader::read(std::uin
                 std::atomic_ref{shared[index_of(frame, channel)]}.load(std::memory_order_relaxed)));
         }
     }
-    // Nothing the writer did while we copied may have reached the range.
+    // If any frame copied came from a write, this fence and the one in that
+    // write make the next load see its frames_writing, or a later one.
     std::atomic_thread_fence(std::memory_order_acquire);
-    if (overtaken(frames_written())) {
+    if (overtaken(load_shared(segment_->frames_writing, std::memory_order_relaxed))) {
         return std::unexpected{RecordingError::Overwritten};
     }
     return samples;
