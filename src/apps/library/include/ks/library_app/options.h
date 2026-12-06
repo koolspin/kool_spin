@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// ks-library's command line (specs/library-core/spec.md requirements 23,
+/// 24, and 26), parsed without touching the file system or the environment,
+/// so it can be fuzzed.
+
+#include <expected>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+
+namespace ks::library_app {
+
+/// `folder add <path>`.
+struct FolderAdd {
+    /// Absolute: the argument resolved against the working directory,
+    /// lexically, without following symbolic links. add_music_folder()
+    /// makes it canonical.
+    std::filesystem::path path;
+};
+
+/// `folder remove <path>`.
+struct FolderRemove {
+    /// Absolute: the argument resolved against the working directory,
+    /// lexically, without following symbolic links, as requirement 21 says.
+    std::filesystem::path path;
+};
+
+/// `folder list [--long]`.
+struct FolderList {
+    bool long_format = false;
+};
+
+/// `--help`.
+struct Help {};
+
+using Request = std::variant<FolderAdd, FolderRemove, FolderList, Help>;
+
+/// A parsed command line.
+struct Invocation {
+    /// `--library-dir`'s value, made absolute against the working directory;
+    /// nothing for the default folder.
+    std::optional<std::filesystem::path> library_dir;
+    Request request;
+};
+
+/// Parses `args` (without the program name). `cwd` resolves relative paths.
+/// Returns why not for a usage error: the text is one line, without the
+/// `ks-library: ` prefix.
+[[nodiscard]] std::expected<Invocation, std::string> parse(std::span<const std::string_view> args,
+                                                           const std::filesystem::path& cwd);
+
+/// The usage text for `--help`.
+[[nodiscard]] std::string usage();
+
+} // namespace ks::library_app
