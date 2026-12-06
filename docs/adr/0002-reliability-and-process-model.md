@@ -84,7 +84,7 @@ A bug must never become a full-scale blast through a PA.
 
 - Users' music files are never modified unless they opt in.
 - One process owns the library database. SQLite runs in WAL mode with `synchronous=FULL`, and bulk writes are batched.
-- Rotating database backups are made at startup: the last five, with `VACUUM INTO`. Waveform summaries live in a cache folder, not in the database, so it stays small enough to copy (ADR 0004 §6).
+- Rotating database backups are made with `VACUUM INTO`, daily and before every migration, and the last five are kept. Waveform summaries live in a cache folder, not in the database, so it stays small enough to copy (ADR 0004 §6).
 - The session journal (loaded tracks, positions, cue points, mixer state) is written atomically, within a second of any change. After an engine crash, the engine resumes playing. After an app or system restart, the session is restored with decks paused.
 
 ### 7. Environment checks and power management

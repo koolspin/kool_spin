@@ -1,6 +1,6 @@
 # Feature: Library core (step 2)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-06. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 2 (ADR 0004 §11)
 - **Built by:** loop
 
@@ -147,7 +147,7 @@ Create the library database and the program that owns it. `ks-library` opens `li
 
 ### The ADR
 
-31. **ADR 0004 §6** says that a writer backs up when the newest backup is more than 24 hours old, and before any migration; that a failed backup is a warning, except before a migration, which it stops; and that read-only commands migrate an older database through the writer's lock (requirement 9).
+31. **ADR 0004 §1 and §6** say (done with this spec, since a loop can't edit ADRs) that a writer backs up when the newest backup is more than 24 hours old, and before any migration; that a failed backup is a warning, except before a migration, which it stops; and that read-only commands migrate an older database through the writer's lock (requirement 9).
 
 ## Acceptance criteria
 
@@ -214,7 +214,7 @@ Everywhere:
 
 ## Open questions
 
-None, once the maintainer approves:
+None. The maintainer approved these on 2026-12-06, with the spec:
 
 1. **The writer's backup before a migration is required** (requirement 18): if it fails, the migration doesn't run. ADR 0004 §6 calls every failed backup a warning.
 2. **A reader migrates an older database** through the writer's lock (requirement 9), rather than refusing to read until a write command has run.

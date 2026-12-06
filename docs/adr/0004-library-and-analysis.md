@@ -49,7 +49,7 @@ Constraints:
   - It reads and writes the database itself; the supervisor never touches it.
 - **One writer, any number of readers.**
   - A process that writes holds an exclusive lock on a file beside the database, as the state folder's locks do (ADR 0003 §12). A second writer is refused, and says which process holds the lock.
-  - Read-only commands, such as `search`, open the database read-only and take no lock. WAL mode lets them run during a scan.
+  - Read-only commands, such as `search`, open the database read-only and take no lock. WAL mode lets them run during a scan. One that finds the database at an older schema version migrates it first, as a writer, through the lock (`specs/library-core/spec.md`).
 
 ### 2. Library jobs through the supervisor
 
@@ -119,8 +119,9 @@ Constraints:
   - The database runs in WAL mode with `synchronous=FULL` (ADR 0002 §6).
   - A database newer than the program is refused, not opened.
 - **Backups.**
-  - At start, before any migration, the writer copies the database with `VACUUM INTO` to `backups/library-<time>.db`, beside it, and keeps the last five.
-  - A failed backup is a warning, not an error.
+  - The writer copies the database with `VACUUM INTO` to `backups/library-<time>.db`, beside it, and keeps the last five.
+  - It makes one when it opens the database, if the newest backup is more than 24 hours old, and always before a migration. A command-line tool opens it at every write command, so a backup at every start would leave five copies from minutes apart.
+  - A failed backup is a warning, not an error, except before a migration, which it stops: the migration is the change a backup is for.
 - **Waveform summaries live outside the database,** in a cache folder: `$XDG_CACHE_HOME/kool_spin/` (by default `~/.cache/kool_spin/`), or `~/Library/Caches/kool_spin/`.
   - There is one file per audio hash and analyzer version, written atomically.
   - At 3 bands and about 100 points a second, a 6-minute track's summary is about 108 KB, or about 10 GB for 100,000 tracks, which a backup at every start can't copy.
