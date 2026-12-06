@@ -1,6 +1,6 @@
 # ADR 0001: Language, frameworks, and license
 
-- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model) and [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory)
+- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model) [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory), and [ADR 0004](0004-library-and-analysis.md) (library and analysis)
 - **Date:** 2026-11-08
 
 ## Context
@@ -31,6 +31,7 @@ kool_spin runs as several processes (supervisor, engine, UI, workers), and each 
 | Database | SQLite (WAL mode, FTS5) with SQLiteCpp | Hand-written SQL and versioned migrations; no ORM. One process owns the database. |
 | Beat grid and BPM | qm-dsp (vendored), in worker processes | |
 | Loudness | libebur128, in worker processes | |
+| Content hash | xxHash (XXH3, 128 bits), in worker processes | Identifies a track by its compressed audio, so moved, renamed, and retagged files keep their analysis (ADR 0004 §4). |
 | Key lock (later) | Rubber Band v3; Signalsmith Stretch as an alternative | Runs in the engine process. |
 | MIDI | libremidi, in the engine process | Hot-plug support. |
 | HID (later) | hidapi; libusb for bulk-transfer devices | |

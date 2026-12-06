@@ -1,6 +1,6 @@
 # ADR 0002: Reliability and process model
 
-- **Status:** Accepted; amended by [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory)
+- **Status:** Accepted; amended by [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory) and [ADR 0004](0004-library-and-analysis.md) (library and analysis)
 - **Date:** 2026-11-08
 
 ## Context
@@ -41,8 +41,8 @@ The maintainer's DJ software from the 1990s lost sets when Windows kernel audio 
 |---|---|---|---|
 | **Supervisor** (`kool_spin`) | Starts, monitors, and restarts the other processes. Creates and owns the shared-memory regions, so they outlive any child. Writes the session journal. Keeps the machine awake while a deck is loaded. | Standard library only. It runs system tools, `systemd-inhibit` on Linux and `caffeinate` on macOS, and links nothing for them | The children keep running. Loading tracks and automatic recovery are unavailable until the orphaned engine is stopped (ADR 0003), and the UI says so. |
 | **Engine** (`ks-engine`) | Audio device I/O, decks, mixer, output safety stage, MIDI I/O, controller mapping scripts. | miniaudio, libremidi, QuickJS-ng; later, a time-stretch library. On macOS, the IOKit and CoreFoundation system frameworks, for the power source | The supervisor restarts it. It maps the decoded tracks and its last published state from shared memory, and resumes playing with a short fade-in. |
-| **UI** (`ks-ui`) | Qt Quick interface, GPU waveforms. Hosts the library component, which owns the database. | Qt, SQLite | Audio and controllers are unaffected. The supervisor restarts it, and it rebuilds its view from the engine's state. |
-| **Workers** (`ks-worker`) | Decoding, tag reading, analysis. One job at a time; disposable. | FFmpeg, TagLib, qm-dsp, libebur128 | That job fails with an error, and the file is flagged so it isn't retried in a loop. Nothing else is affected. |
+| **UI** (`ks-ui`) | Qt Quick interface, GPU waveforms. Hosts the library component, which owns the database. Until the UI exists (Phase 2), the `ks-library` command-line tool hosts it, as a client of the supervisor (ADR 0004 §1). | Qt, SQLite, SQLiteCpp | Audio and controllers are unaffected. The supervisor restarts it, and it rebuilds its view from the engine's state. |
+| **Workers** (`ks-worker`) | Decoding, tag reading, audio hashing, analysis. One job at a time; disposable. Library work runs at low priority, and only one at a time while a deck plays (ADR 0004 §3). | FFmpeg, TagLib, qm-dsp, libebur128, xxHash | That job fails with an error, and the file is flagged so it isn't retried in a loop. Nothing else is affected. |
 
 Adding a dependency to the engine or the supervisor requires updating this ADR.
 
@@ -84,7 +84,7 @@ A bug must never become a full-scale blast through a PA.
 
 - Users' music files are never modified unless they opt in.
 - One process owns the library database. SQLite runs in WAL mode with `synchronous=FULL`, and bulk writes are batched.
-- Rotating database backups are made at startup.
+- Rotating database backups are made at startup: the last five, with `VACUUM INTO`. Waveform summaries live in a cache folder, not in the database, so it stays small enough to copy (ADR 0004 §6).
 - The session journal (loaded tracks, positions, cue points, mixer state) is written atomically, within a second of any change. After an engine crash, the engine resumes playing. After an app or system restart, the session is restored with decks paused.
 
 ### 7. Environment checks and power management

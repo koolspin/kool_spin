@@ -2,7 +2,7 @@
 
 Open-source DJ application, GPL-3.0-or-later. C++23, CMake, vcpkg, Qt 6 Quick, miniaudio. It runs as several processes so the music keeps playing when any part fails.
 
-- Decisions: `docs/adr/`. ADR 0001 covers the stack; ADR 0002 covers reliability and the process model; ADR 0003 covers engine threading, IPC, and memory. Read them before adding a dependency, crossing a process boundary, or changing the audio thread or shared memory.
+- Decisions: `docs/adr/`. ADR 0001 covers the stack; ADR 0002 covers reliability and the process model; ADR 0003 covers engine threading, IPC, and memory; ADR 0004 covers the library and analysis. Read them before adding a dependency, crossing a process boundary, or changing the audio thread or shared memory.
 - Plan and exit criteria: `docs/roadmap.md`.
 - How features get built (specs, acceptance tests, build loops): `docs/process.md`.
 
@@ -18,7 +18,7 @@ Phase 1, the headless engine and process model, is split in two by ADR 0003. Pha
 
 Phase 1b, separate processes (supervisor, engine, decode worker, and the `ks-play` client) and crash recovery, is complete (2026-12-05). It delivered the shared-memory segments, the socket protocol, `kool_spin` starting `ks-engine` and welcoming clients, the clients' command rings, per-process logs, the audio thread's events in the engine's log, the decode worker, loading tracks through the supervisor into the engine, and `ks-play`, the command-line client (with `ks::client`, unloading decks, and decode results); restarting the engine when it ends, with a crash-loop guard and a recording segment for chaos tests; hang detection (the supervisor kills an engine whose heartbeat stops for 500 ms, and reports one whose control thread stops answering pings); the supervisor crash (the engine plays on, clients keep their rings, and a relaunch offers to stop the engine, with a prompt or `--stop-previous`); the state folder (a second, best-effort lock for the supervisor and the engine, so that a relaunch finds an orphan whose runtime directory changed); writing the session journal (the supervisor's record of the decks and the mixer, in the state folder, kept up to date atomically by a writer thread, and fuzzed); restoring the session at launch, paused (entries that can't be restored are carried to the next launch); the health checks (the engine raises its device thread to real-time priority, locks its memory and its tracks, checks priority, memory locking, the power profile and source, and render load once a second, logs what fails, and `ks-play health` prints it); and keeping the machine awake (while a deck is loaded, the supervisor runs `systemd-inhibit` or `caffeinate` around a `cat` on a pipe the engine also holds, so the block outlives a supervisor crash). Its manual checks (pulling the USB drive that holds a playing track, a one-hour soak through `ks-play`, restoring after a reboot, and a hang and a supervisor crash on the Inpulse 500) passed on Linux and macOS.
 
-Phase 2, the library and analysis, is next; see `docs/roadmap.md`. Update this section as steps land.
+Phase 2, the library and analysis, is under way. ADR 0004 decides its design, and its §11 lists the steps; step 0 is the ADR itself. Update this section as steps land.
 
 ## Build and test
 
@@ -55,8 +55,9 @@ macOS `tsan` doesn't report data races in struct copies, by assignment or `memcp
 |---|---|---|
 | Supervisor | Starts and restarts the others; owns shared memory; writes the session journal | Standard library only |
 | Engine | Audio I/O, decks, mixer, output safety stage, MIDI, controller scripts | miniaudio, libremidi, QuickJS-ng |
-| UI | Qt Quick interface; hosts the library database | Qt, SQLite |
-| Workers | Decoding, tags, analysis | FFmpeg, TagLib, qm-dsp, libebur128 |
+| UI | Qt Quick interface; hosts the library database | Qt, SQLite, SQLiteCpp |
+| Library (`ks-library`) | Owns the library database until the UI exists (Phase 2); a client of the supervisor | SQLite, SQLiteCpp |
+| Workers | Decoding, tags, audio hashing, analysis | FFmpeg, TagLib, qm-dsp, libebur128, xxHash |
 
 - Never add a dependency to the engine or supervisor without updating ADR 0002.
 - Never put a process boundary inside the per-buffer audio path.

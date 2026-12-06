@@ -5,6 +5,7 @@ Build a small, solid core first, and add features only on top of something alrea
 - Stack and license: [ADR 0001](adr/0001-tech-stack.md).
 - Reliability and process model: [ADR 0002](adr/0002-reliability-and-process-model.md). The music keeps playing through any failure short of a kernel panic or power loss.
 - Engine threading, IPC, and memory: [ADR 0003](adr/0003-engine-threading-ipc-and-memory.md).
+- Library and analysis: [ADR 0004](adr/0004-library-and-analysis.md).
 - Development workflow: `docs/process.md` (written in Phase 0). Each feature goes through spec, acceptance tests, plan, build loop, pull request, and review. Risky core code is built interactively; well-specified breadth work is built by Ralph loops.
 
 Exit criteria are tagged `[auto]` (CI or a loop can verify it) or `[manual]` (needs the maintainer and real hardware). A build loop is done when all of its `[auto]` criteria pass.
@@ -128,11 +129,11 @@ Exit criteria:
 
 Goal: find any track instantly, and give every track a trustworthy beat grid.
 
-**How it's built:** interactively for specs and acceptance tests. Loops for the schema and migrations, search, scanner, analysis workers, and BPM tuning against the protected evaluation set.
+**How it's built:** interactively for specs and acceptance tests, the supervisor's library jobs, and the BPM evaluation. Loops for the schema and migrations, search, scanner, analysis workers, and BPM tuning against the protected evaluation set. [ADR 0004](adr/0004-library-and-analysis.md) decides the design, and §11 lists the steps.
 
-- Library component (Qt-free): SQLite schema with versioned migrations, in WAL mode with `synchronous=FULL`. Tables for tracks, analysis results, cue points, crates and playlists. One process owns the database: a CLI tool in this phase, the UI process from Phase 3.
-- Rotating database backups at startup. Music files are never modified.
-- Scanner: watched folders, a content fingerprint so moved or renamed files keep their analysis, and incremental rescans. TagLib metadata reading runs in worker processes.
+- Library component (Qt-free): SQLite schema with versioned migrations, in WAL mode with `synchronous=FULL`. Tables for tracks, analysis results, cue points, crates and playlists. One process owns the database: `ks-library`, a CLI client of the supervisor, in this phase, and the UI process from Phase 3.
+- Rotating database backups at startup. Waveform summaries in a cache folder. Music files are never modified.
+- Scanner: library folders rescanned on request, a content hash of the audio so moved, renamed, or retagged files keep their analysis, and incremental rescans that skip unchanged files. TagLib metadata reading runs in worker processes, which the supervisor starts at low priority.
 - Full-text search with FTS5.
 - Analysis in worker processes: beat grid and BPM (qm-dsp), 3-band waveform summaries, loudness (EBU R128). Results are stored with the analyzer version, so analyzer improvements trigger re-analysis.
 - BPM evaluation harness on a labeled dataset, reporting the standard Accuracy1 (within 4% of the true tempo) and Accuracy2 (Accuracy1, but also accepting ×2, ×3, ½ and ⅓ octave errors). The dataset and scoring code are protected paths.
@@ -155,6 +156,7 @@ Goal: see the decks.
 - `ks-ui`: a Qt 6.8+ Qt Quick process that hosts the library component.
 - Deck views: scrolling 3-band waveform rendered on the GPU (`QQuickRhiItem`), track overview, beat-grid overlay, transport controls.
 - Library browser backed by the database.
+- Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
 - Health check shown before playing.
 
 Exit criteria:
