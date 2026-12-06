@@ -1,6 +1,6 @@
 # ADR 0004: Library and analysis
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-06
 
 ## Context

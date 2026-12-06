@@ -1,6 +1,6 @@
 # ADR 0001: Language, frameworks, and license
 
-- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model) [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory), and [ADR 0004](0004-library-and-analysis.md) (library and analysis)
+- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model), [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory), and [ADR 0004](0004-library-and-analysis.md) (library and analysis)
 - **Date:** 2026-11-08
 
 ## Context
