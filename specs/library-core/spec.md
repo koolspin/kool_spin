@@ -24,7 +24,8 @@ Create the library database and the program that owns it. `ks-library` opens `li
 - **The maintainer's design choices** (2026-12-06):
   - schema version 1 holds only what this step uses; each later step adds its tables with a migration of its own;
   - a writer backs up when the newest backup is more than a day old, and always before a migration;
-  - a library folder must exist when it's added, is stored with symbolic links resolved, and can't be inside, or contain, another library folder.
+  - a library folder must exist when it's added, is stored with symbolic links resolved, and can't be inside, or contain, another library folder;
+  - each music folder records when it was added, which `folder list --long` shows. It's in schema version 1 because a later migration couldn't know the times of folders already added.
 - **This spec amends** ADR 0004 §6 (requirement 31): the ADR says the writer backs up "at start", which for a command-line program means at every write command.
 - **The API exists before the code:** the acceptance tests compile against the public headers, whose bodies are stubs until the loop builds them, so every acceptance test fails until then.
 - **Terms:**
@@ -87,10 +88,13 @@ Create the library database and the program that owns it. `ks-library` opens `li
 
     ```sql
     CREATE TABLE music_folders (
-        id   INTEGER PRIMARY KEY,
-        path TEXT NOT NULL UNIQUE
+        id       INTEGER PRIMARY KEY,
+        path     TEXT NOT NULL UNIQUE,
+        added_at INTEGER NOT NULL
     ) STRICT;
     ```
+
+    `added_at` is when the folder was added, in whole seconds since the Unix epoch (UTC), from the writer's clock (requirement 19).
 
     Later steps add their tables, each with a migration of its own (files and tags, tracks, failures, and so on).
 
@@ -105,7 +109,7 @@ Create the library database and the program that owns it. `ks-library` opens `li
 16. **How:** `VACUUM INTO` a temporary file in `backups/`, named `library-<time>.db.tmp`; then `fsync()` on it, a rename to its final name, and `fsync()` on the folder. A backup is a complete, consistent copy that opens on its own. If a backup with that name already exists (a second in the same second), none is made.
 17. **Five kept:** after a backup, the writer removes the oldest backups, by the time in their names, until five are left. It also removes any `library-*.db.tmp` that a killed writer left behind.
 18. **A failed backup** (a full disk, a `backups` that isn't a folder or can't be written, or `VACUUM INTO` failing) is a warning, and the command carries on, unless a migration is about to run. Then the command fails with status 1, before migrating: the migration is the change a backup is for. A failed backup leaves no temporary file.
-19. **The time** comes from `std::chrono::system_clock`, and `open_writer()` takes it as a parameter (requirement 28), so tests can set it.
+19. **The time** comes from `std::chrono::system_clock`, and `open_writer()` takes it as a parameter (requirement 28), so tests can set it. It dates backups and music folders' `added_at`.
 
 ### Music folders
 
@@ -114,16 +118,16 @@ Create the library database and the program that owns it. `ks-library` opens `li
     - a canonical path that isn't valid UTF-8, or that contains a control character (U+0000 to U+001F, or U+007F): `folder list` prints one path per line;
     - a folder inside a music folder already in the library, or one that contains one. "Inside" compares whole path components: `/music2` isn't inside `/music`.
 
-    Adding a folder that's already in the library changes nothing, and succeeds. Standard output gets one line: `added <path>`, or `already in the library: <path>`, with the canonical path.
+    A new folder's `added_at` is the writer's time. Adding a folder that's already in the library changes nothing, its `added_at` included, and succeeds. Standard output gets one line: `added <path>`, or `already in the library: <path>`, with the canonical path.
 21. **`ks-library folder remove <path>`** is a writer. The path is resolved against the working directory, lexically, without following symbolic links, since the folder may have gone. It removes the music folder whose stored path is that path. If none is, and the path exists, it removes the one whose stored path is its canonical path. If neither matches, the command fails with status 1, and changes nothing. Standard output gets one line: `removed <path>`, with the stored path. What happens to a removed folder's files is the business of step 4, which adds files.
-22. **`ks-library folder list`** is a reader. It prints the music folders' stored paths, one per line, sorted by their bytes, and nothing else. An empty library prints nothing, and succeeds.
+22. **`ks-library folder list [--long]`** is a reader. It prints the music folders' stored paths, one per line, sorted by their bytes, and nothing else. With `--long`, each line is the folder's `added_at` in UTC, as `YYYY-MM-DDTHH:MM:SSZ`, two spaces, and the path, in the same order. An empty library prints nothing, and succeeds.
 
 ### The command line
 
-23. **`ks-library [--library-dir <path>] <command> [<argument>...]`**, with `--library-dir` allowed anywhere on the line, once. The commands are `folder add <path>`, `folder remove <path>`, and `folder list`; `--help` prints the usage to standard output and exits with status 0.
+23. **`ks-library [--library-dir <path>] <command> [<argument>...]`**, with `--library-dir` allowed anywhere on the line, once. The commands are `folder add <path>`, `folder remove <path>`, and `folder list [--long]`; `--help` prints the usage to standard output and exits with status 0.
 24. **Parsing touches nothing:** the parser (`ks::library_app::parse()`) reads only its arguments and the working directory it's given, as `ks-play`'s does, so that it can be fuzzed.
 25. **Output:** standard output gets only the lines requirements 20 to 22 give. Everything else goes to standard error, one line each, starting `ks-library: `. Warnings start `ks-library: warning: `.
-26. **Exit statuses:** 0 for success; 1 for a failure; 2 for a usage error (no command, an unknown command, a missing or extra argument, an empty path, `--library-dir` twice or without a value), with a line starting `ks-library: ` and a pointer to `--help`, before anything is opened or created.
+26. **Exit statuses:** 0 for success; 1 for a failure; 2 for a usage error (no command, an unknown command, a missing or extra argument, an empty path, an unknown option, `--long` twice or with any command but `folder list`, `--library-dir` twice or without a value), with a line starting `ks-library: ` and a pointer to `--help`, before anything is opened or created.
 27. **Signals:** `ks-library` installs no handlers. `SIGINT`, `SIGTERM`, and `SIGKILL` end it at once, which requirement 30 makes safe.
 
 ### The API
@@ -156,12 +160,13 @@ The library folder (`library_dir_test.cpp`):
 
 The database (`database_test.cpp`), through the API:
 
-- [ ] `[auto]` **A new database:** `open_writer()` on an empty folder creates `library.db` at version 1, with `application_id` `KSPN`, `journal_mode` `wal`, an empty `music_folders`, and no backup; on its connection, `synchronous` is 2 and `foreign_keys` 1. An empty `library.db` file is treated the same. (test: "Library database: a new one")
+- [ ] `[auto]` **A new database:** `open_writer()` on an empty folder creates `library.db` at version 1, with `application_id` `KSPN`, `journal_mode` `wal`, an empty `music_folders` with the columns requirement 13 gives, and no backup; on its connection, `synchronous` is 2 and `foreign_keys` 1. An empty `library.db` file is treated the same. (test: "Library database: a new one")
 - [ ] `[auto]` **Not ours:** a text file, a SQLite database with another `application_id`, and one with `application_id` 0 and a table, are refused by `open_writer()` and `open_reader()`, byte for byte unchanged, with no backup and no `-wal` left behind. (test: "Library database: not ours")
 - [ ] `[auto]` **Newer:** a database at version 2, with `application_id` `KSPN`, is refused by both, with an error naming versions 2 and 1, byte for byte unchanged, and no backup. (test: "Library database: newer than the program")
 - [ ] `[auto]` **Migrations:** with a test list of three migrations, a version 1 database is taken to 3, each step in its own transaction; a third migration that fails leaves version 2 and none of the third's changes, and the error names migration 3; `open_reader()` with the program's list on a database written before migration 1 ran (version 0, no tables) treats it as new. (test: "Library database: migrations")
 - [ ] `[auto]` **A reader that finds an older version** migrates it through the lock, and then reads; with the lock held by another process, it fails, and the error gives that process's ID. (test: "Library database: a reader and an older version")
 - [ ] `[auto]` **One writer:** while a child process holds the writer's lock, `open_writer()` fails with the child's process ID, and `open_reader()` succeeds and reads what the child committed; once the child exits, `open_writer()` succeeds. (test: "Library database: one writer")
+- [ ] `[auto]` **Added times:** through the API, a folder added with the clock set to 2026-12-06 15:30:00 UTC has `added_at` 1796571000, and adding it again with a later clock leaves it. (test: "Library database: when a folder was added")
 
 Backups (`backups_test.cpp`), through the API with a set clock:
 
@@ -172,13 +177,13 @@ Backups (`backups_test.cpp`), through the API with a set clock:
 
 Music folders (`folders_test.cpp`), through `ks-library`:
 
-- [ ] `[auto]` **Adding and listing:** `folder add` with an absolute path, a relative one, and one through a symbolic link prints `added` and the canonical path; `folder list` prints them sorted; adding one again prints `already in the library:` and exits 0. (test: "ks-library: adding and listing folders")
+- [ ] `[auto]` **Adding and listing:** `folder add` with an absolute path, a relative one, and one through a symbolic link prints `added` and the canonical path; `folder list` prints them sorted; adding one again prints `already in the library:` and exits 0. `folder list --long` prints the same folders in the same order, each with a time in the form requirement 22 gives, no earlier than the second before its `folder add` ran and no later than the second after; adding a folder again doesn't change its time. (test: "ks-library: adding and listing folders")
 - [ ] `[auto]` **Refused:** a path that doesn't exist, a file, a folder inside a music folder, and one containing one exit with status 1, a line on standard error, nothing on standard output, and no change to `folder list`; `/music2` beside `/music` is accepted. On Linux, a folder whose name isn't valid UTF-8, and one whose name has a newline, are refused. (test: "ks-library: folders refused")
 - [ ] `[auto]` **Removing:** a folder is removed by its stored path, by a relative path, through a symbolic link to it, and after it has been deleted from the disk; an unknown path exits with status 1 and changes nothing. (test: "ks-library: removing folders")
 
 The command line (`cli_test.cpp`):
 
-- [ ] `[auto]` **Usage:** each of these exits with status 2, with a line starting `ks-library: ` on standard error, nothing on standard output, and no library folder created: no command; `folder` alone; an unknown command; `folder add` and `folder remove` without a path, and with two; an empty path; `folder list extra`; `--library-dir` twice, and without a value. `--help` exits 0 with the usage on standard output. (test: "ks-library: usage")
+- [ ] `[auto]` **Usage:** each of these exits with status 2, with a line starting `ks-library: ` on standard error, nothing on standard output, and no library folder created: no command; `folder` alone; an unknown command; `folder add` and `folder remove` without a path, and with two; an empty path; `folder list extra`; `folder list --long --long`; `folder add --long <path>`; `folder list --short`; `--library-dir` twice, and without a value. `--help` exits 0 with the usage on standard output. (test: "ks-library: usage")
 - [ ] `[auto]` **Failures:** with the lock held by another process, `folder add` exits 1 and its error has that process's ID, while `folder list` succeeds; with a newer database, both exit 1; with a library folder that others can write, both exit 1 and name the problem. (test: "ks-library: failures")
 - [ ] `[auto]` **The parser:** a fuzz target feeds `parse()` arbitrary arguments; it never crashes, and every success has a command. Run under the `fuzz` preset only. (fuzz target: `ks_library_args_fuzz`)
 
@@ -197,7 +202,10 @@ Everywhere:
 ## Out of scope
 
 - **Connecting to `kool_spin`,** library jobs, and workers: step 3.
-- **Files, tags, tracks, scanning,** and what removing a music folder does to its files: step 4. Requirement 13's table is all that schema version 1 holds.
+- **Files, tags, tracks, scanning,** and what removing a music folder does to its files: step 4. Requirement 13's table is all that schema version 1 holds. Step 4's spec must also decide:
+  - **a music folder that is offline:** an unplugged drive can leave an empty mount point, or come back at another path (`/Volumes/Music 1` on macOS). A scan mustn't mark every file in it missing;
+  - **when each file was added,** for a "recently added" view, recorded from the first scan, for the same reason as `added_at`;
+  - **when each folder was last scanned.**
 - **Search:** step 5.
 - **A database on a network file system, or on FUSE without `--library-dir`:** refused, as for the state folder. SQLite's WAL mode doesn't work over a network.
 - **Restoring a backup:** by hand, by copying it over `library.db` while no `ks-library` runs. A command for it can come later.
