@@ -17,6 +17,19 @@
         "swresample"
       ]
     },
-    "miniaudio"
+    "libebur128",
+    "miniaudio",
+    {
+      "name": "sqlite3",
+      "features": [
+        "fts5"
+      ]
+    },
+    {
+      "name": "sqlitecpp",
+      "default-features": false
+    },
+    "taglib",
+    "xxhash"
   ]
 }

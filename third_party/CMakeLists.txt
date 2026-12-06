@@ -2,3 +2,4 @@
 # isn't linted, but it is instrumented by whichever sanitizer preset is active.
 
 add_subdirectory(miniaudio)
+add_subdirectory(qm-dsp)
