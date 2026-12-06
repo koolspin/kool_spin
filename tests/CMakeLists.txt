@@ -19,6 +19,28 @@ ks_add_test(ks_core_tests
     SOURCES core/realtime_test.cpp
     LIBRARIES ks::core)
 
+# Smoke tests for the library and analysis dependencies (ADR 0004 §10): each
+# builds, links, and works, on every platform and preset.
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(SQLiteCpp CONFIG REQUIRED)
+find_package(taglib CONFIG REQUIRED)
+find_package(xxHash CONFIG REQUIRED)
+find_package(Ebur128 REQUIRED)
+ks_add_test(ks_deps_tests
+    SOURCES
+        deps/ebur128_test.cpp
+        deps/qm_dsp_test.cpp
+        deps/sqlite_test.cpp
+        deps/taglib_test.cpp
+        deps/xxhash_test.cpp
+    LIBRARIES
+        Ebur128::ebur128
+        ks::qm_dsp
+        SQLiteCpp
+        unofficial::sqlite3::sqlite3
+        TagLib::tag
+        xxHash::xxhash)
+
 ks_add_test(ks_client_tests
     SOURCES
         client/command_test.cpp
