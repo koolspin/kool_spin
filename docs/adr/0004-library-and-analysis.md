@@ -1,0 +1,241 @@
+# ADR 0004: Library and analysis
+
+- **Status:** Proposed
+- **Date:** 2026-12-06
+
+## Context
+
+Phase 2 of the [roadmap](../roadmap.md) builds the track library and its analysis: a SQLite database of tracks, a scanner, full-text search, and analysis in worker processes (beat grid and BPM, loudness, waveform summaries), with a BPM evaluation that CI checks.
+
+The earlier ADRs settle part of it:
+
+- [ADR 0001](0001-tech-stack.md) chose SQLite with FTS5 and SQLiteCpp, TagLib, qm-dsp (vendored), and libebur128.
+- [ADR 0002](0002-reliability-and-process-model.md) puts the database in the UI process, with one process owning it, in WAL mode with `synchronous=FULL` and rotating backups at startup. It puts tag reading and analysis in disposable workers, and a worker that crashes flags its file.
+- [ADR 0003](0003-engine-threading-ipc-and-memory.md) makes the supervisor the hub of every socket, and the only process that starts the others. It also says the session journal's content fingerprints arrive in Phase 2.
+
+That leaves open:
+
+- who owns the database before the UI exists;
+- how that owner gets workers;
+- how much library work may run while a set plays;
+- what identifies a track;
+- whether folders are watched;
+- where results are stored;
+- the shape of a beat grid;
+- how BPM accuracy is measured and gated.
+
+Constraints:
+
+- The exit criteria:
+  - search over 100,000 tracks in under 20 ms at p95;
+  - a rescan of 10,000 unchanged tracks in seconds;
+  - a BPM baseline that CI enforces;
+  - a worker crash that flags its file while the scan continues;
+  - a database that stays consistent when its owner is killed mid-write;
+  - no audio underruns while scanning and analysis run at full load.
+- The supervisor links nothing but the standard library (ADR 0002).
+- The music is never modified (ADR 0002 §6).
+- DJs edit tags often, and move and rename files.
+- AI agents write most of the code. When two designs are otherwise equal, we take the one that the compiler, the sanitizers, the fuzzers, and the tests can check.
+
+## Decision
+
+### 1. The library's owner
+
+- **`ks-library`**, a command-line tool, owns the database in Phase 2. Its code lives in `ks::library`, a library with no Qt, which the UI process (`ks-ui`) hosts from Phase 3 on, as ADR 0002 says.
+- **It's a client of the supervisor.**
+  - It connects to `kool_spin`'s socket like `ks-play`, and asks the supervisor for the jobs that need a worker.
+  - Library commands therefore need `kool_spin` running, with an engine. Without an audio device, that is `kool_spin -- --backend null`.
+  - It reads and writes the database itself; the supervisor never touches it.
+- **One writer, any number of readers.**
+  - A process that writes holds an exclusive lock on a file beside the database, as the state folder's locks do (ADR 0003 §12). A second writer is refused, and says which process holds the lock.
+  - Read-only commands, such as `search`, open the database read-only and take no lock. WAL mode lets them run during a scan.
+
+### 2. Library jobs through the supervisor
+
+- **New messages.**
+  - `ks-library` asks the supervisor for a job on a file it names. The supervisor queues the job, starts a worker for it, and passes the result back.
+  - Every new message is parsed by the hand-written parser and fuzzed, like the rest of the protocol (ADR 0003 §6).
+- **Job kinds.**
+  - Reading a file reads its tags with TagLib and hashes its audio (section 4).
+  - Analyzing a file decodes it and produces its beat grid, loudness, and waveform summary (section 8).
+  - The worker is still `ks-worker`, one job per process (ADR 0002).
+- **Bulk results** go through a shared-memory segment that the supervisor creates and passes to the worker and to `ks-library` (ADR 0003 §7). A waveform summary is larger than a message, which is at most 64 KiB. Small results, such as tags, a hash, a grid, or loudness, travel in messages.
+- **Results are untrusted.** `ks-library` validates everything a worker sends (lengths, ranges, text encoding) before it writes anything, and the result parsers are fuzzed.
+- **A worker that crashes, hangs, or refuses a file** ends that job only. The supervisor tells `ks-library`, which flags the file:
+  - the flag records the file's status (section 4), the job's kind, and the analyzer's version;
+  - the file isn't tried again until its status or the analyzer's version changes;
+  - the scan carries on.
+
+### 3. How much library work runs at once
+
+- **Its own queue.** Library jobs queue separately from deck loads, and a deck load always starts first.
+- **The pool's size.**
+  - While no deck plays, at most half the logical cores run library jobs, and never more than 4.
+  - While any deck plays, at most 1 does.
+  - A job already running when a deck starts is allowed to finish. `kool_spin --library-workers <n>` sets the first limit.
+- **Low priority.** A worker started for library work lowers its own priority before it does anything else. On Linux it uses `setpriority` to `nice` 10; on macOS, `setpriority` with `PRIO_DARWIN_BG`, which also throttles its disk access. Workers that decode for a deck keep normal priority.
+- **The check** is the last exit criterion: a full scan and analysis of a real library while 4 decks play on the Inpulse 500, with no late blocks.
+
+### 4. What identifies a track
+
+- **A track is its audio, not its file.**
+  - The worker reads the file's compressed audio packets through FFmpeg, without decoding them, and hashes them in order with xxHash (XXH3, 128 bits).
+  - Tags, cover art, and container headers aren't part of the hash. So a moved, renamed, or retagged file is the same track, and keeps its analysis and cue points.
+  - A re-encoded file, or one whose audio was edited, is a new track and is analyzed again.
+- **Files and tracks are separate.**
+  - A file is a path, its tags, and its status. A track is an audio hash and its analysis.
+  - Two copies of the same audio are two files of one track.
+  - Tags belong to the file, because two copies can be tagged differently. Analysis and cue points belong to the track, because they're positions in its audio.
+- **The fast path.**
+  - A scan compares each file's status with the database: size, modification time in nanoseconds, device, and inode.
+  - It skips an unchanged file without opening it. That's what makes a rescan of 10,000 unchanged files take seconds.
+  - A file whose status changed, and a new file, are read by a worker.
+- **Moves.**
+  - A file that has disappeared is marked missing, not deleted, so it keeps its place in crates and playlists if it comes back.
+  - When a new file's hash matches a missing file's track, the new path takes the missing file's place.
+- **Not an acoustic fingerprint.** Chromaprint matches re-encodes too, but only by similarity. Grid and cue positions can't be carried across encodes anyway, because each encode starts its audio at a different sample. A "same recording" link for finding duplicates, or for replacing an MP3 with a FLAC, can come later on top of this.
+- **The session journal** (ADR 0003 §14) is unchanged in Phase 2. It keeps a file's path, size, and modification time. Once decks load from the library, in Phase 3, it can record the track's hash.
+
+### 5. Folders and scanning
+
+- **Library folders** are the folders the user adds to the library. `ks-library scan` rescans them incrementally (section 4), and writes in batches, each a transaction.
+- **No live notifications in Phase 2.** A command-line tool that exits when its command finishes can't watch anything. inotify (Linux) and FSEvents (macOS) arrive in Phase 3, in the UI process, which keeps running and has a screen to show the changes on.
+- **Never written to.** The scanner opens music files read-only, and only workers parse them.
+
+### 6. Storage
+
+- **The database.**
+  - `library.db` lives in `$XDG_DATA_HOME/kool_spin/` on Linux (by default `~/.local/share/kool_spin/`), and in `~/Library/Application Support/kool_spin/` on macOS. `--library-dir` names another folder.
+  - The same rules as the state folder apply: never on a network file system, and never in a folder that the group or others can write.
+- **What it holds:**
+  - files and their tags;
+  - tracks and their analysis;
+  - the files that failed (section 2);
+  - cue points, crates, playlists, and library folders;
+  - the schema version.
+- **Writing.**
+  - The SQL is hand-written, and migrations are versioned and numbered (ADR 0001).
+  - The database runs in WAL mode with `synchronous=FULL` (ADR 0002 §6).
+  - A database newer than the program is refused, not opened.
+- **Backups.**
+  - At start, before any migration, the writer copies the database with `VACUUM INTO` to `backups/library-<time>.db`, beside it, and keeps the last five.
+  - A failed backup is a warning, not an error.
+- **Waveform summaries live outside the database,** in a cache folder: `$XDG_CACHE_HOME/kool_spin/` (by default `~/.cache/kool_spin/`), or `~/Library/Caches/kool_spin/`.
+  - There is one file per audio hash and analyzer version, written atomically.
+  - At 3 bands and about 100 points a second, a 6-minute track's summary is about 108 KB, or about 10 GB for 100,000 tracks, which a backup at every start can't copy.
+  - The summaries can always be made again, so the system may clear the cache. A missing summary means analyzing the track again.
+
+### 7. Search
+
+- **An FTS5 index** over each file's title, artist, album, genre, comment, and file name, using the `unicode61` tokenizer with diacritics removed, and prefix indexes, so that typing a word's start finds it.
+- **Words are combined with AND.** Results are ranked and capped, so a search never returns 100,000 rows. The query syntax, the ranking, and the cap are the step's spec.
+- **Measured** on a synthetic library of 100,000 tracks, made by a generator in the repo: under 20 ms at p95.
+
+### 8. Analysis
+
+- **One job decodes a file once** and runs everything on the result:
+  - qm-dsp's beat tracker, for the beats;
+  - libebur128, for integrated loudness, loudness range, and true peak;
+  - a 3-band waveform summary, whose bands and resolution are the step's spec.
+- **A constant beat grid.**
+  - It is a BPM and the position of the first beat, fitted to the detected beats.
+  - The beats themselves are stored too, so that variable grids, for live drummers and old records, can come later without analyzing again.
+  - The BPM is folded into a range, to avoid double or half tempo. The range is a setting, and its default is chosen by the evaluation (section 9).
+- **Versions.** Each analyzer has a version number, stored with each result. Changing an analyzer's output means raising its version. Tracks are then analyzed again by `ks-library analyze`, never by a scan on its own.
+- **Positions are in frames of the file's audio,** at its sample rate, like the engine's (ADR 0003 §9).
+
+### 9. BPM evaluation
+
+- **Two tiers:**
+  - **Every pull request:** a synthetic set, generated in the repo, of drum patterns and click tracks at known tempos, phases, and lengths. It runs in minutes, and catches a broken analyzer.
+  - **Nightly,** with the stress jobs: [GiantSteps Tempo](https://github.com/GiantSteps/giantsteps-tempo-dataset), 664 two-minute previews of electronic dance music. Its annotations are CC BY-SA 4.0. Its audio is downloaded from Beatport by a script, and can't be committed; CI caches it.
+- **Scoring:**
+  - Accuracy1 counts a result within 4% of the annotated tempo.
+  - Accuracy2 also accepts double, triple, half, and a third of it.
+- **The baseline** is a file in the repo, with each set's scores and each track's result.
+  - A run that drops Accuracy1 or Accuracy2 by more than one point fails.
+  - An improvement updates the baseline, which needs the maintainer's label.
+- **Protected:** the datasets' annotations, the synthetic generator, the scoring code, and the baseline are protected paths, so the tuning loop can't change what it's measured against.
+- **If the audio can't be downloaded,** the nightly job says so and fails, and the synthetic gate still runs.
+
+### 10. Dependencies
+
+| Library | Version, licence | Where |
+|---|---|---|
+| SQLite, with FTS5 | 3.54.1, public domain | `ks-library`; the UI from Phase 3 |
+| SQLiteCpp | 3.3.3, MIT | `ks-library`; the UI from Phase 3 |
+| TagLib | 2.3.1, LGPL-2.1-only or MPL-1.1 | Workers |
+| libebur128 | 1.2.6, MIT | Workers |
+| xxHash | 0.8.4, BSD-2-Clause | Workers |
+| qm-dsp | vendored in `third_party/`, GPL-2.0-or-later | Workers |
+
+All but qm-dsp come from vcpkg at the pinned baseline. All are compatible with GPL-3.0-or-later. xxHash is new; this ADR adds it to ADR 0001's table and ADR 0002's workers.
+
+### 11. The steps
+
+One pull request each. A step built by a loop gets its spec and acceptance tests interactively first (`docs/process.md`).
+
+0. **This ADR**, with its amendments to ADRs 0001 and 0002, the roadmap, and `CLAUDE.md`. Interactive.
+1. **Dependencies and build:**
+   - the vcpkg additions;
+   - qm-dsp vendored, with its own target;
+   - a smoke test for each library, on Linux and macOS.
+
+   Interactive.
+2. **Library core:**
+   - `ks::library` and `ks-library`;
+   - schema version 1 and migrations;
+   - opening, the writer lock, and backups;
+   - the library-folder commands.
+
+   Built by a loop. Closes: the database stays consistent when its owner is killed mid-write.
+3. **Library jobs:**
+   - the messages, the supervisor's queue and pool (sections 2 and 3);
+   - the worker job that reads tags and hashes audio, with the tag reader and the new messages fuzzed.
+
+   Interactive.
+4. **Scanner:** the fast path, new, changed, moved, and missing files, batches, and flags. Built by a loop. Closes:
+   - a rescan of 10,000 unchanged tracks in seconds;
+   - a worker crash flags its file while the scan continues.
+5. **Search:**
+   - the FTS5 index and the query syntax;
+   - `ks-library search`;
+   - the synthetic library generator.
+
+   Built by a loop. Closes: search in under 20 ms at p95. It needs only step 2, so it can run in parallel with steps 3 and 4.
+6. **Analysis:** the analysis job, storage and the cache, analyzer versions, and `ks-library analyze`. Spec interactively, then a loop.
+7. **BPM evaluation:**
+   - the synthetic set and GiantSteps;
+   - scoring, the baseline, and the CI gates.
+
+   Interactive, since all of it is protected. Then a loop tunes the analyzer against it. Closes: the baseline, and CI failing on regressions.
+8. **Closeout:** the maintainer's full-load check on the Inpulse 500 (section 3).
+
+## Consequences
+
+- **`kool_spin` must run for library commands that need workers,** with an engine, even when nothing plays. Headless, that means `--backend null`.
+- **The supervisor grows again:** new messages, a second job queue, and a pool whose size follows the decks. It stays single-threaded and dependency-free.
+- **Analysis is slower during a set:** one low-priority worker at a time.
+- **A retagged file is read again** (tags and hash), but not analyzed again. A re-encoded file is analyzed again, and its cue points don't follow it.
+- **Changes are seen at the next scan,** not as they happen, until Phase 3.
+- **Two stores:** the database, which is backed up, and the waveform cache, which can be lost and rebuilt.
+- **Live drummers and old records** get a constant grid until variable grids arrive.
+- **The nightly BPM gate depends on Beatport's preview links.** If they disappear, we need another source for the GiantSteps audio, or another dataset.
+- **CI gets heavier:** six more libraries to build on both platforms, and a nightly evaluation.
+
+## Alternatives considered
+
+- **`ks-library` starting its own workers:** standalone and simpler. But two places would start workers, nothing could hold library work back while a deck plays, and the UI would inherit that in Phase 3.
+- **The supervisor owning the database:** it links only the standard library (ADR 0002).
+- **A dedicated database process:** deferred, as in ADR 0002.
+- **A fixed pool, or pausing library work while a deck plays:** the first competes with the set; the second makes a DJ wait while preparing between sets.
+- **Path, size, and modification time as identity:** a moved file would lose its analysis.
+- **A hash of the whole file:** every tag edit would mean analyzing again.
+- **An acoustic fingerprint (Chromaprint) as identity:** fuzzy, slower (it decodes), and its matches can't carry grid or cue positions across encodes (section 4).
+- **BLAKE3:** a cryptographic hash buys nothing against a user's own files, and is slower.
+- **A `watch` command in Phase 2:** code that Phase 3 would move into the UI. Linux's per-user limit on inotify watches can also be reached by a large library.
+- **Waveform summaries in the database:** a database of many gigabytes, copied at every start.
+- **A variable grid now:** more to evaluate and to edit, before any UI can show it.
+- **Synthetic tracks only, or GiantSteps only:** the first says little about real music; with the second, every pull request would depend on a download.
+- **Ballroom and older tempo datasets:** mostly not dance music.
