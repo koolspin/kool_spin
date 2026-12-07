@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the acceptance tests in tests/acceptance/library-core/ don't reach of
-// open_writer(): the messages, and the odd identities.
+// open_writer() and open_reader(): the messages, the odd identities, and the
+// reader's empty library.
 
 #include <ks/library/database.h>
 
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -215,4 +217,113 @@ TEST_CASE("Library writer: a negative version is someone else's", "[library]") {
     const auto writer = ks::library::open_writer(library, true);
     REQUIRE(!writer.has_value());
     CHECK(writer.error().error == OpenError::NotOurs);
+}
+
+TEST_CASE("Library reader: no folder is an empty library, and creates nothing", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+
+    const auto reader = ks::library::open_reader(library, true);
+    REQUIRE(reader.has_value());
+    CHECK(reader->connection() == nullptr);
+    CHECK(reader->read_only());
+    CHECK(reader->schema_version() == 0);
+    CHECK(reader->backup() == ks::library::BackupOutcome::None);
+    CHECK(!fs::exists(library));
+}
+
+TEST_CASE("Library reader: a folder without library.db is an empty library", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    fs::create_directory(library);
+    fs::permissions(library, fs::perms::owner_all, fs::perm_options::replace);
+
+    const auto reader = ks::library::open_reader(library, true);
+    REQUIRE(reader.has_value());
+    CHECK(reader->connection() == nullptr);
+    CHECK(reader->schema_version() == 0);
+    CHECK(fs::is_empty(library));
+}
+
+TEST_CASE("Library reader: a refused folder is a folder error", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    std::ofstream{library} << "not a folder\n";
+
+    const auto reader = ks::library::open_reader(library, true);
+    REQUIRE(!reader.has_value());
+    CHECK(reader.error().error == OpenError::Folder);
+    CHECK(reader.error().message.find(library.string()) != std::string::npos);
+}
+
+TEST_CASE("Library reader: no folder at all is a folder error", "[library]") {
+    const auto reader = ks::library::open_reader(fs::path{}, false);
+    REQUIRE(!reader.has_value());
+    CHECK(reader.error().error == OpenError::Folder);
+}
+
+TEST_CASE("Library reader: at the program's version it reads, without the lock", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+
+    auto writer = ks::library::open_writer(library, true);
+    REQUIRE(writer.has_value());
+    REQUIRE(writer->connection() != nullptr);
+    writer->connection()->exec("INSERT INTO music_folders (path, added_at) VALUES ('/m', 1)");
+
+    // The writer still holds the lock.
+    auto reader = ks::library::open_reader(library, true);
+    REQUIRE(reader.has_value());
+    REQUIRE(reader->connection() != nullptr);
+    CHECK(reader->read_only());
+    CHECK(reader->schema_version() == ks::library::kSchemaVersion);
+    CHECK(reader->connection()->execAndGet("SELECT count(*) FROM music_folders").getInt() == 1);
+    CHECK(reader->connection()->execAndGet("PRAGMA busy_timeout").getInt() == 5000);
+    CHECK(reader->connection()->execAndGet("PRAGMA foreign_keys").getInt() == 1);
+    CHECK_THROWS_AS(reader->connection()->exec("DELETE FROM music_folders"), SQLite::Exception);
+}
+
+TEST_CASE("Library reader: an older version with the lock held names the holder", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const std::vector<ks::library::Migration> two{
+        {.version = 1, .sql = "CREATE TABLE t1 (x INTEGER);"},
+        {.version = 2, .sql = "CREATE TABLE t2 (x INTEGER);"}};
+
+    auto writer = ks::library::open_writer(library, true, std::chrono::system_clock::now(),
+                                           std::span{two}.first(1));
+    REQUIRE(writer.has_value());
+
+    const auto reader =
+        ks::library::open_reader(library, true, std::chrono::system_clock::now(), two);
+    REQUIRE(!reader.has_value());
+    CHECK(reader.error().error == OpenError::NeedsUpgrade);
+    CHECK(reader.error().holder == ::getpid());
+    CHECK(reader.error().message.find(std::to_string(::getpid())) != std::string::npos);
+    CHECK(reader.error().message.find("upgrad") != std::string::npos);
+}
+
+TEST_CASE("Library reader: an older version with a failing migration fails", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const std::vector<ks::library::Migration> two{
+        {.version = 1, .sql = "CREATE TABLE t1 (x INTEGER);"},
+        {.version = 2, .sql = "INSERT INTO nowhere VALUES (1);"}};
+    {
+        const auto writer = ks::library::open_writer(
+            library, true, std::chrono::system_clock::now(), std::span{two}.first(1));
+        REQUIRE(writer.has_value());
+    }
+
+    const auto reader =
+        ks::library::open_reader(library, true, std::chrono::system_clock::now(), two);
+    REQUIRE(!reader.has_value());
+    CHECK(reader.error().error == OpenError::Migration);
+    CHECK(reader.error().version == 2);
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Opening the library database (specs/library-core/spec.md requirements 5 to
-// 19). open_reader() is still a stub: it fails.
+// 19).
 
 #include <ks/library/database.h>
 
@@ -42,11 +42,6 @@ constexpr std::array kMigrations{
 
 /// Requirement 8: a writer and a reader that meet in a checkpoint wait.
 constexpr int kBusyTimeoutMs = 5000;
-
-OpenFailure not_built() {
-    return OpenFailure{
-        .error = OpenError::Database, .message = "not built yet", .holder = {}, .version = {}};
-}
 
 OpenFailure failure(OpenError error, std::string message) {
     return OpenFailure{.error = error, .message = std::move(message), .holder = {}, .version = {}};
@@ -169,6 +164,70 @@ struct Database::State {
     std::optional<std::string> warning;
 };
 
+namespace {
+
+/// Whether `path` exists, without following a symbolic link at its end. An
+/// error other than its not existing is a failure with `error`.
+std::expected<bool, OpenFailure> there(const std::filesystem::path& path, OpenError error) {
+    std::error_code code;
+    const std::filesystem::file_status status = std::filesystem::symlink_status(path, code);
+    if (status.type() == std::filesystem::file_type::not_found) {
+        return false;
+    }
+    if (code) {
+        return std::unexpected{
+            failure(error, std::format("can't look at {}: {}", path.string(), code.message()))};
+    }
+    return true;
+}
+
+/// A reader's library that doesn't exist yet: no connection (requirement 9).
+Database empty_library() {
+    return Database{std::make_unique<Database::State>()};
+}
+
+/// Opens `file` read-only, checks its identity and version (requirements 10
+/// and 11), and sets the reader's settings. Returns the connection and the
+/// file's version.
+std::expected<std::pair<std::unique_ptr<SQLite::Database>, int>, OpenFailure>
+open_read_only(const std::filesystem::path& file, int known) {
+    std::unique_ptr<SQLite::Database> connection;
+    try {
+        connection = std::make_unique<SQLite::Database>(file.string(), SQLite::OPEN_READONLY);
+        connection->setBusyTimeout(kBusyTimeoutMs);
+    } catch (const SQLite::Exception& exception) {
+        return std::unexpected{detail::sqlite_failure(file, "open", exception)};
+    }
+    const auto version = detail::probe_identity(*connection, file, known);
+    if (!version) {
+        return std::unexpected{version.error()};
+    }
+    if (*version == known) {
+        try {
+            connection->exec("PRAGMA foreign_keys = ON");
+        } catch (const SQLite::Exception& exception) {
+            return std::unexpected{detail::sqlite_failure(file, "set up", exception)};
+        }
+    }
+    return std::pair{std::move(connection), *version};
+}
+
+Database read_only_database(std::unique_ptr<SQLite::Database> connection, int version,
+                            BackupOutcome backup = BackupOutcome::None,
+                            std::optional<std::filesystem::path> backup_path = {},
+                            std::optional<std::string> warning = {}) {
+    auto state = std::make_unique<Database::State>();
+    state->connection = std::move(connection);
+    state->read_only = true;
+    state->schema_version = version;
+    state->backup = backup;
+    state->backup_path = std::move(backup_path);
+    state->warning = std::move(warning);
+    return Database{std::move(state)};
+}
+
+} // namespace
+
 std::span<const Migration> migrations() noexcept {
     return kMigrations;
 }
@@ -263,11 +322,90 @@ std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& fo
     return Database{std::move(state)};
 }
 
-std::expected<Database, OpenFailure> open_reader(const std::filesystem::path& /*folder*/,
-                                                 bool /*named*/,
-                                                 std::chrono::system_clock::time_point /*now*/,
-                                                 std::span<const Migration> /*list*/) {
-    return std::unexpected{not_built()};
+std::expected<Database, OpenFailure> open_reader(const std::filesystem::path& folder, bool named,
+                                                 std::chrono::system_clock::time_point now,
+                                                 std::span<const Migration> list) {
+    if (!well_formed(list)) {
+        return std::unexpected{
+            failure(OpenError::Database, "the migrations aren't numbered 1 to n, in order")};
+    }
+    if (folder.empty()) {
+        return std::unexpected{failure(OpenError::Folder, "no library folder")};
+    }
+
+    // No folder, or no library.db in it: an empty library. Create nothing.
+    auto folder_there = there(folder, OpenError::Folder);
+    if (!folder_there) {
+        return std::unexpected{std::move(folder_there.error())};
+    }
+    if (!*folder_there) {
+        return empty_library();
+    }
+    if (const auto checked = ipc::check_state_directory(folder, named); !checked) {
+        return std::unexpected{failure(
+            OpenError::Folder, std::format("library folder {}: {}", folder.string(),
+                                           ipc::describe(checked.error(), "--library-dir")))};
+    }
+    const std::filesystem::path file = folder / kDatabaseName;
+    auto file_there = there(file, OpenError::Database);
+    if (!file_there) {
+        return std::unexpected{std::move(file_there.error())};
+    }
+    if (!*file_there) {
+        return empty_library();
+    }
+
+    const int known = list.back().version;
+    auto opened = open_read_only(file, known);
+    if (!opened) {
+        return std::unexpected{std::move(opened.error())};
+    }
+    if (opened->second == known) {
+        return read_only_database(std::move(opened->first), known);
+    }
+
+    // An older version: close it, migrate it through the writer's lock, close
+    // the writer, and open it read-only again.
+    opened->first.reset();
+    BackupOutcome backup = BackupOutcome::None;
+    std::optional<std::filesystem::path> backup_path;
+    std::optional<std::string> warning;
+    {
+        auto writer = open_writer(folder, named, now, list);
+        if (!writer) {
+            if (writer.error().error != OpenError::Locked) {
+                return std::unexpected{std::move(writer.error())};
+            }
+            const std::optional<pid_t> holder = writer.error().holder;
+            OpenFailure upgrade = failure(
+                OpenError::NeedsUpgrade,
+                holder ? std::format("the library in {} needs upgrading, and process {} holds "
+                                     "its lock: try again when it has finished",
+                                     folder.string(), *holder)
+                       : std::format("the library in {} needs upgrading, and another process "
+                                     "holds its lock: try again when it has finished",
+                                     folder.string()));
+            upgrade.holder = holder;
+            return std::unexpected{std::move(upgrade)};
+        }
+        backup = writer->backup();
+        backup_path = writer->backup_path();
+        warning = writer->warning();
+    }
+
+    auto reopened = open_read_only(file, known);
+    if (!reopened) {
+        return std::unexpected{std::move(reopened.error())};
+    }
+    if (reopened->second != known) {
+        // Someone changed it between the writer closing and this open.
+        return std::unexpected{
+            failure(OpenError::Database,
+                    std::format("{} is at schema version {} after migrating it to version {}",
+                                file.string(), reopened->second, known))};
+    }
+    return read_only_database(std::move(reopened->first), known, backup, std::move(backup_path),
+                              std::move(warning));
 }
 
 } // namespace ks::library
