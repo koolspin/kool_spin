@@ -11,11 +11,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -124,6 +126,77 @@ TEST_CASE("Library writer: no application_id and a version is someone else's", "
     REQUIRE(!writer.has_value());
     CHECK(writer.error().error == OpenError::NotOurs);
     CHECK(writer.error().message.find("library.db") != std::string::npos);
+}
+
+TEST_CASE("Library writer: a list that isn't 1 to n is refused", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+
+    const std::vector<std::vector<ks::library::Migration>> lists{
+        {},
+        {{.version = 2, .sql = "CREATE TABLE t (x INTEGER);"}},
+        {{.version = 1, .sql = "CREATE TABLE t (x INTEGER);"},
+         {.version = 3, .sql = "CREATE TABLE u (x INTEGER);"}},
+        {{.version = 1, .sql = "CREATE TABLE t (x INTEGER);"},
+         {.version = 1, .sql = "CREATE TABLE u (x INTEGER);"}},
+    };
+    for (const auto& list : lists) {
+        const auto writer =
+            ks::library::open_writer(library, true, std::chrono::system_clock::now(), list);
+        REQUIRE(!writer.has_value());
+        CHECK(writer.error().error == OpenError::Database);
+    }
+    // Refused before anything was created.
+    CHECK(!fs::exists(library));
+}
+
+TEST_CASE("Library writer: a failed migration 1 leaves a new database", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const std::vector<ks::library::Migration> failing{
+        {.version = 1, .sql = "CREATE TABLE t (x INTEGER);\nINSERT INTO nowhere VALUES (1);"}};
+
+    const auto writer =
+        ks::library::open_writer(library, true, std::chrono::system_clock::now(), failing);
+    REQUIRE(!writer.has_value());
+    CHECK(writer.error().error == OpenError::Migration);
+    CHECK(writer.error().version == 1);
+    CHECK(writer.error().message.find("migration 1") != std::string::npos);
+    CHECK(writer.error().message.find("nowhere") != std::string::npos);
+    {
+        SQLite::Database db{(library / ks::library::kDatabaseName).string(), SQLite::OPEN_READONLY};
+        CHECK(db.execAndGet("PRAGMA application_id").getInt64() == 0);
+        CHECK(db.execAndGet("PRAGMA user_version").getInt64() == 0);
+        CHECK(db.execAndGet("SELECT count(*) FROM sqlite_schema").getInt64() == 0);
+    }
+
+    // So the next writer treats it as new.
+    auto again = ks::library::open_writer(library, true);
+    REQUIRE(again.has_value());
+    CHECK(again->schema_version() == ks::library::kSchemaVersion);
+    REQUIRE(again->connection() != nullptr);
+    CHECK(again->connection()->execAndGet("PRAGMA application_id").getInt64() ==
+          ks::library::kApplicationId);
+}
+
+TEST_CASE("Library writer: an up-to-date database isn't migrated again", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    {
+        auto first = ks::library::open_writer(library, true);
+        REQUIRE(first.has_value());
+        REQUIRE(first->connection() != nullptr);
+        first->connection()->exec("INSERT INTO music_folders (path, added_at) VALUES ('/m', 1)");
+    }
+    auto second = ks::library::open_writer(library, true);
+    REQUIRE(second.has_value());
+    REQUIRE(second->connection() != nullptr);
+    CHECK(second->schema_version() == 1);
+    CHECK(second->connection()->execAndGet("SELECT count(*) FROM music_folders").getInt() == 1);
+    CHECK(second->connection()->execAndGet("PRAGMA busy_timeout").getInt() == 5000);
 }
 
 TEST_CASE("Library writer: a negative version is someone else's", "[library]") {

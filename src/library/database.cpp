@@ -11,6 +11,7 @@
 #include "open.h"
 #include <SQLiteCpp/Database.h>
 #include <SQLiteCpp/Exception.h>
+#include <sqlite3.h>
 #include <sys/types.h>
 
 #include <array>
@@ -38,6 +39,9 @@ constexpr std::array kMigrations{
                      "    added_at INTEGER NOT NULL\n"
                      ") STRICT;\n"},
 };
+
+/// Requirement 8: a writer and a reader that meet in a checkpoint wait.
+constexpr int kBusyTimeoutMs = 5000;
 
 OpenFailure not_built() {
     return OpenFailure{
@@ -78,6 +82,77 @@ std::expected<ipc::LockFile, OpenFailure> open_folder_and_lock(const std::filesy
                     std::format("can't lock {}: {}", file.string(), lock.error().error.message()))};
     }
     return std::move(*lock);
+}
+
+/// Whether `list` is migrations 1 to n, in order, with n at least 1.
+bool well_formed(std::span<const Migration> list) noexcept {
+    int expected = 1;
+    for (const Migration& migration : list) {
+        if (migration.version != expected) {
+            return false;
+        }
+        ++expected;
+    }
+    return !list.empty();
+}
+
+/// Rolls back the connection's open transaction, if it has one. SQLite may
+/// already have rolled it back itself after some errors.
+void roll_back(SQLite::Database& db) noexcept {
+    if (::sqlite3_get_autocommit(db.getHandle()) != 0) {
+        return;
+    }
+    // If this fails, nothing more can be done here: closing the connection
+    // rolls the transaction back.
+    static_cast<void>(db.tryExec("ROLLBACK"));
+}
+
+/// Step 6 of requirement 7 (requirement 12): each migration in `list` above
+/// `from`, in a transaction of its own.
+std::expected<void, OpenFailure> migrate(SQLite::Database& db, const std::filesystem::path& file,
+                                         int from, std::span<const Migration> list) {
+    for (const Migration& migration : list) {
+        if (migration.version <= from) {
+            continue;
+        }
+        try {
+            db.exec("BEGIN IMMEDIATE");
+            db.exec(std::string{migration.sql});
+            db.exec(std::format("PRAGMA user_version = {}", migration.version));
+            if (migration.version == 1) {
+                db.exec(std::format("PRAGMA application_id = {}", kApplicationId));
+            }
+            db.exec("COMMIT");
+        } catch (const SQLite::Exception& exception) {
+            roll_back(db);
+            OpenFailure failed = failure(
+                OpenError::Migration,
+                std::format("migration {} of {} failed, and was rolled back to version {}: {}",
+                            migration.version, file.string(), migration.version - 1,
+                            exception.what()));
+            failed.version = migration.version;
+            return std::unexpected{std::move(failed)};
+        }
+    }
+    return {};
+}
+
+/// Step 7 of requirement 7: the connection's settings (requirement 8).
+std::expected<void, OpenFailure> configure(SQLite::Database& db,
+                                           const std::filesystem::path& file) {
+    try {
+        const std::string mode = db.execAndGet("PRAGMA journal_mode = WAL").getString();
+        if (mode != "wal") {
+            return std::unexpected{failure(
+                OpenError::Database, std::format("can't put {} in WAL mode: its journal mode is {}",
+                                                 file.string(), mode))};
+        }
+        db.exec("PRAGMA synchronous = FULL");
+        db.exec("PRAGMA foreign_keys = ON");
+    } catch (const SQLite::Exception& exception) {
+        return std::unexpected{detail::sqlite_failure(file, "set up", exception)};
+    }
+    return {};
 }
 
 } // namespace
@@ -134,6 +209,11 @@ const std::optional<std::string>& Database::warning() const noexcept {
 std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& folder, bool named,
                                                  std::chrono::system_clock::time_point /*now*/,
                                                  std::span<const Migration> list) {
+    if (!well_formed(list)) {
+        return std::unexpected{
+            failure(OpenError::Database, "the migrations aren't numbered 1 to n, in order")};
+    }
+
     // Steps 1 and 2: the folder and the lock.
     auto lock = open_folder_and_lock(folder, named);
     if (!lock) {
@@ -147,26 +227,39 @@ std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& fo
     try {
         connection = std::make_unique<SQLite::Database>(file.string(), SQLite::OPEN_READWRITE |
                                                                            SQLite::OPEN_CREATE);
+        // Writes nothing; set now so that a migration's BEGIN IMMEDIATE
+        // waits for a reader rather than failing.
+        connection->setBusyTimeout(kBusyTimeoutMs);
     } catch (const SQLite::Exception& exception) {
         return std::unexpected{detail::sqlite_failure(file, "open", exception)};
     }
 
     // Step 4: identity and version, before anything is written, so that a
     // refused file is left byte for byte as it was, with no -wal.
-    const int known = list.empty() ? 0 : list.back().version;
+    const int known = list.back().version;
     const auto version = detail::probe_identity(*connection, file, known);
     if (!version) {
         return std::unexpected{version.error()};
     }
 
-    // Step 5, the backup if one is due, goes here (plan task 8).
-    // Steps 6 and 7, migrations and the connection's settings: plan task 4.
+    // ---- Step 5: the backup, if one is due, goes here (plan task 8). ----
+
+    // Step 6: migrations. A new database (version 0, no tables) gets them
+    // all, starting with migration 1.
+    if (const auto migrated = migrate(*connection, file, *version, list); !migrated) {
+        return std::unexpected{migrated.error()};
+    }
+
+    // Step 7: the connection's settings.
+    if (const auto configured = configure(*connection, file); !configured) {
+        return std::unexpected{configured.error()};
+    }
 
     auto state = std::make_unique<Database::State>();
     state->lock.emplace(std::move(*lock));
     state->connection = std::move(connection);
     state->read_only = false;
-    state->schema_version = *version;
+    state->schema_version = known;
     return Database{std::move(state)};
 }
 
