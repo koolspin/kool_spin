@@ -86,9 +86,11 @@ std::error_code last_error() {
 }
 
 /// Syncs the file or folder at `path` to the disk: on macOS with
-/// F_FULLFSYNC, falling back to fsync().
+/// F_FULLFSYNC, falling back to fsync(). A folder may be a symbolic link to
+/// one, as the backups folder may be, since everything else that writes
+/// backups follows it; a file is never followed.
 std::error_code sync_path(const fs::path& path, bool folder) {
-    const int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (folder ? O_DIRECTORY : 0);
+    const int flags = O_RDONLY | O_CLOEXEC | (folder ? O_DIRECTORY : O_NOFOLLOW);
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open() is variadic
     int fd = ::open(path.c_str(), flags);
     while (fd == -1 && errno == EINTR) {

@@ -265,6 +265,22 @@ TEST_CASE("Library backups: making one", "[library]") {
         CHECK_FALSE(fs::exists(folder / (backup_name(kT0) + ".tmp")));
     }
 
+    SECTION("a backups folder that is a symbolic link to one") {
+        // Backups kept on another disk: the link is followed, and the backup
+        // is made, not reported as failed.
+        const fs::path library = dir.path() / "library";
+        SQLite::Database db = make_database(library, 1);
+        const fs::path elsewhere = dir.path() / "elsewhere";
+        fs::create_directory(elsewhere);
+        fs::create_directory_symlink(elsewhere, library / "backups");
+        // Before a migration, where a failure would stop it.
+        const auto step = back_up_if_due(db, library, 1, true, kT0);
+        CHECK(step.outcome == BackupOutcome::Made);
+        CHECK(!step.problem.has_value());
+        CHECK(fs::is_symlink(library / "backups"));
+        CHECK(fs::is_regular_file(elsewhere / backup_name(kT0)));
+    }
+
     SECTION("a failure says why, and leaves no temporary file") {
         const fs::path library = dir.path() / "library";
         SQLite::Database db = make_database(library, 1);
