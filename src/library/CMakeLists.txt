@@ -5,6 +5,7 @@
 add_library(ks_library STATIC
     database.cpp
     folders.cpp
+    open.cpp
     paths.cpp)
 add_library(ks::library ALIAS ks_library)
 

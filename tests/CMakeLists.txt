@@ -108,8 +108,10 @@ ks_add_test(ks_ipc_tests
     LIBRARIES ks::ipc)
 
 ks_add_test(ks_library_tests
-    SOURCES library/paths_test.cpp
-    LIBRARIES ks::library)
+    SOURCES
+        library/database_test.cpp
+        library/paths_test.cpp
+    LIBRARIES ks::library ks::ipc)
 
 ks_add_test(ks_engine_app_tests
     SOURCES engine_app/segment_track_test.cpp
