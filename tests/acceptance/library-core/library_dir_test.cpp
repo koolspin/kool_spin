@@ -139,6 +139,19 @@ TEST_CASE("Library folder: created private, refused otherwise", "[library-core]"
         CHECK(!fs::exists(dir.path() / "nowhere"));
     }
 
+    SECTION("a relative --library-dir is resolved against the working directory") {
+        const Finished added = run_library(
+            scratch, {"--library-dir", "relative/library", "folder", "add", music.string()},
+            RunOptions{.cwd = dir.path(), .env = {}});
+        CAPTURE(added.out, added.err);
+        CHECK(added.status == 0);
+        CHECK(fs::exists(dir.path() / "relative" / "library" / "library.db"));
+        const Finished listed = run_library(scratch, {"--library-dir", "library", "folder", "list"},
+                                            RunOptions{.cwd = dir.path() / "relative", .env = {}});
+        CHECK(listed.status == 0);
+        CHECK(listed.out == music.string() + "\n");
+    }
+
     SECTION("with no --library-dir, HOME and XDG_DATA_HOME decide") {
         const fs::path home = dir.path() / "home";
         const fs::path data = dir.path() / "data";

@@ -156,7 +156,7 @@ The tests are in `tests/acceptance/library-core/`. Each uses library and music f
 The library folder (`library_dir_test.cpp`):
 
 - [ ] `[auto]` **The path:** every combination of missing, relative, and absolute values gives what requirement 3 says, on each platform. (test: "Library folder: the path")
-- [ ] `[auto]` **The rules:** a writer creates missing parents with mode 0700; a file, a folder the group or others can write, and a dangling link are refused with status 1 and unchanged, by a writer and a reader; a reader creates nothing, and with no library folder `folder list` prints nothing and exits 0. With no `--library-dir`, `HOME` and `XDG_DATA_HOME` in the test's directory decide the folder. (test: "Library folder: created private, refused otherwise")
+- [ ] `[auto]` **The rules:** a writer creates missing parents with mode 0700; a file, a folder the group or others can write, and a dangling link are refused with status 1 and unchanged, by a writer and a reader; a reader creates nothing, and with no library folder `folder list` prints nothing and exits 0. A relative `--library-dir` is resolved against the working directory. With no `--library-dir`, `HOME` and `XDG_DATA_HOME` in the test's directory decide the folder. (test: "Library folder: created private, refused otherwise")
 
 The database (`database_test.cpp`), through the API:
 
