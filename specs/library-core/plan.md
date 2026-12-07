@@ -65,3 +65,5 @@ Unit tests for the new code go in `tests/library/` (a new `ks_library_tests`, `L
 ## Learnings
 
 What a later pass, or the maintainer, should know.
+
+- Pass 12 (finish the feature): the complete `debug` workflow fails only the 135 earlier-phase acceptance tests that start `kool_spin` or open a socket (sandbox: `Operation not permitted`); all 59 library tests pass. Wrote `BLOCKED.md` asking the maintainer to run the full workflows outside the sandbox before `pr-description.md` is written.
