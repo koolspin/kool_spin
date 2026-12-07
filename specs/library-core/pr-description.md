@@ -45,9 +45,13 @@ New unit tests: `ks_library_tests` (`tests/library/`) and `ks_library_app_tests`
 
 ## After the loop
 
-The maintainer reviewed the plan, and Claude reviewed the plan and the code. That review found one bug, fixed in the last commit:
+The maintainer reviewed the plan, and Claude reviewed the plan and the code. That review found one bug, fixed in 6be328a:
 
 - **A symbolic link as the backups folder:** the folder sync opened `backups/` with `O_NOFOLLOW`. When `backups` was a symbolic link to a folder, every backup was written into the folder, and then reported as `Failed` with a warning, because the folder sync failed. Before a migration, this refused the migration. Everything else that writes backups follows the link, so the sync now does too, for folders only; files are still opened with `O_NOFOLLOW`. New unit section: "a backups folder that is a symbolic link to one" in "Library backups: making one". It fails without the fix.
+
+CI's first run then failed two acceptance tests, at the maintainer's request fixed in the protected test itself:
+
+- **"Library: killed mid-backup" and "Library: killed mid-migration"** failed on Linux `release` and on macOS `release`, `asan`, and `tsan`. They failed only on `CHECK(during >= 10)`: just 3 to 9 of the 20 random kills landed while the helper was working. Every integrity check passed. Each test timed one unkilled run and then drew kill delays from zero to that time. A pause on a shared machine only ever lengthens a run, and the first backup also flushes the 50 MB the test has just written, so one slow timing run sent most kills past the end of the work. Both tests now time three runs and use the shortest. They then kill until 20 kills have landed during the work, within 60 attempts, and check every attempt as before. This is closer to the spec's "killed 20 times during it" than 10 of 20 was.
 
 Left as they are, as reasonable readings of the spec:
 

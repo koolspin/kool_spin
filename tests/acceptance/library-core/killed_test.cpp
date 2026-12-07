@@ -33,6 +33,14 @@ std::uint32_t seed() {
     return kSeed;
 }
 
+/// How many kills must land while the helper is working, and how many
+/// attempts may be made to land them.
+constexpr int kKills = 20;
+constexpr int kAttempts = 60;
+
+/// How many unkilled runs time the work.
+constexpr int kTimings = 3;
+
 /// The largest number among `lines` that are numbers.
 std::int64_t last_number(const std::string& out) {
     std::int64_t last = 0;
@@ -45,7 +53,9 @@ std::int64_t last_number(const std::string& out) {
     return last;
 }
 
-/// How long the helper takes from `start` to ending, unkilled.
+/// How long the helper takes from `start` to ending, unkilled. A shared
+/// machine can pause a process for hundreds of milliseconds, which only ever
+/// makes a run longer, so callers take the shortest of several.
 std::chrono::microseconds timed(const fs::path& scratch, const std::vector<std::string>& args) {
     Helper helper{scratch, args};
     REQUIRE(helper.printed("start"));
@@ -125,16 +135,20 @@ TEST_CASE("Library: killed mid-migration", "[library-core]") {
     CAPTURE(seed());
 
     // How long one takes, unkilled; and that it works.
-    const fs::path timing = dir.path() / "timing";
-    create_library(timing);
-    const std::chrono::microseconds whole = timed(scratch, {"migrate", timing.string()});
-    CHECK(query_int(timing / "library.db", "PRAGMA user_version") == 2);
-    CHECK(query_int(timing / "library.db", "SELECT count(*) FROM test_rows") == kSlowRows);
+    auto whole = std::chrono::microseconds::max();
+    for (int run = 0; run < kTimings; ++run) {
+        CAPTURE(run);
+        const fs::path timing = dir.path() / ("timing-" + std::to_string(run));
+        create_library(timing);
+        whole = std::min(whole, timed(scratch, {"migrate", timing.string()}));
+        CHECK(query_int(timing / "library.db", "PRAGMA user_version") == 2);
+        CHECK(query_int(timing / "library.db", "SELECT count(*) FROM test_rows") == kSlowRows);
+    }
 
     int during = 0;
-    for (int round = 0; round < 20; ++round) {
-        CAPTURE(round);
-        const fs::path library = dir.path() / ("library-" + std::to_string(round));
+    for (int attempt = 0; attempt < kAttempts && during < kKills; ++attempt) {
+        CAPTURE(attempt);
+        const fs::path library = dir.path() / ("library-" + std::to_string(attempt));
         create_library(library);
         if (killed_during(scratch, {"migrate", library.string()}, whole, random)) {
             ++during;
@@ -152,8 +166,7 @@ TEST_CASE("Library: killed mid-migration", "[library-core]") {
             CHECK(db.execAndGet("SELECT count(*) FROM test_rows").getInt() == kSlowRows);
         }
     }
-    // Most kills land while it runs.
-    CHECK(during >= 10);
+    CHECK(during == kKills);
 }
 
 TEST_CASE("Library: killed mid-backup", "[library-core]") {
@@ -178,14 +191,19 @@ TEST_CASE("Library: killed mid-backup", "[library-core]") {
         return std::to_string(clock_at(n).time_since_epoch().count());
     };
 
-    const std::chrono::microseconds whole =
-        timed(scratch, {"backup", library.string(), day_argument(1)});
-    REQUIRE(backups(library).size() == 1);
+    auto whole = std::chrono::microseconds::max();
+    for (int run = 0; run < kTimings; ++run) {
+        CAPTURE(run);
+        whole =
+            std::min(whole, timed(scratch, {"backup", library.string(), day_argument(1 + run)}));
+    }
+    REQUIRE(backups(library).size() == kTimings);
 
     int during = 0;
-    for (int round = 0; round < 20; ++round) {
-        CAPTURE(round);
-        if (killed_during(scratch, {"backup", library.string(), day_argument(2 + round)}, whole,
+    for (int attempt = 0; attempt < kAttempts && during < kKills; ++attempt) {
+        CAPTURE(attempt);
+        if (killed_during(scratch,
+                          {"backup", library.string(), day_argument(1 + kTimings + attempt)}, whole,
                           random)) {
             ++during;
         }
@@ -195,12 +213,13 @@ TEST_CASE("Library: killed mid-backup", "[library-core]") {
             CHECK(integrity(library / "backups" / name) == "ok");
         }
     }
-    CHECK(during >= 10);
+    CHECK(during == kKills);
 
     // The next backup clears what the killed ones left.
-    static_cast<void>(timed(scratch, {"backup", library.string(), day_argument(30)}));
+    constexpr int kLast = 1 + kTimings + kAttempts;
+    static_cast<void>(timed(scratch, {"backup", library.string(), day_argument(kLast)}));
     CHECK(ending_with(library / "backups", ".tmp").empty());
     CHECK(ending_with(library, ".tmp").empty());
     CHECK(backups(library).size() <= 5);
-    CHECK(backups(library).back() == backup_name(clock_at(30)));
+    CHECK(backups(library).back() == backup_name(clock_at(kLast)));
 }
