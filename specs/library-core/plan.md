@@ -67,3 +67,4 @@ Unit tests for the new code go in `tests/library/` (a new `ks_library_tests`, `L
 What a later pass, or the maintainer, should know.
 
 - Pass 12 (finish the feature): the complete `debug` workflow fails only the 135 earlier-phase acceptance tests that start `kool_spin` or open a socket (sandbox: `Operation not permitted`); all 59 library tests pass. Wrote `BLOCKED.md` asking the maintainer to run the full workflows outside the sandbox before `pr-description.md` is written.
+- After pass 12, outside the loop: the full `debug`, `asan`, and `rtsan` workflows pass outside the sandbox, and lint is clean. Review found one bug, fixed with a unit test: the backups folder's sync used `O_NOFOLLOW`, so a `backups` that is a symbolic link to a folder failed every backup. `BLOCKED.md` removed; `pr-description.md` written by hand.
