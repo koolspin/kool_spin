@@ -4,6 +4,7 @@
 
 #include "backups.h"
 
+#include <SQLiteCpp/SQLiteCpp.h>
 #include <catch2/catch_test_macros.hpp>
 #include <unistd.h>
 
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <optional>
 #include <span>
@@ -201,5 +203,76 @@ TEST_CASE("Library backups: the folder", "[library]") {
         CHECK(got.backups == std::vector<BackupFile>{{.path = folder / older, .time = kT0},
                                                      {.path = folder / newer, .time = kT0 + 25h}});
         CHECK(got.temporaries == std::vector<fs::path>{folder / "library-20261201T000000Z.db.tmp"});
+    }
+}
+
+namespace {
+
+/// A database in `library` at `version`, with a table.
+SQLite::Database make_database(const fs::path& library, int version) {
+    fs::create_directories(library);
+    SQLite::Database db{(library / "library.db").string(),
+                        SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE};
+    db.exec("CREATE TABLE t (x INTEGER)");
+    db.exec("INSERT INTO t VALUES (42)");
+    db.exec(std::format("PRAGMA user_version = {}", version));
+    return db;
+}
+
+} // namespace
+
+TEST_CASE("Library backups: making one", "[library]") {
+    using ks::library::BackupOutcome;
+    using ks::library::detail::back_up_if_due;
+    using ks::library::detail::backup_name;
+    const TempDir dir;
+
+    SECTION("version 0 makes none, and creates no folder") {
+        const fs::path library = dir.path() / "library";
+        SQLite::Database db = make_database(library, 0);
+        const auto step = back_up_if_due(db, library, 0, true, kT0);
+        CHECK(step.outcome == BackupOutcome::None);
+        CHECK_FALSE(fs::exists(library / "backups"));
+    }
+
+    SECTION("a quote in the path, and a private folder") {
+        const fs::path library = dir.path() / "it's \"mine\"";
+        SQLite::Database db = make_database(library, 1);
+        const auto step = back_up_if_due(db, library, 1, false, kT0);
+        REQUIRE(step.outcome == BackupOutcome::Made);
+        const fs::path made = library / "backups" / backup_name(kT0);
+        CHECK(step.path == std::optional<fs::path>{made});
+        CHECK(!step.problem.has_value());
+        CHECK((fs::status(library / "backups").permissions() & fs::perms::all) ==
+              fs::perms::owner_all);
+        SQLite::Database copy{made.string(), SQLite::OPEN_READONLY};
+        CHECK(copy.execAndGet("SELECT x FROM t").getInt() == 42);
+        CHECK(copy.execAndGet("PRAGMA integrity_check").getString() == "ok");
+    }
+
+    SECTION("one with the same name already there makes none") {
+        const fs::path library = dir.path() / "library";
+        SQLite::Database db = make_database(library, 1);
+        const fs::path folder = library / "backups";
+        fs::create_directory(folder);
+        write_file(folder / backup_name(kT0));
+        write_file(folder / "library-20261201T000000Z.db.tmp");
+        // Due because a migration is coming, but this second has one.
+        const auto step = back_up_if_due(db, library, 1, true, kT0);
+        CHECK(step.outcome == BackupOutcome::None);
+        CHECK(fs::file_size(folder / backup_name(kT0)) == 1);
+        CHECK_FALSE(fs::exists(folder / "library-20261201T000000Z.db.tmp"));
+        CHECK_FALSE(fs::exists(folder / (backup_name(kT0) + ".tmp")));
+    }
+
+    SECTION("a failure says why, and leaves no temporary file") {
+        const fs::path library = dir.path() / "library";
+        SQLite::Database db = make_database(library, 1);
+        // A folder where the temporary file goes: VACUUM INTO can't write it.
+        fs::create_directories(library / "backups" / (backup_name(kT0) + ".tmp") / "inside");
+        const auto step = back_up_if_due(db, library, 1, false, kT0);
+        CHECK(step.outcome == BackupOutcome::Failed);
+        CHECK(!step.problem.value_or("").empty());
+        CHECK_FALSE(fs::exists(library / "backups" / backup_name(kT0)));
     }
 }

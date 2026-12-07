@@ -4,7 +4,11 @@
 /// @file
 /// Private to ks::library: the backups' names, the backups folder, when a
 /// backup is due, and which to remove (specs/library-core/spec.md
-/// requirements 14, 15, and 17). Making a backup is open_writer()'s.
+/// requirements 14 to 18), and making one, which open_writer() does.
+
+#include <ks/library/database.h>
+
+#include <SQLiteCpp/Database.h>
 
 #include <chrono>
 #include <cstddef>
@@ -74,5 +78,23 @@ scan_backups(const std::filesystem::path& folder);
 /// names, are left (requirement 17).
 [[nodiscard]] std::vector<BackupFile> backups_to_remove(std::span<const BackupFile> backups,
                                                         std::size_t keep = kBackupsKept);
+
+/// What step 5 of requirement 7 did.
+struct BackupStep {
+    BackupOutcome outcome = BackupOutcome::None;
+    /// Made: the backup.
+    std::optional<std::filesystem::path> path;
+    /// Failed: what went wrong, one line.
+    std::optional<std::string> problem;
+};
+
+/// Step 5 of requirement 7 (requirements 14 to 18): if a backup of `db`, at
+/// `version`, is due at `now`, writes one to `library`'s backups folder with
+/// `VACUUM INTO` a temporary file, syncs it, renames it, and syncs the
+/// folder; then removes leftover temporary files and the oldest backups
+/// beyond five. A failure leaves no temporary file behind. `migrating` says
+/// whether a migration is about to run.
+[[nodiscard]] BackupStep back_up_if_due(SQLite::Database& db, const std::filesystem::path& library,
+                                        int version, bool migrating, std::chrono::sys_seconds now);
 
 } // namespace ks::library::detail

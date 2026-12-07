@@ -8,6 +8,7 @@
 #include <ks/ipc/state_dir.h>
 #include <ks/library/paths.h>
 
+#include "backups.h"
 #include "open.h"
 #include <SQLiteCpp/Database.h>
 #include <SQLiteCpp/Exception.h>
@@ -266,7 +267,7 @@ const std::optional<std::string>& Database::warning() const noexcept {
 }
 
 std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& folder, bool named,
-                                                 std::chrono::system_clock::time_point /*now*/,
+                                                 std::chrono::system_clock::time_point now,
                                                  std::span<const Migration> list) {
     if (!well_formed(list)) {
         return std::unexpected{
@@ -301,7 +302,22 @@ std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& fo
         return std::unexpected{version.error()};
     }
 
-    // ---- Step 5: the backup, if one is due, goes here (plan task 8). ----
+    // Step 5: a backup, if one is due (requirements 15 to 18). Before a
+    // migration, a failed backup stops it.
+    const bool migrating = *version < known;
+    detail::BackupStep backup = detail::back_up_if_due(
+        *connection, folder, *version, migrating, std::chrono::floor<std::chrono::seconds>(now));
+    std::optional<std::string> warning;
+    if (backup.outcome == BackupOutcome::Failed) {
+        const std::string problem = backup.problem.value_or("unknown error");
+        if (migrating) {
+            return std::unexpected{failure(
+                OpenError::Backup,
+                std::format("can't back up {} before migrating it from version {} to {}: {}",
+                            file.string(), *version, known, problem))};
+        }
+        warning = std::format("can't back up {}: {}", file.string(), problem);
+    }
 
     // Step 6: migrations. A new database (version 0, no tables) gets them
     // all, starting with migration 1.
@@ -319,6 +335,9 @@ std::expected<Database, OpenFailure> open_writer(const std::filesystem::path& fo
     state->connection = std::move(connection);
     state->read_only = false;
     state->schema_version = known;
+    state->backup = backup.outcome;
+    state->backup_path = std::move(backup.path);
+    state->warning = std::move(warning);
     return Database{std::move(state)};
 }
 
