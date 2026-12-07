@@ -110,6 +110,7 @@ ks_add_test(ks_ipc_tests
 ks_add_test(ks_library_tests
     SOURCES
         library/database_test.cpp
+        library/folders_test.cpp
         library/paths_test.cpp
     LIBRARIES ks::library ks::ipc)
 
