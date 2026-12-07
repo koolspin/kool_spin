@@ -91,8 +91,10 @@ struct StateDirectoryFailure {
 };
 
 /// What went wrong, for a warning about the folder, with what would put it
-/// right if the user can.
-[[nodiscard]] std::string describe(const StateDirectoryFailure& failure);
+/// right if the user can. `option` is the command-line option that names the
+/// folder, which the advice for FUSE gives as the fix.
+[[nodiscard]] std::string describe(const StateDirectoryFailure& failure,
+                                   std::string_view option = "--state-dir");
 
 /// Checks the folder `path` without creating or changing anything. Refuses one
 /// that isn't a directory, or a symbolic link to one; that the effective user
