@@ -25,7 +25,7 @@ On Linux, outside the sandbox, with every commit on this branch:
 
 The loop also ran the library tests under `tsan`, and built and ran `ks_library_args_fuzz` under `fuzz` (pass 11). CI runs every preset in full.
 
-Before the loop ran, the acceptance tests were checked against a throwaway implementation, and against 13 mutations of it. One mutation survived: a relative `--library-dir` resolved against `/`. A test for it was added before the loop ran (63c3341). One known gap remains: a failed `VACUUM INTO` leaving its `.tmp` file. Reaching it needs a full disk.
+Before the loop ran, the acceptance tests were checked against a throwaway implementation, and against 23 mutations of it, of which 21 were caught. One survivor was a relative `--library-dir` resolved against `/`; a test for it was added before the loop ran (63c3341). The other is a known gap: a failed `VACUUM INTO` leaving its `.tmp` file, which needs a full disk to reach.
 
 ## What was built, task by task
 
