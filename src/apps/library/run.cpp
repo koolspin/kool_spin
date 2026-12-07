@@ -1,22 +1,209 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Stubs until the build loop implements specs/library-core/spec.md: the
-// program does nothing, and fails.
+// ks-library's work (specs/library-core/spec.md requirements 4, 5, and 20 to
+// 27): picks the library folder, opens the database as a writer or a reader,
+// does one command, and reports. Installs no signal handlers (requirement
+// 27): every change is a transaction, so being killed at any moment is safe.
 
 #include <ks/library_app/run.h>
 
+#include <ks/library/database.h>
+#include <ks/library/folders.h>
+#include <ks/library/paths.h>
+
+#include <chrono>
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <optional>
 #include <ostream>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <variant>
+#include <vector>
 
 namespace ks::library_app {
 
-int run(const Invocation& /*invocation*/, std::ostream& /*out*/, std::ostream& err) {
-    err << "ks-library: not built yet\n";
+namespace {
+
+/// `text` on one line: control characters and DEL as `\xNN`, so every
+/// message is one `ks-library: ` line (requirement 25).
+std::string one_line(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20U || byte == 0x7FU) {
+            out += std::format("\\x{:02X}", byte);
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+int fail(std::ostream& err, std::string_view message) {
+    err << "ks-library: " << one_line(message) << '\n';
     return kExitFailed;
 }
 
-int main_entry(int /*argc*/, const char* const* /*argv*/, std::ostream& /*out*/,
-               std::ostream& err) {
-    err << "ks-library: not built yet\n";
-    return kExitFailed;
+/// Flushes the results, and fails if they couldn't be written.
+int finish(std::ostream& out, std::ostream& err) {
+    out.flush();
+    if (!out) {
+        return fail(err, "can't write to standard output");
+    }
+    return kExitOk;
+}
+
+/// The library folder, and whether `--library-dir` named it (requirement 4).
+struct Folder {
+    std::filesystem::path path;
+    bool named = false;
+};
+
+std::expected<Folder, std::string> pick_folder(const Invocation& invocation) {
+    if (invocation.library_dir) {
+        if (!invocation.library_dir->is_absolute()) {
+            // Only when the working directory couldn't be read (main_entry()).
+            return std::unexpected{std::format("can't make the library folder's path absolute: {}",
+                                               invocation.library_dir->string())};
+        }
+        return Folder{.path = *invocation.library_dir, .named = true};
+    }
+    std::optional<std::filesystem::path> path = library::default_library_directory_path();
+    if (!path) {
+        return std::unexpected{
+            std::string{"no library folder: HOME isn't set, and the user database has no home "
+                        "directory; name one with --library-dir"}};
+    }
+    return Folder{.path = std::move(*path), .named = false};
+}
+
+/// A path a command was given, which must be absolute.
+std::optional<std::string> check_absolute(const std::filesystem::path& path) {
+    if (path.is_absolute()) {
+        return std::nullopt;
+    }
+    // Only when the working directory couldn't be read (main_entry()).
+    return std::format("can't make the path absolute: {}", path.string());
+}
+
+void warn(std::ostream& err, const library::Database& database) {
+    if (const std::optional<std::string>& warning = database.warning(); warning) {
+        err << "ks-library: warning: " << one_line(*warning) << '\n';
+    }
+}
+
+int folder_add(const Folder& folder, const FolderAdd& add, std::ostream& out, std::ostream& err) {
+    if (const std::optional<std::string> problem = check_absolute(add.path); problem) {
+        return fail(err, *problem);
+    }
+    std::expected<library::Database, library::OpenFailure> database =
+        library::open_writer(folder.path, folder.named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    const std::expected<library::Added, library::FolderFailure> added =
+        library::add_music_folder(*database, add.path, std::chrono::system_clock::now());
+    if (!added) {
+        return fail(err, added.error().message);
+    }
+    out << (added->already ? "already in the library: " : "added ") << added->path << '\n';
+    return finish(out, err);
+}
+
+int folder_remove(const Folder& folder, const FolderRemove& remove, std::ostream& out,
+                  std::ostream& err) {
+    if (const std::optional<std::string> problem = check_absolute(remove.path); problem) {
+        return fail(err, *problem);
+    }
+    std::expected<library::Database, library::OpenFailure> database =
+        library::open_writer(folder.path, folder.named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    const std::expected<std::string, library::FolderFailure> removed =
+        library::remove_music_folder(*database, remove.path);
+    if (!removed) {
+        return fail(err, removed.error().message);
+    }
+    out << "removed " << *removed << '\n';
+    return finish(out, err);
+}
+
+int folder_list(const Folder& folder, const FolderList& list, std::ostream& out,
+                std::ostream& err) {
+    const std::expected<library::Database, library::OpenFailure> database =
+        library::open_reader(folder.path, folder.named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    const std::expected<std::vector<library::MusicFolder>, library::FolderFailure> folders =
+        library::music_folders(*database);
+    if (!folders) {
+        return fail(err, folders.error().message);
+    }
+    for (const library::MusicFolder& music : *folders) {
+        if (list.long_format) {
+            out << std::format("{:%Y-%m-%dT%H:%M:%SZ}  ", music.added_at);
+        }
+        out << music.path << '\n';
+    }
+    return finish(out, err);
+}
+
+} // namespace
+
+int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
+    if (std::holds_alternative<Help>(invocation.request)) {
+        out << usage();
+        return finish(out, err);
+    }
+    const std::expected<Folder, std::string> folder = pick_folder(invocation);
+    if (!folder) {
+        return fail(err, folder.error());
+    }
+    if (const auto* add = std::get_if<FolderAdd>(&invocation.request); add != nullptr) {
+        return folder_add(*folder, *add, out, err);
+    }
+    if (const auto* remove = std::get_if<FolderRemove>(&invocation.request); remove != nullptr) {
+        return folder_remove(*folder, *remove, out, err);
+    }
+    if (const auto* list = std::get_if<FolderList>(&invocation.request); list != nullptr) {
+        return folder_list(*folder, *list, out, err);
+    }
+    return fail(err, "no command");
+}
+
+int main_entry(int argc, const char* const* argv, std::ostream& out, std::ostream& err) {
+    std::vector<std::string_view> args;
+    if (argc > 1 && argv != nullptr) {
+        const std::span<const char* const> all{argv, static_cast<std::size_t>(argc)};
+        for (const char* arg : all.subspan(1)) {
+            args.emplace_back(arg != nullptr ? std::string_view{arg} : std::string_view{});
+        }
+    }
+
+    // A working directory that can't be read leaves relative paths relative,
+    // and run() refuses them; absolute ones still work.
+    std::error_code cwd_error;
+    std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
+    if (cwd_error) {
+        cwd.clear();
+    }
+
+    const std::expected<Invocation, std::string> invocation = parse(args, cwd);
+    if (!invocation) {
+        err << "ks-library: " << invocation.error() << " (see ks-library --help)\n";
+        return kExitUsage;
+    }
+    return run(*invocation, out, err);
 }
 
 } // namespace ks::library_app

@@ -118,7 +118,9 @@ ks_add_test(ks_library_tests
 target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/library)
 
 ks_add_test(ks_library_app_tests
-    SOURCES library_app/options_test.cpp
+    SOURCES
+        library_app/options_test.cpp
+        library_app/run_test.cpp
     LIBRARIES ks::library_app)
 
 ks_add_test(ks_engine_app_tests
