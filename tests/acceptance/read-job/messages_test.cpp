@@ -135,6 +135,11 @@ TEST_CASE("Messages: reading a file", "[read-job][messages]") {
         CHECK(static_cast<int>(TagField::Title) == 0);
         CHECK(static_cast<int>(TagField::Comment) == 5);
         CHECK(static_cast<int>(TagField::Key) == 13);
+        // The next type is unknown.
+        CHECK(decode(frame(MessageType::ReadFile, 1, {}, 1)).has_value());
+        Frame next = frame(MessageType::ReadFile, 1, {}, 0);
+        next.type = 32;
+        CHECK(decode(next).error() == MessageError::UnknownType);
     }
 
     SECTION("ReadFile round-trips") {
@@ -150,8 +155,7 @@ TEST_CASE("Messages: reading a file", "[read-job][messages]") {
               MessageError::WrongRequestId);
         CHECK(decode(frame(MessageType::ReadFile, 0, {}, 1)).error() ==
               MessageError::WrongRequestId);
-        CHECK(decode(frame(MessageType::ReadFile, 5, {}, 0)).error() ==
-              MessageError::WrongFdCount);
+        CHECK(decode(frame(MessageType::ReadFile, 5, {}, 0)).error() == MessageError::WrongFdCount);
         CHECK(decode(frame(MessageType::ReadFile, 5, {std::byte{0}}, 1)).error() ==
               MessageError::LongBody);
     }
@@ -205,10 +209,8 @@ TEST_CASE("Messages: reading a file", "[read-job][messages]") {
             return file_read_error(fields);
         };
         CHECK(with([](Fields& f) { f.hash_version = 0; }) == MessageError::BadField);
-        CHECK(with([](Fields& f) { f.sample_rate = kMinTrackRate - 1; }) ==
-              MessageError::BadField);
-        CHECK(with([](Fields& f) { f.sample_rate = kMaxTrackRate + 1; }) ==
-              MessageError::BadField);
+        CHECK(with([](Fields& f) { f.sample_rate = kMinTrackRate - 1; }) == MessageError::BadField);
+        CHECK(with([](Fields& f) { f.sample_rate = kMaxTrackRate + 1; }) == MessageError::BadField);
         CHECK(!with([](Fields& f) { f.sample_rate = kMaxTrackRate; }).has_value());
         CHECK(with([](Fields& f) { f.channels = 0; }) == MessageError::BadField);
         CHECK(with([](Fields& f) { f.channels = kMaxProbedChannels + 1; }) ==

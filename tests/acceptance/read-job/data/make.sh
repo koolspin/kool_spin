@@ -32,12 +32,15 @@ tone tone.wav 44100 1 -c:a pcm_s16le
 tone tone.aiff 44100 1 -c:a pcm_s16be
 
 # The same packets in new containers, without re-encoding ("Audio identity:
-# remuxed without re-encoding"): the AAC with its index at the front, and
-# the FLAC and the Ogg Vorbis copied into new files.
+# remuxed without re-encoding"): the AAC with its index at the front; the
+# FLAC copied into a new file without +bitexact, so that its metadata names
+# the muxer's version; and the Ogg Vorbis in pages with another serial
+# number. A bit-exact copy of the FLAC or the Ogg would be the same bytes.
 ffmpeg -nostdin -v error -y -i tone_aac.m4a -map 0:a -c copy -fflags +bitexact \
     -movflags +faststart tone_aac_faststart.m4a
-ffmpeg -nostdin -v error -y -i tone.flac -map 0:a -c copy -fflags +bitexact tone_copy.flac
-ffmpeg -nostdin -v error -y -i tone.ogg -map 0:a -c copy -fflags +bitexact tone_copy.ogg
+ffmpeg -nostdin -v error -y -i tone.flac -map 0:a -c copy tone_copy.flac
+ffmpeg -nostdin -v error -y -i tone.ogg -map 0:a -c copy -fflags +bitexact \
+    -serial_offset 1000 tone_copy.ogg
 
 # A picture, which has no audio.
 ffmpeg -nostdin -v error -y -f lavfi -i "color=c=red:s=64x64:d=1" -frames:v 1 -update 1 \

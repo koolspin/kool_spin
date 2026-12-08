@@ -136,8 +136,7 @@ inline std::vector<std::byte> bytes_of(const std::filesystem::path& path) {
     const std::vector<char> chars{std::istreambuf_iterator<char>{file},
                                   std::istreambuf_iterator<char>{}};
     std::vector<std::byte> bytes(chars.size());
-    std::ranges::transform(chars, bytes.begin(),
-                           [](char c) { return static_cast<std::byte>(c); });
+    std::ranges::transform(chars, bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
     return bytes;
 }
 
@@ -243,8 +242,8 @@ inline tags::Tags tags_of(const std::filesystem::path& path, Row row) {
 
 /// The TagLib property each field reads (requirement 9).
 inline constexpr std::array<std::string_view, ipc::kTagFieldCount> kProperties{
-    "TITLE",    "ARTIST",  "ALBUM", "ALBUMARTIST", "GENRE",       "COMMENT", "COMPOSER",
-    "REMIXER",  "LABEL",   "GROUPING", "DATE",     "TRACKNUMBER", "BPM",     "INITIALKEY",
+    "TITLE",   "ARTIST", "ALBUM",    "ALBUMARTIST", "GENRE",       "COMMENT", "COMPOSER",
+    "REMIXER", "LABEL",  "GROUPING", "DATE",        "TRACKNUMBER", "BPM",     "INITIALKEY",
 };
 
 /// The property `field` reads.
@@ -329,8 +328,7 @@ inline std::int64_t modified_ns(const std::filesystem::path& path) {
     struct stat status{};
     REQUIRE(::stat(path.c_str(), &status) == 0);
 #ifdef __APPLE__
-    return (std::int64_t{status.st_mtimespec.tv_sec} * 1'000'000'000) +
-           status.st_mtimespec.tv_nsec;
+    return (std::int64_t{status.st_mtimespec.tv_sec} * 1'000'000'000) + status.st_mtimespec.tv_nsec;
 #else
     return (std::int64_t{status.st_mtim.tv_sec} * 1'000'000'000) + status.st_mtim.tv_nsec;
 #endif

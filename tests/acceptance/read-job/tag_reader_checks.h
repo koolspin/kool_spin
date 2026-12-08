@@ -87,11 +87,11 @@ private:
 
 /// Every TagField, in order.
 inline constexpr std::array<ipc::TagField, ipc::kTagFieldCount> kTagFields{
-    ipc::TagField::Title,    ipc::TagField::Artist,   ipc::TagField::Album,
-    ipc::TagField::AlbumArtist, ipc::TagField::Genre, ipc::TagField::Comment,
-    ipc::TagField::Composer, ipc::TagField::Remixer,  ipc::TagField::Label,
-    ipc::TagField::Grouping, ipc::TagField::Year,     ipc::TagField::TrackNumber,
-    ipc::TagField::Bpm,      ipc::TagField::Key,
+    ipc::TagField::Title,       ipc::TagField::Artist,  ipc::TagField::Album,
+    ipc::TagField::AlbumArtist, ipc::TagField::Genre,   ipc::TagField::Comment,
+    ipc::TagField::Composer,    ipc::TagField::Remixer, ipc::TagField::Label,
+    ipc::TagField::Grouping,    ipc::TagField::Year,    ipc::TagField::TrackNumber,
+    ipc::TagField::Bpm,         ipc::TagField::Key,
 };
 
 /// True if `text` is UTF-8 with no NUL, and every code point whole and

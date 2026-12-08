@@ -69,7 +69,6 @@ using ks::ipc::socket_pair;
 using ks::ipc::test::set_nonblocking;
 using ks::ipc::test::TempDir;
 using ks::processes::test::error_code;
-using ks::processes::test::eventually;
 using ks::processes::test::is;
 using ks::processes::test::Process;
 using ks::processes::test::receive;
@@ -266,7 +265,7 @@ std::vector<std::string> texts_of(const std::vector<LogRecord>& records) {
 /// nothing if it can't be read.
 std::optional<int> nice_of(pid_t pid) {
     std::ifstream file{std::format("/proc/{}/stat", pid)};
-    std::string stat{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+    const std::string stat{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
     // The command's name, in parentheses, may hold spaces: count fields from
     // after its closing parenthesis. The nice value is field 19; field 3,
     // the state, comes first after the name.
@@ -293,7 +292,7 @@ std::optional<int> nice_of(pid_t pid) {
 milliseconds exit_time(Process& process, Clock::time_point since) {
     const std::optional<int> status = process.wait(kStopTime * 10);
     REQUIRE(status.has_value());
-    CHECK(*status == 0);
+    CHECK(status == 0);
     return std::chrono::duration_cast<milliseconds>(Clock::now() - since);
 }
 
@@ -377,7 +376,12 @@ TEST_CASE("Worker: reading a file", "[read-job][worker]") {
     const std::optional<Received> reply = read_file(*worker, song, 1);
     CAPTURE(error_text(reply));
     REQUIRE(is<msg::FileRead>(reply, 1));
-    const msg::FileRead read = *file_read_of(reply);
+    const std::optional<msg::FileRead> maybe_read = file_read_of(reply);
+    REQUIRE(maybe_read.has_value());
+    if (!maybe_read) {
+        return;
+    }
+    const msg::FileRead& read = *maybe_read;
     CHECK(worker->process.wait() == 0);
 
     // What the same functions give in this process.
@@ -423,9 +427,8 @@ TEST_CASE("Worker: lower priority for library work", "[read-job][worker]") {
 #else
     const std::unique_ptr<Worker> library = start_worker(true);
     REQUIRE(pings(*library, 1));
-    REQUIRE(eventually([&] {
-        return has_line(records_of(*library), LogLevel::Info, "priority lowered");
-    }));
+    REQUIRE(ks::processes::test::eventually(
+        [&] { return has_line(records_of(*library), LogLevel::Info, "priority lowered"); }));
     const std::vector<LogRecord> records = records_of(*library);
     CAPTURE(texts_of(records));
     CHECK(has_line(records, LogLevel::Info, "PRIO_DARWIN_BG"));
@@ -479,10 +482,10 @@ TEST_CASE("Worker: library jobs only with --library", "[read-job][worker]") {
 
         const std::unique_ptr<Segment> segment = ks::decode::test::make_track_segment();
         const std::vector<int> fds{segment->fd.get()};
-        REQUIRE(send(*worker->socket,
-                     Message{.request_id = 3,
-                             .body = msg::Decode{.max_frames = ks::ipc::kMaxTrackFrames}},
-                     fds));
+        REQUIRE(send(
+            *worker->socket,
+            Message{.request_id = 3, .body = msg::Decode{.max_frames = ks::ipc::kMaxTrackFrames}},
+            fds));
         const std::optional<Received> decoded = receive(*worker->socket);
         CHECK(is<msg::Error>(decoded, 3));
         CHECK(error_code(decoded) == ErrorCode::NotSupported);
@@ -546,8 +549,8 @@ TEST_CASE("Worker: --library on the command line", "[read-job][worker]") {
     REQUIRE(!dir.path().empty());
 
     const std::filesystem::path twice_stderr = dir.path() / "twice.txt";
-    Process twice = start_with_stderr(twice_stderr,
-                                      {"--supervisor-fd", "3", "--library", "--library"});
+    Process twice =
+        start_with_stderr(twice_stderr, {"--supervisor-fd", "3", "--library", "--library"});
     REQUIRE(twice.pid() > 0);
     CHECK(twice.wait() == 2);
     std::ifstream file{twice_stderr};

@@ -2,8 +2,9 @@
 // Acceptance tests for specs/read-job/spec.md: reading tags with TagLib
 // (requirements 6 to 12, and 20).
 
-#include <ks/ipc/messages.h>
 #include <ks/tags/tags.h>
+
+#include <ks/ipc/messages.h>
 
 #include "read_support.h"
 #include "segments_support.h"
@@ -48,6 +49,7 @@ using ks::tags::Tags;
 /// The fields of `tags`, for CAPTURE.
 std::vector<std::string> fields_of(const Tags& tags) {
     std::vector<std::string> fields;
+    fields.reserve(kTagFields.size());
     for (const ks::ipc::TagField field : kTagFields) {
         fields.push_back(ks::tags::field(tags, field));
     }
@@ -119,8 +121,17 @@ TEST_CASE("Tags: text is made safe", "[read-job][tags]") {
         set_properties(copy, map);
         const Tags tags = tags_of(copy, Row::Flac);
         CHECK(tags.artist == "One; Two; Three");
-        CHECK(tags.title == "BadValue");
+        // TagLib ends a Vorbis comment's value at a NUL.
+        CHECK(tags.title.find('\0') == std::string::npos);
+        CHECK(tags.title.starts_with("Bad"));
         CHECK(tags.album == "  padded  ");
+
+        // In ID3v2.4, a NUL separates values.
+        const std::filesystem::path mp3 = copy_fixture(dir.path(), "tone.mp3");
+        set_id3v2_frames(mp3, {{"TIT2", utf8(std::string_view{"Bad\0Value", 9})}});
+        const Tags id3 = tags_of(mp3, Row::Mp3);
+        CHECK(id3.title.find('\0') == std::string::npos);
+        CHECK(id3.title == "Bad; Value");
     }
 
     SECTION("Long values are cut at a code point") {

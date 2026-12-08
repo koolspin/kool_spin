@@ -2,8 +2,9 @@
 // Acceptance tests for specs/read-job/spec.md: the audio hash (requirements 1
 // to 5).
 
-#include <ks/decode/decoder.h>
 #include <ks/decode/identity.h>
+
+#include <ks/decode/decoder.h>
 #include <ks/ipc/messages.h>
 #include <ks/ipc/track_segment.h>
 
@@ -262,7 +263,7 @@ TEST_CASE("Audio identity: retagging keeps the hash", "[read-job][identity]") {
             REQUIRE(file.save(TagLib::MPEG::File::AllTags, TagLib::File::StripNone));
         }
         {
-            TagLib::MPEG::File file{copy.c_str()};
+            const TagLib::MPEG::File file{copy.c_str()};
             REQUIRE(file.hasID3v1Tag());
         }
         CHECK(same_audio(identity_of(copy), original));
@@ -274,7 +275,7 @@ TEST_CASE("Audio identity: retagging keeps the hash", "[read-job][identity]") {
             REQUIRE(file.save(TagLib::MPEG::File::AllTags, TagLib::File::StripNone));
         }
         {
-            TagLib::MPEG::File file{copy.c_str()};
+            const TagLib::MPEG::File file{copy.c_str()};
             REQUIRE(file.hasAPETag());
             REQUIRE(file.hasID3v1Tag());
         }
@@ -412,7 +413,9 @@ TEST_CASE("Audio identity: refused and failed", "[read-job][identity]") {
     CHECK(refusal_of(text) == RefusalReason::Unreadable);
 
     const std::filesystem::path empty = dir.path() / "empty.mp3";
-    { const std::ofstream file{empty}; }
+    {
+        const std::ofstream file{empty};
+    }
     CHECK(refusal_of(empty) == RefusalReason::Unreadable);
 
     CHECK(refusal_of(fixture("picture.png")) == RefusalReason::NoAudio);
