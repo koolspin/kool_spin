@@ -107,6 +107,22 @@ ks_add_test(ks_ipc_tests
         ipc/state_dir_test.cpp
     LIBRARIES ks::ipc)
 
+ks_add_test(ks_library_tests
+    SOURCES
+        library/backups_test.cpp
+        library/database_test.cpp
+        library/folders_test.cpp
+        library/paths_test.cpp
+    LIBRARIES ks::library ks::ipc)
+# backups_test.cpp tests ks::library's private backups.h.
+target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/library)
+
+ks_add_test(ks_library_app_tests
+    SOURCES
+        library_app/options_test.cpp
+        library_app/run_test.cpp
+    LIBRARIES ks::library_app)
+
 ks_add_test(ks_engine_app_tests
     SOURCES engine_app/segment_track_test.cpp
             engine_app/keep_awake_test.cpp

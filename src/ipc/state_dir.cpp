@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -152,13 +153,14 @@ FileSystemVerdict judge_file_system(const struct ::statfs& status,
 #endif
 }
 
-std::string describe(const StateDirectoryFailure& failure) {
+std::string describe(const StateDirectoryFailure& failure, std::string_view option) {
     if (failure.writable) {
         return "its group or others can write to it (chmod go-w makes it usable)";
     }
     if (failure.fuse) {
-        return "it's on a FUSE file system, which another machine may share (if none does, name "
-               "the folder with --state-dir)";
+        return std::format("it's on a FUSE file system, which another machine may share (if none "
+                           "does, name the folder with {})",
+                           option);
     }
     if (failure.error == std::errc::not_supported) {
         return "it's on a network file system";

@@ -3,8 +3,10 @@
 # hosts it now, and the UI process from Phase 3 (ADR 0004 §1).
 
 add_library(ks_library STATIC
+    backups.cpp
     database.cpp
     folders.cpp
+    open.cpp
     paths.cpp)
 add_library(ks::library ALIAS ks_library)
 

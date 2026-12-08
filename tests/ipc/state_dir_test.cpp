@@ -36,3 +36,19 @@ TEST_CASE("State folder: what went wrong with it", "[ipc][state-folder]") {
     CHECK(describe({.error = code(std::errc::permission_denied)}) ==
           code(std::errc::permission_denied).message());
 }
+
+TEST_CASE("State folder: the option that names the folder", "[ipc][state-folder]") {
+    const ks::ipc::StateDirectoryFailure fuse{.error = code(std::errc::not_supported),
+                                              .fuse = true};
+    const std::string library = describe(fuse, "--library-dir");
+    CHECK(has(library, "FUSE"));
+    CHECK(has(library, "--library-dir"));
+    CHECK(!has(library, "--state-dir"));
+    CHECK(describe(fuse) == describe(fuse, "--state-dir"));
+    // Only the FUSE advice names an option.
+    const ks::ipc::StateDirectoryFailure writable{.error = code(std::errc::permission_denied),
+                                                  .writable = true};
+    CHECK(describe(writable, "--library-dir") == describe(writable));
+    const ks::ipc::StateDirectoryFailure denied{.error = code(std::errc::permission_denied)};
+    CHECK(describe(denied, "--library-dir") == describe(denied));
+}
