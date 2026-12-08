@@ -1,6 +1,6 @@
 # Feature: The read job (step 3a)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-07. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 3a (ADR 0004 §11, step 3)
 - **Built by:** interactive
 
@@ -177,7 +177,6 @@ Everywhere:
 
 - [ ] `[auto]` **The earlier steps' tests** all pass, unchanged.
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
-- [ ] `[manual]` **Real files,** on Linux and macOS: the maintainer's own music, read through a small test program or a test that takes a folder (MP3, FLAC, M4A, WAV, AIFF, as available), gives sensible tags for each; and retagging a few files in a tagger the maintainer uses (Mp3tag, Kid3, or rekordbox) keeps their hashes.
 
 ## Out of scope
 
@@ -187,11 +186,14 @@ Everywhere:
 - **Parsing** `year`, `track_number`, `bpm`, and `key` into numbers: step 4 decides what it stores.
 - **Analysis,** and the bulk-result segment: step 6.
 - **Formats** outside requirement 8's table: they're hashed if FFmpeg reads them, with no tags.
+- **Real files by hand:** step 3b's `[manual]` check reads the maintainer's own music through `ks-library read`, and retags some in a tagger to check that their hashes hold. This step has no `[manual]` criterion.
 
 ## Open questions
 
-1. **`frames` from packet durations** (requirement 4): exact for lossless files, and it reads the true length of a VBR MP3 without a Xing header, which FFmpeg's estimate gets wrong. The alternative is the estimate `Probed` gives, which costs nothing but is sometimes wrong. Is the packet sum what you want?
-2. **`TooLong` not refused** (requirement 2): a file longer than a deck can hold is still read, so the library can list it, and step 4 decides what to do with it. Or refuse it, as loading does?
-3. **Grouping** (requirement 9): falling back to ID3v2's `TIT1`, which Serato, rekordbox, and Traktor have written as grouping, when there's no `GRP1`. TagLib 2 calls `TIT1` `WORK`, after iTunes 12.5.
-4. **The fuzz target's runs** (requirement 20): 1,000,000, like the others. Uninstrumented TagLib makes it fast, but the coverage it can find is limited to our code. A seed corpus of the fixtures makes it start from real tags.
-5. **The `[manual]` check** reads real files through a test that takes a folder, since `ks-library read` arrives only in step 3b. Or leave real files for 3b's manual check, and have none here?
+None. The maintainer approved these on 2026-12-07, with the spec:
+
+1. **`frames` is the sum of the packets' durations** (requirement 4), not FFmpeg's estimate: exact for lossless files, and right for a VBR MP3 without a Xing header.
+2. **A file longer than a track can be is read, not refused** (requirement 2), so that the library can list it; step 4 decides what to do with it.
+3. **Grouping falls back to ID3v2's `TIT1`** when there's no `GROUPING` (requirement 9), as Serato, rekordbox, and Traktor write it.
+4. **The tag reader's fuzz target runs 1,000,000 inputs** from a seed corpus of the fixtures (requirement 20).
+5. **Real files are checked by hand in step 3b,** through `ks-library read`, not here.
