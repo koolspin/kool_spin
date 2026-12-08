@@ -48,7 +48,7 @@
 /// | RecordingOpened | 28 | Empty                       | 1           | The OpenRecording's |
 /// | KeepAwake  | 29    | State (8 bits): 1 or 2        | 0           | 0                   |
 /// | ReadFile   | 30    | Empty                         | 1           | Non-zero            |
-/// | FileRead   | 31    | Hash (2 × 64); hash version, rate, channels (32 each); frames (64); codec: text (1 to 32); 14 tags: text each | 0 | The ReadFile's |
+/// | FileRead   | 31    | As msg::FileRead, in its order | 0         | The ReadFile's      |
 ///
 /// Types 4 to 8 come from specs/processes/spec.md requirement 6, types 9 to
 /// 14 from specs/client-rings/spec.md requirement 3, types 15 to 18 from

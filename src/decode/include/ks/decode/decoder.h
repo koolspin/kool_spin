@@ -20,6 +20,10 @@
 
 namespace ks::decode {
 
+namespace detail {
+struct DecoderState;
+} // namespace detail
+
 /// What a Decoder reads a file through (requirement 10).
 class Source {
 public:
@@ -119,7 +123,7 @@ public:
     [[nodiscard]] std::uint64_t skipped_packets() const noexcept;
 
 private:
-    struct State;
+    using State = detail::DecoderState;
     explicit Decoder(std::unique_ptr<State> state) noexcept;
 
     std::unique_ptr<State> state_;

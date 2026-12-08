@@ -16,8 +16,9 @@ target_sources(ks_decode PUBLIC
         include/ks/decode/identity.h)
 
 find_package(FFMPEG REQUIRED)
+find_package(xxHash CONFIG REQUIRED)
 # FFmpeg's headers are someone else's code: no warnings from them.
 target_include_directories(ks_decode SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_libraries(ks_decode
     PUBLIC ks::ipc
-    PRIVATE ${FFMPEG_LIBRARIES} ks::warnings)
+    PRIVATE ${FFMPEG_LIBRARIES} xxHash::xxhash ks::warnings)

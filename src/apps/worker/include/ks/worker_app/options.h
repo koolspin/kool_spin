@@ -33,7 +33,7 @@ struct Options {
 };
 
 /// The usage text that --help and usage errors print. Its first line is
-/// "Usage: ks-worker --supervisor-fd <n> [--log-fd <n>]".
+/// "Usage: ks-worker --supervisor-fd <n> [--log-fd <n>] [--library]".
 [[nodiscard]] std::string usage();
 
 /// Parses ks-worker's arguments, not including argv[0]. Parsing stops at

@@ -55,6 +55,7 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::TrackLoaded):
     case static_cast<std::uint16_t>(MessageType::UnloadDeck):
     case static_cast<std::uint16_t>(MessageType::DeckUnloaded):
+    case static_cast<std::uint16_t>(MessageType::FileRead):
         return TypeRules{.descriptors = 0, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Welcome):
     case static_cast<std::uint16_t>(MessageType::RingOpened):
@@ -63,6 +64,7 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::Probe):
     case static_cast<std::uint16_t>(MessageType::Decode):
     case static_cast<std::uint16_t>(MessageType::LoadTrack):
+    case static_cast<std::uint16_t>(MessageType::ReadFile):
         return TypeRules{.descriptors = 1, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Error):
         return TypeRules{.descriptors = 0, .request = RequestRule::Any};
@@ -279,6 +281,25 @@ bool valid_file_loaded(const msg::FileLoaded& loaded) noexcept {
 /// True if a LoadTrack's fields are in range.
 bool valid_load_track(const msg::LoadTrack& load) noexcept {
     return load.track_id != 0 && valid_deck(load.deck) && valid_rate(load.sample_rate);
+}
+
+/// True if a FileRead's fields are in range (specs/read-job/spec.md
+/// requirement 13). Text was checked as it was read, or is checked as it's
+/// written.
+bool valid_file_read(const msg::FileRead& read) noexcept {
+    if (read.hash_version == 0 || !valid_rate(read.sample_rate) || read.channels < 1 ||
+        read.channels > kMaxProbedChannels || read.frames > kMaxReadFrames || read.codec.empty() ||
+        read.codec.size() > kMaxCodecNameSize) {
+        return false;
+    }
+    std::size_t index = 0;
+    for (const std::string& tag : read.tags) {
+        if (tag.size() > max_tag_size(static_cast<TagField>(index))) {
+            return false;
+        }
+        ++index;
+    }
+    return true;
 }
 
 /// True if `slot` is a client slot's index (specs/client-rings/spec.md
@@ -596,6 +617,53 @@ bool request_id_follows(std::uint32_t request_id, RequestRule rule) noexcept {
     return true;
 }
 
+/// A FileRead's body (specs/read-job/spec.md requirement 13).
+std::expected<Message, MessageError> file_read_body(const Frame& frame) {
+    BodyReader reader{frame.body};
+    msg::FileRead read;
+    for (std::uint64_t* const field : {&read.hash_low, &read.hash_high}) {
+        const std::expected<std::uint64_t, MessageError> value = reader.integer64();
+        if (!value) {
+            return std::unexpected{value.error()};
+        }
+        *field = *value;
+    }
+    for (std::uint32_t* const field : {&read.hash_version, &read.sample_rate, &read.channels}) {
+        const std::expected<std::uint32_t, MessageError> value = reader.integer(4);
+        if (!value) {
+            return std::unexpected{value.error()};
+        }
+        *field = *value;
+    }
+    const std::expected<std::uint64_t, MessageError> frames = reader.integer64();
+    if (!frames) {
+        return std::unexpected{frames.error()};
+    }
+    read.frames = *frames;
+    std::expected<std::string, MessageError> codec = reader.text(kMaxCodecNameSize);
+    if (!codec) {
+        return std::unexpected{codec.error()};
+    }
+    read.codec = std::move(*codec);
+    std::size_t index = 0;
+    for (std::string& tag : read.tags) {
+        std::expected<std::string, MessageError> text =
+            reader.text(max_tag_size(static_cast<TagField>(index)));
+        if (!text) {
+            return std::unexpected{text.error()};
+        }
+        tag = std::move(*text);
+        ++index;
+    }
+    if (!reader.done()) {
+        return std::unexpected{MessageError::LongBody};
+    }
+    if (!valid_file_read(read)) {
+        return std::unexpected{MessageError::BadField};
+    }
+    return Message{.request_id = frame.request_id, .body = std::move(read)};
+}
+
 /// The type of `message`'s body, or nothing if it has none (a variant left
 /// valueless by an exception).
 static_assert(std::is_same_v<std::variant_alternative_t<0, decltype(Message::body)>, msg::Ping>);
@@ -777,6 +845,28 @@ bool append_fields(std::vector<std::byte>& body, const msg::KeepAwake& keep_awak
     return true;
 }
 
+bool append_fields(std::vector<std::byte>& body, const msg::FileRead& read) {
+    if (!valid_file_read(read) || !valid_text(std::as_bytes(std::span{read.codec}))) {
+        return false;
+    }
+    for (const std::string& tag : read.tags) {
+        if (!valid_text(std::as_bytes(std::span{tag}))) {
+            return false;
+        }
+    }
+    append_integer64(body, read.hash_low);
+    append_integer64(body, read.hash_high);
+    append_integer(body, read.hash_version, 4);
+    append_integer(body, read.sample_rate, 4);
+    append_integer(body, read.channels, 4);
+    append_integer64(body, read.frames);
+    append_text(body, std::as_bytes(std::span{read.codec}));
+    for (const std::string& tag : read.tags) {
+        append_text(body, std::as_bytes(std::span{tag}));
+    }
+    return true;
+}
+
 } // namespace
 
 std::expected<Message, MessageError> decode(const Frame& frame) {
@@ -861,9 +951,9 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
     case MessageType::KeepAwake:
         return keep_awake_body(frame);
     case MessageType::ReadFile:
+        return empty_body<msg::ReadFile>(frame);
     case MessageType::FileRead:
-        // Stub (specs/read-job/spec.md): not decoded yet.
-        return std::unexpected{MessageError::UnknownType};
+        return file_read_body(frame);
     }
     return std::unexpected{MessageError::UnknownType};
 }
