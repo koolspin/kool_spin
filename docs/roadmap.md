@@ -144,7 +144,7 @@ Exit criteria:
 - [ ] `[auto]` Rescanning an unchanged 10k-track library takes seconds, not minutes.
 - [ ] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions.
 - [ ] `[auto]` A worker crashing on a malformed file flags that file, and the scan continues. Tag parsing is fuzzed.
-- [ ] `[auto]` Killing the database-owning process mid-write leaves the database consistent.
+- [x] `[auto]` Killing the database-owning process mid-write leaves the database consistent. *"Library: killed mid-write", "Library: killed mid-migration", and "Library: killed mid-backup" (step 2, pull request #77): a writer killed with `SIGKILL` at random moments leaves a database that passes `PRAGMA integrity_check`, with every transaction all there or not at all, and no damaged backup, on Linux and macOS.*
 - [ ] `[manual]` Scanning and analysis at full load cause no audio underruns during playback.
 
 ## Phase 3: Desktop UI
