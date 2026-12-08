@@ -5,13 +5,16 @@
 # nothing here: keep a target's checks in a header that an ordinary test also
 # includes, so they're compiled and linted everywhere.
 
-# ks_add_fuzz_target(<name> SOURCES <file>... RUNS <count> [LIBRARIES <target>...])
+# ks_add_fuzz_target(<name> SOURCES <file>... RUNS <count> [LIBRARIES <target>...]
+#                    [SEED_INPUTS <file>...])
 #
 # Builds the libFuzzer target <name> from SOURCES, which define
 # LLVMFuzzerTestOneInput, and registers a test of the same name that runs it
 # for <count> inputs. A crash, a sanitizer report, or a failed check fails it.
+# SEED_INPUTS are files it starts from (-seed_inputs), which it reads and
+# never writes to.
 function(ks_add_fuzz_target name)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "RUNS" "SOURCES;LIBRARIES")
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "RUNS" "SOURCES;LIBRARIES;SEED_INPUTS")
     if(NOT arg_RUNS)
         message(FATAL_ERROR "ks_add_fuzz_target(${name}): RUNS is required")
     endif()
@@ -21,5 +24,10 @@ function(ks_add_fuzz_target name)
     add_executable(${name} ${arg_SOURCES})
     target_link_libraries(${name} PRIVATE ${arg_LIBRARIES} ks::warnings)
     target_link_options(${name} PRIVATE -fsanitize=fuzzer)
-    add_test(NAME ${name} COMMAND ${name} -runs=${arg_RUNS} -seed=1)
+    set(seeds "")
+    if(arg_SEED_INPUTS)
+        list(JOIN arg_SEED_INPUTS "," seed_list)
+        set(seeds "-seed_inputs=${seed_list}")
+    endif()
+    add_test(NAME ${name} COMMAND ${name} -runs=${arg_RUNS} -seed=1 ${seeds})
 endfunction()

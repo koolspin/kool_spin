@@ -615,8 +615,12 @@ static_assert(
     std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::KeepAwake) - 1,
                                               decltype(Message::body)>,
                    msg::KeepAwake>);
+static_assert(
+    std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileRead) - 1,
+                                              decltype(Message::body)>,
+                   msg::FileRead>);
 static_assert(std::variant_size_v<decltype(Message::body)> ==
-              static_cast<std::size_t>(MessageType::KeepAwake));
+              static_cast<std::size_t>(MessageType::FileRead));
 
 std::optional<MessageType> type_of(const Message& message) noexcept {
     // The variant's alternatives are in the order of the types, which start
@@ -856,6 +860,10 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
         return empty_body<msg::RecordingOpened>(frame);
     case MessageType::KeepAwake:
         return keep_awake_body(frame);
+    case MessageType::ReadFile:
+    case MessageType::FileRead:
+        // Stub (specs/read-job/spec.md): not decoded yet.
+        return std::unexpected{MessageError::UnknownType};
     }
     return std::unexpected{MessageError::UnknownType};
 }

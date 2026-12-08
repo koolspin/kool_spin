@@ -25,6 +25,10 @@ struct Options {
     std::optional<int> supervisor_fd;
     /// The log segment, if the supervisor gives one.
     std::optional<int> log_fd;
+    /// --library: started for library work. It lowers its own priority
+    /// first, and takes only library jobs (specs/read-job/spec.md
+    /// requirements 14 to 16).
+    bool library = false;
     bool help = false;
 };
 
