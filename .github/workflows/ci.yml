@@ -29,13 +29,15 @@ env:
 
 # Each job's timeout is about twice its longest run so far, so a hung test
 # (one that leaves a process holding ctest's output open, say) fails in
-# minutes rather than at GitHub's default of six hours.
+# minutes rather than at GitHub's default of six hours. Linux fuzz runs every
+# fuzz target, one at a time, for a fixed number of inputs: about 70 minutes
+# on a slow runner, so it gets 140.
 jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
     if: github.event_name != 'schedule' && !inputs.stress
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.preset == 'fuzz' && 140 || 60 }}
     strategy:
       fail-fast: false
       matrix:
