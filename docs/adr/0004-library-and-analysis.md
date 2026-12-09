@@ -74,7 +74,7 @@ Constraints:
   - While no deck plays, at most half the logical cores run library jobs, and never more than 4.
   - While any deck plays, at most 1 does.
   - A job already running when a deck starts is allowed to finish. `kool_spin --library-workers <n>` sets the first limit.
-- **Low priority.** A worker started for library work lowers its own priority before it does anything else. On Linux it uses `setpriority` to `nice` 10; on macOS, `setpriority` with `PRIO_DARWIN_BG`, which also throttles its disk access. Workers that decode for a deck keep normal priority.
+- **Low priority.** A worker started for library work lowers its own priority before it does anything else. On Linux and macOS alike, it uses `setpriority` to `nice` 10, or its current nice value if that's higher. (Amended in step 3a: macOS's `PRIO_DARWIN_BG` put the worker in a scheduling band so low that it took about 300 ms to notice a stop, against the 100 ms every worker keeps. Its disk throttling made no measurable difference; if scans prove to slow track loads, throttling their disk access is the next step.) Workers that decode for a deck keep normal priority.
 - **The check** is the last exit criterion: a full scan and analysis of a real library while 4 decks play on the Inpulse 500, with no late blocks.
 
 ### 4. What identifies a track

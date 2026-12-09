@@ -66,21 +66,16 @@ struct PriorityReport {
     std::string line;
 };
 
-/// Lowers the calling process's priority for library work: nice 10 on
-/// Linux, or its current nice value if that's higher, so it never rises;
-/// PRIO_DARWIN_BG on macOS, which also throttles its disk access.
+/// Lowers the calling process's priority for library work: nice 10, or its
+/// current nice value if that's higher, so it never rises. Not macOS's
+/// PRIO_DARWIN_BG: in that band a worker takes about 300 ms to notice a
+/// stop (requirement 18 gives it 100 ms).
 PriorityReport lower_priority() {
     const auto failed = [](int error) {
         return PriorityReport{.level = ipc::LogLevel::Warning,
                               .line = "couldn't lower its priority: " +
                                       std::error_code{error, std::generic_category()}.message()};
     };
-#ifdef __APPLE__
-    if (::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG) != 0) {
-        return failed(errno);
-    }
-    return PriorityReport{.level = ipc::LogLevel::Info, .line = "priority lowered: PRIO_DARWIN_BG"};
-#else
     // getpriority() can return -1 as a value: errno tells.
     errno = 0;
     const int current = ::getpriority(PRIO_PROCESS, 0);
@@ -94,7 +89,6 @@ PriorityReport lower_priority() {
     }
     return PriorityReport{.level = ipc::LogLevel::Info,
                           .line = std::format("priority lowered: nice {}", nice)};
-#endif
 }
 
 /// The hash as 32 lowercase hexadecimal digits, the high half first.

@@ -12,7 +12,7 @@ Teach `ks-worker` its first library job: given an open audio file, read its tags
 
 - **ADRs that apply:**
   - **ADR 0004 §2:** library jobs run in `ks-worker`, one job per process. Reading a file reads its tags with TagLib and hashes its audio. Small results, such as tags and a hash, travel in messages. Results are untrusted: `ks-library` validates everything a worker sends, and the result parsers are fuzzed.
-  - **ADR 0004 §3:** a worker started for library work lowers its own priority before it does anything else: `nice` 10 on Linux, `PRIO_DARWIN_BG` on macOS.
+  - **ADR 0004 §3:** a worker started for library work lowers its own priority before it does anything else: `nice` 10 (amended in step 3a: it was `PRIO_DARWIN_BG` on macOS).
   - **ADR 0004 §4:** a track is its audio, not its file. The worker reads the compressed audio packets through FFmpeg, without decoding them, and hashes them in order with XXH3, 128 bits. Tags, cover art, and container headers aren't part of the hash, so a moved, renamed, or retagged file is the same track; a re-encoded or edited one is a new track.
   - **ADR 0004 §5:** music files are opened read-only, and only workers parse them.
   - **ADR 0002:** workers are disposable, and allowed FFmpeg, TagLib, qm-dsp, libebur128, and xxHash.
@@ -114,8 +114,7 @@ Teach `ks-worker` its first library job: given an open audio file, read its tags
 
 14. **`--library`:** `ks-worker` takes a new option, `--library`, which says it was started for library work. Repeating it is a usage error.
 15. **Lower priority first:** with `--library`, before anything else, even before it blocks its signals (`specs/decode-worker/spec.md` requirement 17), the worker lowers its own priority:
-    - **Linux:** `setpriority(PRIO_PROCESS, 0, n)`, where `n` is 10, or its current nice value if that is already higher: it never raises its priority;
-    - **macOS:** `setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)`, which also throttles its disk access.
+    `setpriority(PRIO_PROCESS, 0, n)`, where `n` is 10, or its current nice value if that is already higher: it never raises its priority. The same on Linux and macOS: on macOS, `PRIO_DARWIN_BG` made a library worker take about 300 ms to notice a stop, against requirement 18's 100 ms.
 
     If that fails, it carries on, and logs a warning once its log is open. Once it's open, it logs the result at info. Without `--library`, its priority doesn't change.
 16. **Which job:** a worker with `--library` takes `ReadFile`, and answers `Probe` and `Decode` with `Error` `NotSupported`; one without it takes `Probe` and `Decode`, as now, and answers `ReadFile` with `Error` `NotSupported`. Either way, the job carries on. Everything else of `specs/decode-worker/spec.md` requirements 16 to 19 holds as it is: one job per process, `Ping` answered with `Pong` at every stage, and frames refused as requirement 7 of `specs/processes/spec.md` says.
@@ -167,7 +166,7 @@ Messages (`messages_test.cpp`):
 The worker (`worker_test.cpp`), with the test as its supervisor:
 
 - [ ] `[auto]` **A read:** given a tagged FLAC copy, a worker with `--library` replies `FileRead` with the hash, rate, channels, frames, codec, and tags that `read_identity()` and `read_tags()` give in the test's own process, and exits with status 0; its log has `priority lowered`, `read flac`, and `hash ` with the hash. (test: "Worker: reading a file")
-- [ ] `[auto]` **Lower priority:** on Linux, the worker's nice value (`/proc/<pid>/stat`) is 10 while it waits for `ReadFile`, or the test's own nice value if that's higher; a worker without `--library` has the test's. On macOS, the log line says it set `PRIO_DARWIN_BG`. (test: "Worker: lower priority for library work")
+- [ ] `[auto]` **Lower priority:** the worker's nice value (`getpriority(PRIO_PROCESS, pid)`) is 10 while it waits for `ReadFile`, or the test's own nice value if that's higher; a worker without `--library` has the test's. (test: "Worker: lower priority for library work")
 - [ ] `[auto]` **Refusals:** a text file gets `Error` `Refused` with the refusal's text, the worker exits with status 0, and its log has `refused: `; a `ReadFile` frame that carries no descriptor gets `Error` `BadMessage`, and the worker exits with status 0. (test: "Worker: refusing to read a file")
 - [ ] `[auto]` **The wrong job:** with `--library`, `Probe` and `Decode` get `Error` `NotSupported`, and a `ReadFile` after them is still read; without it, `ReadFile` gets `Error` `NotSupported`, and a `Probe` after it is still probed. `Ping` gets `Pong` before and during the job. (test: "Worker: library jobs only with --library")
 - [ ] `[auto]` **Stopping:** while reading a 10-minute WAV, paused with `SIGSTOP` partway as in "Worker: stopping" (`specs/decode-worker/spec.md`), `SIGTERM` and `SIGCONT` make the worker exit with status 0 within the stop time, without replying; closing the socket instead does the same. The stop time, and the retries for a busy machine, are that test's. (test: "Worker: stopping a read")
@@ -197,3 +196,5 @@ None. The maintainer approved these on 2026-12-07, with the spec:
 3. **Grouping falls back to ID3v2's `TIT1`** when there's no `GROUPING` (requirement 9), as Serato, rekordbox, and Traktor write it.
 4. **The tag reader's fuzz target runs 1,000,000 inputs** from a seed corpus of the fixtures (requirement 20).
 5. **Real files are checked by hand in step 3b,** through `ks-library read`, not here.
+
+Amended by the maintainer on 2026-12-08, with ADR 0004 §3: a library worker lowers its priority to nice 10 on macOS too (requirement 15). With `PRIO_DARWIN_BG`, it took about 300 ms to notice a stop on the maintainer's Mac, against requirement 18's 100 ms; turning off macOS's disk throttling didn't change that, and nice 10 passed.

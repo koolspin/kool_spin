@@ -39,7 +39,6 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -261,33 +260,16 @@ std::vector<std::string> texts_of(const std::vector<LogRecord>& records) {
     return texts;
 }
 
-#ifdef __linux__
-/// The nice value of process `pid`, from /proc/<pid>/stat, or
-/// nothing if it can't be read.
+/// The nice value of process `pid`, or nothing if it can't be read.
 std::optional<int> nice_of(pid_t pid) {
-    std::ifstream file{std::format("/proc/{}/stat", pid)};
-    const std::string stat{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    // The command's name, in parentheses, may hold spaces: count fields from
-    // after its closing parenthesis. The nice value is field 19; field 3,
-    // the state, comes first after the name.
-    const std::size_t close = stat.rfind(')');
-    if (close == std::string::npos) {
+    // getpriority() can return -1 as a value: errno tells.
+    errno = 0;
+    const int nice = ::getpriority(PRIO_PROCESS, static_cast<id_t>(pid));
+    if (nice == -1 && errno != 0) {
         return std::nullopt;
     }
-    std::istringstream fields{stat.substr(close + 1)};
-    std::string field;
-    for (int index = 3; index <= 19; ++index) {
-        if (!(fields >> field)) {
-            return std::nullopt;
-        }
-    }
-    try {
-        return std::stoi(field);
-    } catch (...) {
-        return std::nullopt;
-    }
+    return nice;
 }
-#endif
 
 /// How long `process` takes to exit after `since`. It must exit within ten
 /// times kStopTime.
@@ -412,7 +394,6 @@ TEST_CASE("Worker: reading a file", "[read-job][worker]") {
 }
 
 TEST_CASE("Worker: lower priority for library work", "[read-job][worker]") {
-#ifdef __linux__
     errno = 0;
     const int own = ::getpriority(PRIO_PROCESS, 0);
     REQUIRE(errno == 0);
@@ -426,15 +407,6 @@ TEST_CASE("Worker: lower priority for library work", "[read-job][worker]") {
     const std::unique_ptr<Worker> decoder = start_worker(false);
     REQUIRE(pings(*decoder, 1));
     CHECK(nice_of(decoder->process.pid()) == own);
-#else
-    const std::unique_ptr<Worker> library = start_worker(true);
-    REQUIRE(pings(*library, 1));
-    REQUIRE(ks::processes::test::eventually(
-        [&] { return has_line(records_of(*library), LogLevel::Info, "priority lowered"); }));
-    const std::vector<LogRecord> records = records_of(*library);
-    CAPTURE(texts_of(records));
-    CHECK(has_line(records, LogLevel::Info, "PRIO_DARWIN_BG"));
-#endif
 }
 
 TEST_CASE("Worker: refusing to read a file", "[read-job][worker]") {
