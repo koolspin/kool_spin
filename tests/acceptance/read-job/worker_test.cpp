@@ -261,7 +261,8 @@ std::vector<std::string> texts_of(const std::vector<LogRecord>& records) {
     return texts;
 }
 
-/// The nice value of process `pid`, from /proc/<pid>/stat (Linux only), or
+#ifdef __linux__
+/// The nice value of process `pid`, from /proc/<pid>/stat, or
 /// nothing if it can't be read.
 std::optional<int> nice_of(pid_t pid) {
     std::ifstream file{std::format("/proc/{}/stat", pid)};
@@ -286,6 +287,7 @@ std::optional<int> nice_of(pid_t pid) {
         return std::nullopt;
     }
 }
+#endif
 
 /// How long `process` takes to exit after `since`. It must exit within ten
 /// times kStopTime.
