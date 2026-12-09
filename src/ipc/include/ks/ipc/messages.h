@@ -47,6 +47,8 @@
 /// | OpenRecording | 27 | Empty                         | 0           | Non-zero            |
 /// | RecordingOpened | 28 | Empty                       | 1           | The OpenRecording's |
 /// | KeepAwake  | 29    | State (8 bits): 1 or 2        | 0           | 0                   |
+/// | ReadFile   | 30    | Empty                         | 1           | Non-zero            |
+/// | FileRead   | 31    | As msg::FileRead, in its order | 0         | The ReadFile's      |
 ///
 /// Types 4 to 8 come from specs/processes/spec.md requirement 6, types 9 to
 /// 14 from specs/client-rings/spec.md requirement 3, types 15 to 18 from
@@ -54,7 +56,8 @@
 /// specs/track-loading/spec.md requirement 1, and types 24 to 26 from
 /// specs/ks-play/spec.md requirement 1; types 27 and 28 from
 /// specs/engine-restart/spec.md requirement 17, and type 29 from
-/// specs/health-checks/spec.md requirement 26. A slot is a client slot's index,
+/// specs/health-checks/spec.md requirement 26; types 30 and 31 from
+/// specs/read-job/spec.md requirement 13. A slot is a client slot's index,
 /// below kStateClients; a deck is a deck's index, below kStateDecks. Later
 /// steps add types with the same rules, each in its own spec.
 
@@ -62,6 +65,7 @@
 #include <ks/ipc/state.h>
 #include <ks/ipc/track_segment.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -103,6 +107,8 @@ enum class MessageType : std::uint8_t {
     OpenRecording = 27,   ///< A client asks the supervisor for the recording segment.
     RecordingOpened = 28, ///< The supervisor answers an OpenRecording with the segment.
     KeepAwake = 29,       ///< The supervisor tells the engine whether sleep is blocked.
+    ReadFile = 30,        ///< Asks for a file's tags and audio hash: a library job.
+    FileRead = 31,        ///< Answers a ReadFile with the file's tags and audio hash.
 };
 
 /// What an Error message reports. The values are part of the protocol. The
@@ -135,6 +141,47 @@ inline constexpr std::size_t kMaxErrorTextSize = 1024;
 /// The longest name a Hello message carries, in bytes. A name has at least
 /// one byte.
 inline constexpr std::size_t kMaxClientNameSize = 64;
+
+/// The longest length a FileRead reports, in frames (specs/read-job/spec.md
+/// requirement 4).
+inline constexpr std::uint64_t kMaxReadFrames = std::uint64_t{1} << 40U;
+
+/// The longest codec name a FileRead carries, in bytes. A name has at least
+/// one byte.
+inline constexpr std::size_t kMaxCodecNameSize = 32;
+
+/// The longest tag a FileRead carries, in bytes, except the comment.
+inline constexpr std::size_t kMaxTagSize = 2048;
+
+/// The longest comment a FileRead carries, in bytes.
+inline constexpr std::size_t kMaxCommentSize = 4096;
+
+/// A FileRead's tags, in the order the message carries them
+/// (specs/read-job/spec.md requirement 12).
+enum class TagField : std::uint8_t {
+    Title,
+    Artist,
+    Album,
+    AlbumArtist,
+    Genre,
+    Comment,
+    Composer,
+    Remixer,
+    Label,
+    Grouping,
+    Year,
+    TrackNumber,
+    Bpm,
+    Key,
+};
+
+/// How many tags a FileRead carries.
+inline constexpr std::size_t kTagFieldCount = 14;
+
+/// The longest text `field` may hold, in bytes.
+[[nodiscard]] constexpr std::size_t max_tag_size(TagField field) noexcept {
+    return field == TagField::Comment ? kMaxCommentSize : kMaxTagSize;
+}
 
 /// The bodies of the message types.
 namespace msg {
@@ -369,6 +416,38 @@ struct KeepAwake {
     friend bool operator==(const KeepAwake&, const KeepAwake&) = default;
 };
 
+/// Asks for a library job: read a file's tags and hash its audio. Its one
+/// descriptor is the file, open for reading. The supervisor sends it to a
+/// worker started with --library (and, from specs/read-job/spec.md's step
+/// 3b, a client sends it to the supervisor).
+struct ReadFile {
+    friend bool operator==(const ReadFile&, const ReadFile&) = default;
+};
+
+/// The answer to a ReadFile (specs/read-job/spec.md requirement 13): what
+/// read_identity() and read_tags() found. A worker sends it, and no field
+/// is trusted until decode() has checked it.
+struct FileRead {
+    /// The audio hash, XXH3-128, as its low and high halves.
+    std::uint64_t hash_low = 0;
+    std::uint64_t hash_high = 0;
+    /// What the hash covers, never 0: kAudioHashVersion in ks::decode.
+    std::uint32_t hash_version = 0;
+    /// The stream's rate in Hz, from kMinTrackRate to kMaxTrackRate.
+    std::uint32_t sample_rate = 0;
+    /// The stream's channels, from 1 to kMaxProbedChannels.
+    std::uint32_t channels = 0;
+    /// The stream's length in frames, at most kMaxReadFrames.
+    std::uint64_t frames = 0;
+    /// FFmpeg's name for the codec: UTF-8, 1 to kMaxCodecNameSize bytes.
+    std::string codec;
+    /// The tags, indexed by TagField: UTF-8, each at most
+    /// max_tag_size() bytes, and possibly empty.
+    std::array<std::string, kTagFieldCount> tags;
+
+    friend bool operator==(const FileRead&, const FileRead&) = default;
+};
+
 } // namespace msg
 
 /// A message: its request ID and its body.
@@ -379,7 +458,8 @@ struct Message {
                  msg::Detach, msg::Detached, msg::Probe, msg::Probed, msg::Decode, msg::Decoded,
                  msg::LoadFile, msg::FileLoaded, msg::LoadTrack, msg::TrackLoaded,
                  msg::TrackReleased, msg::UnloadDeck, msg::DeckUnloaded, msg::DecodeEnded,
-                 msg::OpenRecording, msg::RecordingOpened, msg::KeepAwake>
+                 msg::OpenRecording, msg::RecordingOpened, msg::KeepAwake, msg::ReadFile,
+                 msg::FileRead>
         body;
 
     friend bool operator==(const Message&, const Message&) = default;

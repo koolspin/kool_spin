@@ -762,8 +762,10 @@ TEST_CASE("Awake: the KeepAwake message", "[awake][messages]") {
             std::unexpected{MessageError::WrongRequestId});
     }
 
-    SECTION("the next type is unknown") {
-        CHECK(decode(Frame{.type = 30, .request_id = 1, .descriptor_count = 0, .body = {}}) ==
+    SECTION("an unknown type") {
+        // Never a MessageType: later steps take the numbers after the last
+        // type, starting with specs/read-job/spec.md's 30.
+        CHECK(decode(Frame{.type = 65'535, .request_id = 1, .descriptor_count = 0, .body = {}}) ==
               std::unexpected{MessageError::UnknownType});
     }
 }

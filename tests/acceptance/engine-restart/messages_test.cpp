@@ -102,10 +102,11 @@ TEST_CASE("Restart messages: round trip and refusals", "[messages]") {
               std::unexpected{MessageError::LongBody});
     }
 
-    SECTION("the next type is unknown") {
-        // The first number after the new types: not a MessageType.
+    SECTION("an unknown type") {
+        // Not a MessageType, and never one: later steps take the numbers
+        // after the last type, starting with specs/read-job/spec.md's 30.
         Frame unknown = frame(MessageType::Ping, 1, {});
-        unknown.type = 30;
+        unknown.type = 65'535;
         CHECK(decode(unknown) == std::unexpected{MessageError::UnknownType});
     }
 }

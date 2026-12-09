@@ -35,11 +35,13 @@ std::optional<int> parse_fd(std::string_view text) noexcept {
 } // namespace
 
 std::string usage() {
-    return "Usage: ks-worker --supervisor-fd <n> [--log-fd <n>]\n"
+    return "Usage: ks-worker --supervisor-fd <n> [--log-fd <n>] [--library]\n"
            "\n"
-           "The decode worker. kool_spin starts one for each track it loads, and\n"
-           "gives it these options: its socket, and its log segment. It decodes one\n"
-           "file into a track segment, then exits. Without --log-fd, it reports to\n"
+           "The worker. kool_spin starts one for each track it loads, and for each\n"
+           "library job, and gives it these options: its socket, its log segment,\n"
+           "and --library for library work. It does one job, then exits: it decodes\n"
+           "a file into a track segment, or, with --library, reads a file's tags and\n"
+           "hashes its audio, at a lower priority. Without --log-fd, it reports to\n"
            "standard error.\n"
            "\n"
            "  --help  print this text and exit\n"
@@ -54,6 +56,13 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
         if (arg == "-h" || arg == "--help") {
             options.help = true;
             return options;
+        }
+        if (arg == "--library") {
+            if (options.library) {
+                return std::unexpected{std::string{"ks-worker: --library given twice"}};
+            }
+            options.library = true;
+            continue;
         }
         if (arg != "--supervisor-fd" && arg != "--log-fd") {
             return std::unexpected{std::format("ks-worker: unexpected argument '{}'", arg)};

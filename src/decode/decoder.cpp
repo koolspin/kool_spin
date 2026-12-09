@@ -4,6 +4,8 @@
 #include <ks/ipc/fd.h>
 #include <ks/ipc/track_segment.h>
 
+#include "decoder_state.h"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -44,6 +46,17 @@ namespace {
 /// The size of the buffer FFmpeg reads the file through.
 constexpr int kInputBufferSize = 32 * 1'024;
 
+/// `frames` at `rate` as minutes and seconds, "m:ss", rounded to the second.
+std::string minutes_and_seconds(std::uint64_t frames, std::uint32_t rate) {
+    const auto seconds = static_cast<std::uint64_t>(
+        std::llround(static_cast<double>(frames) / static_cast<double>(rate)));
+    return std::format("{}:{:02}", seconds / 60, seconds % 60);
+}
+
+} // namespace
+
+namespace detail {
+
 /// FFmpeg's text for `error`.
 std::string av_error_text(int error) {
     std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
@@ -66,21 +79,6 @@ void quiet_ffmpeg() {
     static std::once_flag once;
     std::call_once(once, [] { av_log_set_level(AV_LOG_QUIET); });
 }
-
-/// `frames` at `rate` as minutes and seconds, "m:ss", rounded to the second.
-std::string minutes_and_seconds(std::uint64_t frames, std::uint32_t rate) {
-    const auto seconds = static_cast<std::uint64_t>(
-        std::llround(static_cast<double>(frames) / static_cast<double>(rate)));
-    return std::format("{}:{:02}", seconds / 60, seconds % 60);
-}
-
-/// What FFmpeg reads through: the source, the position it has reached, and
-/// the first error the source gave.
-struct Input {
-    std::unique_ptr<Source> source;
-    std::uint64_t position = 0;
-    std::optional<int> error;
-};
 
 /// FFmpeg's read callback: the next bytes from the source.
 int read_input(void* opaque, std::uint8_t* buffer, int size) {
@@ -144,128 +142,9 @@ std::int64_t seek_input(void* opaque, std::int64_t offset, int whence) {
     return position;
 }
 
-/// Frees an AVIOContext and its buffer, which FFmpeg may have replaced.
-struct AvioDeleter {
-    void operator()(AVIOContext* avio) const noexcept {
-        av_freep(static_cast<void*>(&avio->buffer));
-        avio_context_free(&avio);
-    }
-};
+} // namespace detail
 
-struct FormatDeleter {
-    void operator()(AVFormatContext* format) const noexcept { avformat_close_input(&format); }
-};
-
-struct CodecDeleter {
-    void operator()(AVCodecContext* codec) const noexcept { avcodec_free_context(&codec); }
-};
-
-struct PacketDeleter {
-    void operator()(AVPacket* packet) const noexcept { av_packet_free(&packet); }
-};
-
-struct FrameDeleter {
-    void operator()(AVFrame* frame) const noexcept { av_frame_free(&frame); }
-};
-
-struct SwrDeleter {
-    void operator()(SwrContext* swr) const noexcept { swr_free(&swr); }
-};
-
-/// An AVChannelLayout that uninitializes itself.
-class ChannelLayout {
-public:
-    ChannelLayout() = default;
-    ChannelLayout(const ChannelLayout&) = delete;
-    ChannelLayout& operator=(const ChannelLayout&) = delete;
-    ChannelLayout(ChannelLayout&&) = delete;
-    ChannelLayout& operator=(ChannelLayout&&) = delete;
-    ~ChannelLayout() { av_channel_layout_uninit(&layout_); }
-
-    /// `layout`, or the default layout for its channel count when its order
-    /// isn't known, as swresample needs. False if it can't be copied.
-    bool set(const AVChannelLayout& layout) {
-        av_channel_layout_uninit(&layout_);
-        if (layout.order == AV_CHANNEL_ORDER_UNSPEC) {
-            av_channel_layout_default(&layout_, layout.nb_channels);
-            return true;
-        }
-        return av_channel_layout_copy(&layout_, &layout) == 0;
-    }
-
-    [[nodiscard]] const AVChannelLayout& get() const noexcept { return layout_; }
-
-private:
-    AVChannelLayout layout_{};
-};
-
-} // namespace
-
-/// Everything a Decoder holds: FFmpeg's contexts, and the frames decoded but
-/// not yet read. At a fixed address, since FFmpeg holds a pointer to `input`.
-struct Decoder::State {
-    Input input;
-    std::unique_ptr<AVIOContext, AvioDeleter> avio;
-    std::unique_ptr<AVFormatContext, FormatDeleter> format;
-    std::unique_ptr<AVCodecContext, CodecDeleter> codec;
-    std::unique_ptr<AVPacket, PacketDeleter> packet;
-    std::unique_ptr<AVFrame, FrameDeleter> frame;
-    int stream = -1;
-    DecoderInfo info;
-
-    /// The converter, and the input layout and format it was made for.
-    std::unique_ptr<SwrContext, SwrDeleter> swr;
-    ChannelLayout swr_layout;
-    int swr_format = -1;
-
-    /// Interleaved stereo frames decoded but not yet read, from
-    /// `pending_offset` (in samples).
-    std::vector<float> pending;
-    std::size_t pending_offset = 0;
-    /// The demuxer has ended, and the decoder has been told.
-    bool input_ended = false;
-    /// The decoder has given its last frame.
-    bool finished = false;
-    /// The error read() keeps returning, once there's been one.
-    std::optional<DecodeError> error;
-    std::uint64_t skipped = 0;
-
-    /// Opens the file through the source: FFmpeg's I/O and its demuxer.
-    std::optional<Refusal> open_input();
-    /// Finds the best audio stream, and opens its decoder.
-    std::optional<Refusal> open_codec();
-    /// Checks the stream's rate and channels, and fills `info`.
-    std::optional<Refusal> describe();
-
-    /// Decodes until `pending` holds at least one frame, or the decoder has
-    /// finished. Returns the error that stopped it, if one did.
-    std::optional<DecodeError> decode_more();
-    /// Reads the next packet and gives it to the decoder; at the end of the
-    /// file, tells the decoder so. Returns the error that stopped it, if one
-    /// did.
-    std::optional<DecodeError> feed();
-
-    /// Converts `frame` to interleaved stereo float, into `pending`.
-    std::optional<DecodeError> convert();
-
-    /// Why the file can't be opened, when FFmpeg reports `result`: the
-    /// source's own error if it had one.
-    [[nodiscard]] Refusal unreadable(int result) const {
-        return Refusal{.reason = RefusalReason::Unreadable,
-                       .text = input.error
-                                   ? "can't read the file: " + errno_text(*input.error)
-                                   : "not an audio file it can read: " + av_error_text(result)};
-    }
-
-    /// The error to report when FFmpeg reports `result`: the source's own
-    /// error if it had one.
-    [[nodiscard]] DecodeError failure(int result) const {
-        if (input.error) {
-            return DecodeError{.text = "reading the file failed: " + errno_text(*input.error)};
-        }
-        return DecodeError{.text = "decoding failed: " + av_error_text(result)};
-    }
-};
+using detail::quiet_ffmpeg;
 
 FdSource::FdSource(ipc::Fd fd) noexcept : fd_{std::move(fd)} {}
 
@@ -309,10 +188,13 @@ std::expected<Decoder, Refusal> Decoder::open(std::unique_ptr<Source> source) {
     auto state = std::make_unique<State>();
     state->input.source = std::move(source);
     for (std::optional<Refusal> (State::* const step)() :
-         {&State::open_input, &State::open_codec, &State::describe}) {
+         {&State::open_input, &State::open_codec}) {
         if (std::optional<Refusal> refused = ((*state).*step)()) {
             return std::unexpected{std::move(*refused)};
         }
+    }
+    if (std::optional<Refusal> refused = state->describe()) {
+        return std::unexpected{std::move(*refused)};
     }
     state->packet.reset(av_packet_alloc());
     state->frame.reset(av_frame_alloc());
@@ -323,7 +205,7 @@ std::expected<Decoder, Refusal> Decoder::open(std::unique_ptr<Source> source) {
     return Decoder{std::move(state)};
 }
 
-std::optional<Refusal> Decoder::State::open_input() {
+std::optional<Refusal> detail::DecoderState::open_input() {
     if (const std::expected<std::uint64_t, int> size = input.source->size(); !size) {
         return Refusal{.reason = RefusalReason::Unreadable,
                        .text = "can't read the file: " + errno_text(size.error())};
@@ -357,7 +239,7 @@ std::optional<Refusal> Decoder::State::open_input() {
     return std::nullopt;
 }
 
-std::optional<Refusal> Decoder::State::open_codec() {
+std::optional<Refusal> detail::DecoderState::open_codec() {
     const AVCodec* decoder = nullptr;
     stream = av_find_best_stream(format.get(), AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
     if (stream == AVERROR_STREAM_NOT_FOUND) {
@@ -385,7 +267,7 @@ std::optional<Refusal> Decoder::State::open_codec() {
     return std::nullopt;
 }
 
-std::optional<Refusal> Decoder::State::describe() {
+std::optional<Refusal> detail::DecoderState::describe(bool refuse_too_long) {
     const int rate = codec->sample_rate;
     if (std::cmp_less(rate, ipc::kMinTrackRate) || std::cmp_greater(rate, ipc::kMaxTrackRate)) {
         return Refusal{.reason = RefusalReason::BadRate,
@@ -416,7 +298,7 @@ std::optional<Refusal> Decoder::State::describe() {
         .estimated_frames = static_cast<std::uint64_t>(std::max<std::int64_t>(estimated, 0)),
         .codec = avcodec_get_name(audio.codecpar->codec_id),
     };
-    if (info.estimated_frames > ipc::kMaxTrackFrames) {
+    if (refuse_too_long && info.estimated_frames > ipc::kMaxTrackFrames) {
         return Refusal{
             .reason = RefusalReason::TooLong,
             .text = std::format("it's {} long, longer than the {} a track can hold at {} Hz",
@@ -473,7 +355,7 @@ std::uint64_t Decoder::skipped_packets() const noexcept {
     return state_->skipped;
 }
 
-std::optional<DecodeError> Decoder::State::decode_more() {
+std::optional<DecodeError> detail::DecoderState::decode_more() {
     pending.clear();
     pending_offset = 0;
     while (!finished) {
@@ -500,7 +382,7 @@ std::optional<DecodeError> Decoder::State::decode_more() {
     return std::nullopt;
 }
 
-std::optional<DecodeError> Decoder::State::feed() {
+std::optional<DecodeError> detail::DecoderState::feed() {
     if (input_ended) {
         // The decoder was told, and still wants more: nothing more comes.
         finished = true;
@@ -523,7 +405,7 @@ std::optional<DecodeError> Decoder::State::feed() {
     return std::nullopt;
 }
 
-std::optional<DecodeError> Decoder::State::convert() {
+std::optional<DecodeError> detail::DecoderState::convert() {
     if (std::cmp_not_equal(frame->sample_rate, info.sample_rate)) {
         return DecodeError{.text = std::format("the sample rate changed from {} to {} Hz",
                                                info.sample_rate, frame->sample_rate)};
