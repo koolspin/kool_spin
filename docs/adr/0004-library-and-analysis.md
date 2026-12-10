@@ -54,7 +54,7 @@ Constraints:
 ### 2. Library jobs through the supervisor
 
 - **New messages.**
-  - `ks-library` asks the supervisor for a job on a file it names. The supervisor queues the job, starts a worker for it, and passes the result back.
+  - `ks-library` opens the file, and asks the supervisor for a job on it, passing the file's descriptor. The supervisor queues the job, starts a worker for it, and passes the result back. It never opens a library file itself, or makes a call that could wait for its drive. (Amended in step 3b: `ks-library` was to name the file.)
   - Every new message is parsed by the hand-written parser and fuzzed, like the rest of the protocol (ADR 0003 §6).
 - **Job kinds.**
   - Reading a file reads its tags with TagLib and hashes its audio (section 4).
@@ -62,10 +62,11 @@ Constraints:
   - The worker is still `ks-worker`, one job per process (ADR 0002).
 - **Bulk results** go through a shared-memory segment that the supervisor creates and passes to the worker and to `ks-library` (ADR 0003 §7). A waveform summary is larger than a message, which is at most 64 KiB. Small results, such as tags, a hash, a grid, or loudness, travel in messages.
 - **Results are untrusted.** `ks-library` validates everything a worker sends (lengths, ranges, text encoding) before it writes anything, and the result parsers are fuzzed.
-- **A worker that crashes, hangs, or refuses a file** ends that job only. The supervisor tells `ks-library`, which flags the file:
+- **A worker that crashes, hangs, or refuses a file** ends that job only. The supervisor tells `ks-library` that the file was refused, and `ks-library` flags it:
   - the flag records the file's status (section 4), the job's kind, and the analyzer's version;
   - the file isn't tried again until its status or the analyzer's version changes;
   - the scan carries on.
+- **A drive that fails, or a worker that can't start,** says nothing about the file, so it doesn't flag it: the supervisor answers that the job is unavailable, and `ks-library` can ask again later. (Added in step 3b.)
 
 ### 3. How much library work runs at once
 
@@ -74,6 +75,7 @@ Constraints:
   - While no deck plays, at most half the logical cores run library jobs, and never more than 4.
   - While any deck plays, at most 1 does.
   - A job already running when a deck starts is allowed to finish. `kool_spin --library-workers <n>` sets the first limit.
+  - While the engine restarts, no library job starts. (Added in step 3b.)
 - **Low priority.** A worker started for library work lowers its own priority before it does anything else. On Linux and macOS alike, it uses `setpriority` to `nice` 10, or its current nice value if that's higher. (Amended in step 3a: macOS's `PRIO_DARWIN_BG` put the worker in a scheduling band so low that it took about 300 ms to notice a stop, against the 100 ms every worker keeps. Its disk throttling made no measurable difference; if scans prove to slow track loads, throttling their disk access is the next step.) Workers that decode for a deck keep normal priority.
 - **The check** is the last exit criterion: a full scan and analysis of a real library while 4 decks play on the Inpulse 500, with no late blocks.
 

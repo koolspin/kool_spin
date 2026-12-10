@@ -121,7 +121,7 @@ Teach `ks-worker` its first library job: given an open audio file, read its tags
 17. **The read job:**
     1. It waits for a `ReadFile`. (A `ReadFile` frame without its descriptor never gets this far: the protocol refuses it with `Error` `BadMessage`, and closes the connection, as `specs/processes/spec.md` requirement 7 says.)
     2. It runs `read_identity()` on an `FdSource` for the file, then `read_tags()` on another, over a duplicate of the descriptor, with the container and codec `read_identity()` found.
-    3. It replies `FileRead`, with the identity and the tags, and exits with status 0. If `read_identity()` refused the file, or returned a `ReadError`, it replies `Error` `Refused`, with its text, and exits with status 0, without reading the tags.
+    3. It replies `FileRead`, with the identity and the tags, and exits with status 0. If `read_identity()` refused the file, or returned a `ReadError`, it replies `Error` `Refused`, with its text, and exits with status 0, without reading the tags. (Amended in step 3b: when reading the file itself failed, as a drive does when it's unplugged, it replies `Error` `Unavailable` instead: `specs/library-jobs/spec.md` requirement 12.)
 
     A second `ReadFile` can't arrive: the worker exits when it has replied.
 18. **Stopping:** as for decoding (`specs/decode-worker/spec.md` requirement 19). A stop signal stops it within 100 ms, without replying, and it exits with status 0: while it hashes, `stopping()` returns true. The supervisor's socket closing, at any stage, ends the job the same way: no one would read the reply. While it hashes, it reads the socket and checks for a signal at least every 10 ms, through `stopping()`.

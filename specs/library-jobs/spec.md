@@ -1,6 +1,6 @@
 # Feature: Library jobs through the supervisor (step 3b)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-09. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 3b (ADR 0004 §11, step 3)
 - **Built by:** interactive
 
@@ -179,8 +179,10 @@ Covered by unit tests, not through processes: that no job starts while the engin
 
 ## Open questions
 
-1. **Should `ks-library read` take several files,** rather than one? Recommended: yes. It puts the pool to real use before step 4, makes the manual checks practical, and gives step 4 a tested `start_read()` and `next_read()`.
-2. **Should a failing drive be `Unavailable`** (requirement 12), which amends step 3a's approved spec? Recommended: yes. Otherwise, unplugging a drive during a scan flags good files, and they stay flagged, since the files themselves don't change.
-3. **Is 5 minutes the right limit** for a read job (requirement 9)? It allows a 1.2 GB WAV at 4 MB/s. Shorter finds a hang sooner, but risks flagging good files on a slow drive. During a set, a hung worker holds up the rest of the scan for that long, once for each such file.
-4. **Are the numbers right:** 16 jobs a client, 64 in all, and `--library-workers` up to 16 (requirements 1 and 5)?
-5. **Is it right to log only failures and a summary** (requirements 13 to 15), rather than a line for each job, as loads have?
+None. The maintainer approved these on 2026-12-09, with the spec:
+
+1. **`ks-library read` takes several files** (requirement 17). It puts the pool to real use before step 4, makes the manual checks practical, and gives step 4 a tested `start_read()` and `next_read()`.
+2. **A failing drive is `Unavailable`** (requirement 12), which amends step 3a's spec. Otherwise, unplugging a drive during a scan would flag good files, and they'd stay flagged, since the files themselves don't change.
+3. **A read job has 5 minutes** (requirement 9), which allows a 1.2 GB WAV at 4 MB/s. During a set, a hung worker holds up the rest of the scan for that long, once for each such file.
+4. **The numbers:** 16 jobs a client, 64 in all, and `--library-workers` up to 16 (requirements 1 and 5).
+5. **The logs hold only failures and a summary** (requirements 13 to 15), not a line for each job, as loads have.
