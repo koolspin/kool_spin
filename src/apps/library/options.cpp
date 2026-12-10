@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's command line (specs/library-core/spec.md requirements 23, 24,
-// and 26). Reads nothing but its arguments and the working directory given.
+// and 26; specs/library-jobs/spec.md requirement 17). Reads nothing but its
+// arguments and the working directory given.
 
 #include <ks/library_app/options.h>
 
+#include "text.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -12,6 +16,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace ks::library_app {
@@ -22,21 +28,6 @@ using Failure = std::unexpected<std::string>;
 
 Failure fail(std::string message) {
     return Failure{std::move(message)};
-}
-
-/// `text` on one line: control characters and DEL as `\xNN`.
-std::string printable(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte < 0x20U || byte == 0x7FU) {
-            out += std::format("\\x{:02X}", byte);
-        } else {
-            out += c;
-        }
-    }
-    return out;
 }
 
 /// `arg` made absolute against `cwd`, lexically.
@@ -58,6 +49,21 @@ std::expected<std::filesystem::path, std::string> one_path(std::string_view comm
     return resolve(words.front(), cwd);
 }
 
+/// `read`, with `files`, the words after it.
+std::expected<Request, std::string> read_command(std::span<const std::string_view> files,
+                                                 bool long_format) {
+    if (long_format) {
+        return fail("--long goes only with folder list");
+    }
+    if (files.empty()) {
+        return fail("read needs a file");
+    }
+    if (std::ranges::any_of(files, &std::string_view::empty)) {
+        return fail("read needs paths that aren't empty");
+    }
+    return ReadFiles{.files = {files.begin(), files.end()}};
+}
+
 /// The request named by `words`, the arguments that aren't options.
 std::expected<Request, std::string> parse_command(std::span<const std::string_view> words,
                                                   bool long_format,
@@ -65,8 +71,11 @@ std::expected<Request, std::string> parse_command(std::span<const std::string_vi
     if (words.empty()) {
         return fail("no command");
     }
+    if (words.front() == "read") {
+        return read_command(words.subspan(1), long_format);
+    }
     if (words.front() != "folder") {
-        return fail(std::format("unknown command '{}'", printable(words.front())));
+        return fail(std::format("unknown command '{}'", one_line(words.front())));
     }
     if (words.size() < 2) {
         return fail("folder needs a command: add, remove, or list");
@@ -96,35 +105,49 @@ std::expected<Request, std::string> parse_command(std::span<const std::string_vi
         }
         return FolderRemove{.path = std::move(*path)};
     }
-    return fail(std::format("unknown folder command '{}'", printable(command)));
+    return fail(std::format("unknown folder command '{}'", one_line(command)));
 }
 
 /// The options on a command line, and the words that aren't options.
 struct Split {
     std::optional<std::filesystem::path> library_dir;
+    std::optional<std::filesystem::path> runtime_dir;
     bool help = false;
     bool long_format = false;
     std::vector<std::string_view> words;
 };
 
+/// Takes the value of the folder option at args[at], moving `at` to it.
+std::expected<void, std::string> take_folder(std::span<const std::string_view> args,
+                                             std::size_t& at, const std::filesystem::path& cwd,
+                                             std::optional<std::filesystem::path>& field) {
+    const std::string_view option = args[at];
+    if (field) {
+        return fail(std::format("{} given twice", option));
+    }
+    if (at + 1 >= args.size()) {
+        return fail(std::format("{} needs a folder", option));
+    }
+    ++at;
+    if (args[at].empty()) {
+        return fail(std::format("{} needs a folder that isn't empty", option));
+    }
+    field = resolve(args[at], cwd);
+    return {};
+}
+
 std::expected<Split, std::string> split(std::span<const std::string_view> args,
                                         const std::filesystem::path& cwd) {
     Split out;
-    auto& [library_dir, help, long_format, words] = out;
+    auto& [library_dir, runtime_dir, help, long_format, words] = out;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
-        if (arg == "--library-dir") {
-            if (library_dir) {
-                return fail("--library-dir given twice");
+        if (arg == "--library-dir" || arg == "--runtime-dir") {
+            if (auto taken =
+                    take_folder(args, i, cwd, arg == "--library-dir" ? library_dir : runtime_dir);
+                !taken) {
+                return std::unexpected{std::move(taken.error())};
             }
-            if (i + 1 >= args.size()) {
-                return fail("--library-dir needs a folder");
-            }
-            ++i;
-            if (args[i].empty()) {
-                return fail("--library-dir needs a folder that isn't empty");
-            }
-            library_dir = resolve(args[i], cwd);
         } else if (arg == "--long") {
             if (long_format) {
                 return fail("--long given twice");
@@ -136,7 +159,7 @@ std::expected<Split, std::string> split(std::span<const std::string_view> args,
             }
             help = true;
         } else if (arg.starts_with("-")) {
-            return fail(std::format("unknown option '{}'", printable(arg)));
+            return fail(std::format("unknown option '{}'", one_line(arg)));
         } else {
             words.push_back(arg);
         }
@@ -163,8 +186,15 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
     if (!request) {
         return std::unexpected{std::move(request.error())};
     }
+    const bool reads = std::holds_alternative<ReadFiles>(*request);
+    if (reads && line->library_dir) {
+        return fail("--library-dir doesn't go with read");
+    }
+    if (!reads && line->runtime_dir) {
+        return fail("--runtime-dir goes only with read");
+    }
     return Invocation{.library_dir = std::move(line->library_dir),
-                      .runtime_dir = std::nullopt,
+                      .runtime_dir = std::move(line->runtime_dir),
                       .request = std::move(*request)};
 }
 
@@ -172,6 +202,7 @@ std::string usage() {
     return "usage: ks-library [--library-dir <path>] folder add <path>\n"
            "       ks-library [--library-dir <path>] folder remove <path>\n"
            "       ks-library [--library-dir <path>] folder list [--long]\n"
+           "       ks-library [--runtime-dir <path>] read <file>...\n"
            "       ks-library --help\n"
            "\n"
            "Manages kool_spin's music library.\n"
@@ -181,10 +212,15 @@ std::string usage() {
            "  folder remove <path>   remove a music folder from the library\n"
            "  folder list [--long]   list the music folders; --long adds when each\n"
            "                         was added (UTC)\n"
+           "  read <file>...         have kool_spin, which must be running, read each\n"
+           "                         file, and print its tags, its audio's format, and\n"
+           "                         its audio's hash; the library isn't touched\n"
            "\n"
            "Options:\n"
            "  --library-dir <path>   the library folder (default: kool_spin in the\n"
            "                         user's data folder)\n"
+           "  --runtime-dir <path>   the folder that holds kool_spin's socket (default:\n"
+           "                         kool_spin's own default)\n"
            "  --help                 print this and exit\n";
 }
 

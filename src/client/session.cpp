@@ -12,11 +12,13 @@
 #include <ks/ipc/spsc_ring.h>
 
 #include "decode_queue.h"
+#include "read_queue.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <optional>
 #include <span>
@@ -133,6 +135,8 @@ struct Session::Impl {
     std::uint32_t next_request_id = 1;
     /// DecodeEnded notifications not yet taken (at most 64).
     DecodeQueue pending;
+    /// The ReadFiles sent, and their answers not yet taken.
+    ReadQueue reads;
     /// The command-ring segment, mapped read-write, once open_ring() has
     /// succeeded.
     std::optional<ipc::Region> ring_region;
@@ -177,6 +181,23 @@ struct Session::Impl {
         drop();
         failed = error;
         return error;
+    }
+
+    /// The connection couldn't be written to, because of `error`: it's lost.
+    /// Keeps the answers that arrived before that (specs/library-jobs/spec.md
+    /// requirement 16).
+    Error lost_writing(const std::error_code& error) {
+        while (connection) {
+            auto received = connection->receive();
+            if (!received || !*received) {
+                break;
+            }
+            if (std::expected<ipc::Message, ipc::MessageError> message =
+                    ipc::decode((*received)->frame)) {
+                keep(*message);
+            }
+        }
+        return fail(make_error(ErrorKind::Closed, "connection failed: " + error.message()));
     }
 
     /// Drops the connection and the mappings.
@@ -306,6 +327,14 @@ struct Session::Impl {
         }
     }
 
+    /// Keeps `message` if a later call returns it: a notification, or an
+    /// answer to a ReadFile. Anything else is ignored.
+    void keep(ipc::Message& message) {
+        if (!reads.offer(message)) {
+            pending.offer(message);
+        }
+    }
+
     /// Queues `message` and writes it, waiting for the socket until
     /// `deadline`.
     std::expected<void, Error> send(const ipc::Message& message, Clock::time_point deadline) {
@@ -325,8 +354,7 @@ struct Session::Impl {
         }
         while (true) {
             if (const auto flushed = open.flush(); !flushed) {
-                return std::unexpected{fail(make_error(
-                    ErrorKind::Closed, "connection failed: " + flushed.error().message()))};
+                return std::unexpected{lost_writing(flushed.error())};
             }
             if (!open.has_queued()) {
                 return {};
@@ -370,7 +398,14 @@ struct Session::Impl {
             if (Clock::now() >= deadline) {
                 return std::optional<Incoming>{};
             }
-            pollfd ready{.fd = open.socket(), .events = POLLIN, .revents = 0};
+            // A ReadFile may still be waiting to be written (start_read()).
+            if (const auto flushed = open.flush(); !flushed) {
+                return std::unexpected{lost_writing(flushed.error())};
+            }
+            pollfd ready{.fd = open.socket(),
+                         .events =
+                             static_cast<short>(open.has_queued() ? POLLIN | POLLOUT : POLLIN),
+                         .revents = 0};
             const int polled = ::poll(&ready, 1, poll_timeout(deadline));
             if (polled < 0 && errno != EINTR) {
                 return std::unexpected{fail(make_error(ErrorKind::Closed, "poll() failed"))};
@@ -401,7 +436,7 @@ struct Session::Impl {
             }
             ipc::Message& got = (*incoming)->message;
             if (got.request_id != id) {
-                pending.offer(got);
+                keep(got);
                 continue;
             }
             if (auto* const error = std::get_if<ipc::msg::Error>(&got.body)) {
@@ -431,7 +466,64 @@ struct Session::Impl {
             if (!*incoming) {
                 return std::unexpected{make_error(ErrorKind::Timeout, "no DecodeEnded in time")};
             }
-            pending.offer((*incoming)->message);
+            keep((*incoming)->message);
+        }
+    }
+
+    /// Queues a ReadFile with a duplicate of `file`, and writes what the
+    /// socket takes: receive_until() writes the rest.
+    std::expected<std::uint32_t, Error> start_read(int file) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
+        if (::fcntl(file, F_GETFD) == -1) {
+            return std::unexpected{make_error(ErrorKind::InvalidArgument, "the file isn't open")};
+        }
+        if (!connection) {
+            return std::unexpected{no_connection()};
+        }
+        const std::uint32_t id = next_request_id++;
+        const std::expected<ipc::Frame, ipc::MessageError> frame =
+            ipc::encode(ipc::Message{.request_id = id, .body = ipc::msg::ReadFile{}});
+        if (!frame) {
+            return std::unexpected{
+                make_error(ErrorKind::InvalidArgument, "can't encode the message")};
+        }
+        const std::array<int, 1> fds{file};
+        // Nothing is queued if this fails, so the session carries on.
+        if (const auto queued = connection->send(*frame, fds); !queued) {
+            return std::unexpected{make_error(
+                ErrorKind::InvalidArgument,
+                queued.error().error == ipc::ConnectionError::System
+                    ? "can't duplicate the file's descriptor: " + queued.error().system.message()
+                    : std::string{"too many files are waiting to be sent"})};
+        }
+        reads.sent(id);
+        if (const auto flushed = connection->flush(); !flushed) {
+            return std::unexpected{lost_writing(flushed.error())};
+        }
+        return id;
+    }
+
+    /// The first answer kept, or the next to arrive by `deadline`.
+    std::expected<ReadAnswer, Error> next_read(Clock::time_point deadline) {
+        while (true) {
+            if (std::optional<ReadAnswer> first = reads.take()) {
+                return std::move(*first);
+            }
+            if (!connection) {
+                return std::unexpected{no_connection()};
+            }
+            if (!reads.owed()) {
+                return std::unexpected{
+                    make_error(ErrorKind::InvalidArgument, "no file is being read")};
+            }
+            auto incoming = receive_until(deadline);
+            if (!incoming) {
+                return std::unexpected{incoming.error()};
+            }
+            if (!*incoming) {
+                return std::unexpected{make_error(ErrorKind::Timeout, "no answer in time")};
+            }
+            keep((*incoming)->message);
         }
     }
 
@@ -642,18 +734,19 @@ Result<ipc::msg::DecodeEnded> Session::next_decode_ended(Milliseconds timeout) {
     return impl_->next_decode_ended(deadline);
 }
 
-// A stub until specs/library-jobs/spec.md's tests are approved.
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
 Result<std::uint32_t> Session::start_read(int file) {
-    static_cast<void>(file);
-    return std::unexpected{make_error(ErrorKind::Protocol, "start_read() isn't written yet")};
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->start_read(file);
 }
 
-// A stub until specs/library-jobs/spec.md's tests are approved.
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
 Result<ReadAnswer> Session::next_read(Milliseconds timeout) {
-    static_cast<void>(timeout);
-    return std::unexpected{make_error(ErrorKind::Protocol, "next_read() isn't written yet")};
+    const Clock::time_point deadline = Clock::now() + timeout;
+    if (!impl_) {
+        return std::unexpected{closed_error()};
+    }
+    return impl_->next_read(deadline);
 }
 
 bool Session::connected() const noexcept {
@@ -663,6 +756,7 @@ bool Session::connected() const noexcept {
 void Session::close() noexcept {
     if (impl_) {
         impl_->drop();
+        impl_->reads.clear();
         // Kept short, so the copy fits the string's own buffer and can't
         // throw.
         impl_->failed =

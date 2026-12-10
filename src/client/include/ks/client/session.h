@@ -208,9 +208,9 @@ public:
     /// Sends ReadFile with a duplicate of `file`, a file open for reading
     /// only, and returns its request ID without waiting for the answer, which
     /// next_read() returns. The caller can close `file` as soon as this
-    /// returns. InvalidArgument, with nothing sent, if `file` isn't open. The
-    /// supervisor takes ipc::kMaxClientLibraryJobs at once, and answers any
-    /// more with Error Unavailable.
+    /// returns. InvalidArgument, with nothing sent, if `file` isn't open, or
+    /// can't be duplicated or queued. The supervisor takes ipc::kMaxClientLibraryJobs at once, and
+    /// answers any more with Error Unavailable.
     [[nodiscard]] Result<std::uint32_t> start_read(int file);
 
     /// The next answer to any start_read(), in the order they arrive, which

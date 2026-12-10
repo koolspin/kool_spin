@@ -56,6 +56,16 @@ TEST_CASE("ks-library options: usage errors", "[library_app]") {
         {"folder", "add", "-music"},
         {"--library-dir=/lib", "folder", "list"},
         {"folder", "list\n"},
+        {"read"},
+        {"read", ""},
+        {"read", "a.flac", ""},
+        {"read", "a.flac", "--long"},
+        {"read", "a.flac", "--runtime-dir"},
+        {"--runtime-dir", "", "read", "a.flac"},
+        {"--runtime-dir", "/run", "--runtime-dir", "/run", "read", "a.flac"},
+        {"--library-dir", "/lib", "read", "a.flac"},
+        {"--runtime-dir", "/run", "folder", "list"},
+        {"--runtime-dir", "/run", "--help"},
     };
     for (const std::vector<std::string_view>& args : usage_errors) {
         CAPTURE(args);
@@ -142,4 +152,19 @@ TEST_CASE("ks-library options: --help", "[library_app]") {
     CHECK(text.find("folder list") != std::string::npos);
     CHECK(text.find("--long") != std::string::npos);
     CHECK(text.find("--library-dir") != std::string::npos);
+}
+
+TEST_CASE("ks-library options: read", "[library_app]") {
+    const auto plain = parse({"read", "a.flac", "/music/b.mp3"});
+    REQUIRE(plain.has_value());
+    CHECK_FALSE(plain->runtime_dir.has_value());
+    CHECK_FALSE(plain->library_dir.has_value());
+    const auto* const read = std::get_if<app::ReadFiles>(&plain->request);
+    REQUIRE(read != nullptr);
+    // As given: that's how they're printed.
+    CHECK(read->files == std::vector<std::string>{"a.flac", "/music/b.mp3"});
+
+    const auto with_dir = parse({"read", "a.flac", "--runtime-dir", "run"});
+    REQUIRE(with_dir.has_value());
+    CHECK(with_dir->runtime_dir == fs::path{"/work/here/run"});
 }

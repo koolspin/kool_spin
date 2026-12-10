@@ -5,6 +5,7 @@
 add_library(ks_supervisor STATIC
     journal.cpp
     journal_writer.cpp
+    library_jobs.cpp
     log_dir.cpp
     log_file.cpp
     options.cpp

@@ -150,8 +150,11 @@ FdSource::FdSource(ipc::Fd fd) noexcept : fd_{std::move(fd)} {}
 
 std::expected<std::size_t, int> FdSource::read_at(std::uint64_t offset,
                                                   std::span<std::byte> buffer) {
-    if (!size()) {
-        return std::unexpected{EINVAL};
+    // EINVAL for something that isn't a regular file; any other error is the
+    // drive's, and says nothing about the file (specs/library-jobs/spec.md
+    // requirement 12).
+    if (const std::expected<std::uint64_t, int> known = size(); !known) {
+        return std::unexpected{known.error()};
     }
     std::size_t done = 0;
     while (done < buffer.size()) {

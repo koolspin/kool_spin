@@ -2,7 +2,6 @@
 #include <ks/worker_app/run.h>
 
 #include <ks/decode/decoder.h>
-#include <ks/decode/identity.h>
 #include <ks/ipc/child_process.h>
 #include <ks/ipc/connection.h>
 #include <ks/ipc/fd.h>
@@ -11,8 +10,8 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/region.h>
 #include <ks/ipc/track_segment.h>
-#include <ks/tags/tags.h>
 #include <ks/worker_app/options.h>
+#include <ks/worker_app/read.h>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -91,19 +90,6 @@ PriorityReport lower_priority() {
                           .line = std::format("priority lowered: nice {}", nice)};
 }
 
-/// The hash as 32 lowercase hexadecimal digits, the high half first.
-std::string hex(const decode::AudioHash& hash) {
-    return std::format("{:016x}{:016x}", hash.high, hash.low);
-}
-
-/// The text of a read_identity() failure.
-std::string text_of(const decode::IdentityFailure& failure) {
-    if (const auto* const refusal = std::get_if<decode::Refusal>(&failure)) {
-        return refusal->text;
-    }
-    return std::get<decode::ReadError>(failure).text;
-}
-
 /// The worker: one job, from the supervisor's Probe to its Decoded reply
 /// (specs/decode-worker/spec.md requirements 17 to 20), or, with --library,
 /// from its ReadFile to its FileRead (specs/read-job/spec.md requirements 14
@@ -164,6 +150,12 @@ private:
     void not_supported(std::uint32_t id, std::string_view what);
     /// Refuses `id` with `text`, and logs it.
     void refuse(std::uint32_t id, const std::string& text);
+    /// Waits until the reply has been written, a stop signal comes, or the
+    /// socket closes: a reply with long tags is larger than macOS's socket
+    /// buffers, and what's still queued is lost when the worker exits.
+    void finish_reply();
+    /// Answers the ReadFile `id` with why it failed, and logs it.
+    void read_failed(std::uint32_t id, const ReadFailure& failure);
     /// Closes the supervisor's socket, saying why in the log.
     void lose_supervisor(std::string_view why);
 
@@ -262,7 +254,9 @@ int WorkerProcess::read_job() {
         const ipc::Message& message = received->message;
         const std::uint32_t id = message.request_id;
         if (std::holds_alternative<msg::ReadFile>(message.body)) {
-            return read(id, received->fds);
+            const int status = read(id, received->fds);
+            finish_reply();
+            return status;
         }
         if (std::holds_alternative<msg::Probe>(message.body) ||
             std::holds_alternative<msg::Decode>(message.body)) {
@@ -546,26 +540,27 @@ int WorkerProcess::read(std::uint32_t id, std::vector<ipc::Fd>& fds) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
     ipc::Fd for_tags{::fcntl(fds.front().get(), F_DUPFD_CLOEXEC, 0)};
     if (for_tags.get() < 0) {
-        refuse(id, "can't duplicate the file's descriptor: " +
-                       std::error_code{errno, std::generic_category()}.message());
+        // The worker's trouble, not the file's.
+        read_failed(id, cant_read_now(errno));
         return kExitOk;
     }
 
     const Clock::time_point began = Clock::now();
     bool closed = false;
-    std::expected<decode::AudioIdentity, decode::IdentityFailure> identity =
-        decode::read_identity(std::make_unique<decode::FdSource>(std::move(fds.front())), [&] {
-            if (ipc::take_stop_signal()) {
-                stopped_ = true;
-                return true;
-            }
-            // No one would read the reply (requirement 18).
-            if (!supervisor_ || !read_while_decoding()) {
-                closed = true;
-                return true;
-            }
-            return false;
-        });
+    std::expected<ReadResult, ReadFailure> result =
+        read_file(std::make_unique<decode::FdSource>(std::move(fds.front())),
+                  std::make_unique<decode::FdSource>(std::move(for_tags)), [&] {
+                      if (ipc::take_stop_signal()) {
+                          stopped_ = true;
+                          return true;
+                      }
+                      // No one would read the reply (requirement 18).
+                      if (!supervisor_ || !read_while_decoding()) {
+                          closed = true;
+                          return true;
+                      }
+                      return false;
+                  });
     if (stopped_) {
         report(ipc::LogLevel::Warning, "stopped by a signal while reading");
         return kExitOk;
@@ -574,42 +569,44 @@ int WorkerProcess::read(std::uint32_t id, std::vector<ipc::Fd>& fds) {
         report(ipc::LogLevel::Warning, "stopped reading: the supervisor's socket closed");
         return kExitOk;
     }
-    if (!identity) {
-        refuse(id, text_of(identity.error()));
+    if (!result) {
+        read_failed(id, result.error());
         return kExitOk;
     }
-
-    decode::FdSource tag_source{std::move(for_tags)};
-    const tags::Tags tags = tags::read_tags(tag_source, identity->container, identity->codec);
     const double took = std::chrono::duration<double>(Clock::now() - began).count();
 
-    msg::FileRead result{
-        .hash_low = identity->hash.low,
-        .hash_high = identity->hash.high,
-        .hash_version = decode::kAudioHashVersion,
-        .sample_rate = identity->sample_rate,
-        .channels = identity->channels,
-        .frames = identity->frames,
-        .codec = identity->codec.substr(0, ipc::kMaxCodecNameSize),
-        .tags = {},
-    };
-    std::size_t with_values = 0;
-    std::size_t index = 0;
-    for (std::string& tag : result.tags) {
-        tag = tags::field(tags, static_cast<ipc::TagField>(index));
-        ++index;
-        if (!tag.empty()) {
-            ++with_values;
+    msg::FileRead& file = result->file;
+    const auto with_values =
+        std::ranges::count_if(file.tags, [](const std::string& tag) { return !tag.empty(); });
+    // The hash is 32 lowercase hexadecimal digits, the high half first.
+    report(ipc::LogLevel::Info,
+           std::format("read {}, {} Hz, {} channels, {:.3f} s, {} packets, hash {:016x}{:016x}, "
+                       "{} of {} tags, in {:.3f} s",
+                       file.codec, file.sample_rate, file.channels,
+                       seconds(file.frames, file.sample_rate), result->packets, file.hash_high,
+                       file.hash_low, with_values, ipc::kTagFieldCount, took));
+    send(ipc::Message{.request_id = id, .body = std::move(file)});
+    return kExitOk;
+}
+
+void WorkerProcess::finish_reply() {
+    while (supervisor_ && supervisor_->has_queued() && !ipc::take_stop_signal()) {
+        pollfd polled{.fd = supervisor_->socket(), .events = POLLOUT, .revents = 0};
+        static_cast<void>(::poll(&polled, 1, static_cast<int>(kWaitInterval.count())));
+        if (!supervisor_->flush()) {
+            lose_supervisor("couldn't be written to");
         }
     }
-    report(ipc::LogLevel::Info,
-           std::format("read {}, {} Hz, {} channels, {:.3f} s, {} packets, hash {}, {} of {} "
-                       "tags, in {:.3f} s",
-                       identity->codec, identity->sample_rate, identity->channels,
-                       seconds(identity->frames, identity->sample_rate), identity->packets,
-                       hex(identity->hash), with_values, ipc::kTagFieldCount, took));
-    send(ipc::Message{.request_id = id, .body = std::move(result)});
-    return kExitOk;
+}
+
+void WorkerProcess::read_failed(std::uint32_t id, const ReadFailure& failure) {
+    if (failure.code == ipc::ErrorCode::Refused) {
+        refuse(id, failure.text);
+        return;
+    }
+    report(ipc::LogLevel::Warning, failure.text);
+    send(ipc::Message{.request_id = id,
+                      .body = msg::Error{.code = failure.code, .text = failure.text}});
 }
 
 } // namespace

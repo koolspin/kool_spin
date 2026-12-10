@@ -36,6 +36,10 @@ struct ReadFailure {
     std::string text;
 };
 
+/// The failure for a file that couldn't be read because of `error`, an errno
+/// value: Unavailable.
+[[nodiscard]] ReadFailure cant_read_now(int error);
+
 /// Reads a file's identity through `audio`, then its tags through `tags`,
 /// another source for the same file. It's Unavailable if any read or size of
 /// either returned an error other than EINVAL, which FdSource gives for

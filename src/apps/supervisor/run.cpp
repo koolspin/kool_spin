@@ -25,6 +25,7 @@
 #include <ks/supervisor/spawn.h>
 
 #include "journal_writer.h"
+#include "library_jobs.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -36,6 +37,7 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#include <sys/syslimits.h>
 #endif
 
 #include <algorithm>
@@ -47,9 +49,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -60,6 +64,7 @@
 #include <system_error>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -253,6 +258,42 @@ bool is_executable_file(const std::filesystem::path& path) {
     struct stat status{};
     return ::stat(path.c_str(), &status) == 0 && S_ISREG(status.st_mode) &&
            ::access(path.c_str(), X_OK) == 0;
+}
+
+/// True if `fd` is open for reading, and not for writing. Asks about the
+/// descriptor, not its file (specs/library-jobs/spec.md requirement 2).
+bool is_read_only(int fd) noexcept {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
+    const int flags = ::fcntl(fd, F_GETFL);
+#ifdef O_PATH
+    // Such a descriptor says O_RDONLY, but reads nothing.
+    if (flags != -1 && (flags & O_PATH) != 0) {
+        return false;
+    }
+#endif
+    return flags != -1 && (flags & O_ACCMODE) == O_RDONLY;
+}
+
+/// The path of the file open as `fd`, for a report, as the system knows it
+/// without asking the file system; empty if it knows none.
+std::string path_of(int fd) {
+#ifdef __APPLE__
+    std::array<char, PATH_MAX> path{};
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
+    if (::fcntl(fd, F_GETPATH, path.data()) == -1) {
+        return {};
+    }
+    const std::string text{path.data()};
+#else
+    std::error_code error;
+    const std::string text =
+        std::filesystem::read_symlink(std::format("/proc/self/fd/{}", fd), error).string();
+    if (error) {
+        return {};
+    }
+#endif
+    // A pipe or a socket has a name that isn't a path.
+    return text.starts_with('/') ? text : std::string{};
 }
 
 /// A pipe whose ends are both close-on-exec, or nothing if it can't be made.
@@ -461,9 +502,31 @@ constexpr std::string_view kInhibitorName = "systemd-inhibit";
 constexpr std::uint32_t kProbeRequest = 1;
 constexpr std::uint32_t kDecodeRequest = 2;
 
+/// And those of a library worker's Ping and ReadFile
+/// (specs/library-jobs/spec.md requirement 8).
+constexpr std::uint32_t kLibraryPingRequest = 1;
+constexpr std::uint32_t kReadRequest = 2;
+
+/// What a worker's line says once its log ring can't be read.
+constexpr std::string_view kCorruptWorkerLog =
+    "ks-worker's log ring is corrupt; it won't be read again";
+
+/// A ks-worker process, for a load or for a library job.
+struct WorkerProcess {
+    /// Its process ID until it's reaped, then 0.
+    pid_t worker_pid = 0;
+    /// Its connection; null once closed.
+    std::unique_ptr<ipc::Connection> worker;
+    /// Its log segment, the supervisor's mapping of it, and the reader of its
+    /// ring, until it has been reaped.
+    ipc::Fd log_segment;
+    std::unique_ptr<ipc::Region> log_region;
+    std::unique_ptr<ipc::LogReader> log_reader;
+};
+
 /// One LoadFile, from its worker starting until the supervisor closes its
 /// track's segment (specs/track-loading/spec.md requirements 11 to 17).
-struct Load {
+struct Load : WorkerProcess {
     std::uint64_t track_id = 0;
     /// The deck's index, from 0.
     std::uint32_t deck = 0;
@@ -491,15 +554,6 @@ struct Load {
     std::optional<ipc::msg::DecodeEnded> ended;
     bool notified = false;
 
-    /// The worker's process ID until it's reaped, then 0.
-    pid_t worker_pid = 0;
-    /// The worker's connection; null once closed.
-    std::unique_ptr<ipc::Connection> worker;
-    /// The worker's log segment, the supervisor's mapping of it, and the
-    /// reader of its ring, until the worker has been reaped.
-    ipc::Fd log_segment;
-    std::unique_ptr<ipc::Region> log_region;
-    std::unique_ptr<ipc::LogReader> log_reader;
     /// What the worker probed, once it has.
     std::optional<ipc::msg::Probed> probed;
     bool decode_sent = false;
@@ -521,6 +575,32 @@ struct Load {
     [[nodiscard]] bool over() const noexcept {
         return worker_pid == 0 && engine != EngineHold::Waiting && engine != EngineHold::Holds;
     }
+};
+
+/// One ReadFile from a client, from when it's queued until its worker has been
+/// reaped (specs/library-jobs/spec.md).
+struct LibraryJob : WorkerProcess {
+    /// Its number, from 1, for reports.
+    std::uint64_t number = 0;
+    /// The client that asked (Client::id), its name for reports, and its
+    /// ReadFile's request ID.
+    std::uint64_t client = 0;
+    std::string client_name;
+    std::uint32_t client_request = 0;
+    /// The file, until it has been sent to the worker, and its path for
+    /// reports, if the system knows it.
+    ipc::Fd file;
+    std::string path;
+    /// The client has had its answer, or has gone.
+    bool answered = false;
+    /// The worker's Pong has come: it runs, and goes on to the file.
+    bool ponged = false;
+    /// It has been sent SIGKILL.
+    bool killed = false;
+    /// It has had a line in a log (requirement 15).
+    bool logged = false;
+    /// How long it has run, as PassClock counts (requirement 9).
+    Clock::duration ran{0};
 };
 
 class Supervisor {
@@ -802,7 +882,8 @@ private:
     void detach_ring(std::uint32_t slot, ipc::Fd segment);
     void accept_clients();
     void handle_client(Client& client, short events);
-    void handle_client_message(Client& client, const ipc::Message& message);
+    void handle_client_message(Client& client, const ipc::Message& message,
+                               std::vector<ipc::Fd>& fds);
     void send_to_client(Client& client, const ipc::Message& message, std::span<const int> fds = {});
     void refuse_and_drop(Client& client, std::uint32_t request_id, std::string why);
     /// Drops `client`, and reports it at `level`: info for a client that
@@ -821,9 +902,9 @@ private:
     int prepare_loading();
     /// Handles a client's LoadFile (requirement 11).
     void load_file(Client& client, std::uint32_t id, const ipc::msg::LoadFile& request);
-    /// Creates the worker's log segment and socket, and starts ks-worker for
-    /// `load`. Says why not.
-    std::expected<void, std::string> start_worker(Load& load);
+    /// Creates the worker's log segment and socket, and starts ks-worker, with
+    /// --library if `library`. Says why not.
+    std::expected<void, std::string> start_worker(WorkerProcess& worker, bool library = false);
     /// Answers `load`'s client with an Error, unless it has been answered,
     /// and reports the refusal.
     void refuse_load(Load& load, ipc::ErrorCode code, const std::string& why);
@@ -857,8 +938,8 @@ private:
     /// Closes a worker's connection, saying why at `level` if `why` isn't
     /// empty, and sends it SIGTERM if `stop`.
     void close_worker(Load& load, std::string_view why = {}, bool stop = false);
-    /// Sends `load`'s worker `signal`, if it's running.
-    static void signal_worker(const Load& load, int signal);
+    /// Sends `worker` `signal`, if it's running.
+    static void signal_worker(const WorkerProcess& worker, int signal);
     /// The engine's answers about tracks. Each returns false if it answers
     /// nothing the supervisor sent, or names no track it holds.
     bool track_loaded(std::uint32_t id);
@@ -872,6 +953,19 @@ private:
     /// Reads every running worker's log ring, as the engine's.
     void drain_worker_logs();
     void drain_worker_log(Load& load);
+    /// Writes one line of a worker's.
+    using LineWriter =
+        std::function<void(ipc::LogLevel level, std::uint64_t time, std::string_view text)>;
+    /// Reads `worker`'s log ring, and gives `write` each line, with `prefix`
+    /// before its text. True if it has just found the ring corrupt.
+    static bool drain_log_ring(WorkerProcess& worker, std::string_view prefix,
+                               const LineWriter& write);
+    /// Closes the log segment of a worker that has been reaped.
+    static void close_worker_log(WorkerProcess& worker) noexcept;
+    /// Reaps `worker` if it has ended: its wait status, or nothing.
+    static std::optional<int> reap(const WorkerProcess& worker);
+    /// Kills `worker` with SIGKILL, and reaps it: its wait status.
+    static int kill_and_reap(const WorkerProcess& worker);
     /// One of a worker's lines, in ks-worker.log or on standard error
     /// (requirement 19).
     void worker_line(ipc::LogLevel level, std::uint64_t time, std::string_view text);
@@ -881,7 +975,63 @@ private:
     /// Stops every running worker: SIGTERM, then SIGKILL for any still
     /// running at `deadline`. Reaps them all (requirement 18).
     void stop_workers(Clock::time_point deadline);
+    /// How many workers run for loads, and how many for library jobs.
     [[nodiscard]] std::size_t running_workers() const;
+    [[nodiscard]] std::size_t running_library_workers() const;
+
+    // ---- Library jobs (specs/library-jobs/spec.md) ----
+
+    [[nodiscard]] Clock::duration library_job_timeout() const {
+        return options_->library_job_timeout_ms
+                   ? Clock::duration{std::chrono::milliseconds{*options_->library_job_timeout_ms}}
+                   : Clock::duration{kLibraryJobTimeout};
+    }
+    /// Handles a client's ReadFile (requirement 1).
+    void read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds);
+    /// Once a step: times the running jobs, starts queued ones, and reports
+    /// once none is left (requirements 6, 9, and 13).
+    void run_library_jobs();
+    void time_library_jobs();
+    /// How many library workers may run now.
+    [[nodiscard]] std::size_t library_limit() const;
+    /// Starts `job`'s worker and sends it the file, or answers that it can't
+    /// (requirement 8). True if it's running.
+    bool start_library_job(LibraryJob& job);
+    /// Adds each library worker with an open connection to `polled`, and
+    /// returns their jobs, in the same order.
+    std::vector<LibraryJob*> poll_library_workers(std::vector<pollfd>& polled) const;
+    /// Handles what poll() found for them.
+    void handle_library_workers(std::span<LibraryJob* const> jobs, std::span<const pollfd> polled);
+    /// Handles what a library worker sent (requirement 9).
+    void handle_library_worker(LibraryJob& job, short events);
+    void handle_library_message(LibraryJob& job, const ipc::Message& message);
+    static void send_to_library_worker(LibraryJob& job, const ipc::Message& message,
+                                       std::span<const int> fds = {});
+    /// Writes what's queued for a library worker, as far as it can be.
+    static void flush_library_worker(LibraryJob& job);
+    void library_worker_ended(LibraryJob& job, int status);
+    /// Answers `job`'s client with `body`, a FileRead or an Error, unless it
+    /// has been answered, counts it, and closes the worker's connection: each
+    /// job has one answer (requirement 3).
+    template <typename Body>
+    void answer_library_job(LibraryJob& job, Body body);
+    /// Answers `job` with an Error, and reports it (requirement 13).
+    void fail_library_job(LibraryJob& job, ipc::ErrorCode code, const std::string& why);
+    /// fail_library_job() with Refused, and kills the worker with SIGKILL.
+    void kill_library_job(LibraryJob& job, const std::string& why);
+    /// Answers every job with NotSupported, and stops its worker
+    /// (requirement 10).
+    void stop_library_jobs();
+    /// Forgets the jobs of a client that has gone (requirement 4).
+    void drop_library_jobs(std::uint64_t client);
+    /// How many jobs haven't been answered: `client`'s, or everyone's.
+    [[nodiscard]] std::size_t
+    unanswered_library_jobs(std::optional<std::uint64_t> client = {}) const;
+    /// Reports what the jobs came to, once all have been answered.
+    void summarize_library_jobs();
+    void drain_library_log(LibraryJob& job);
+    /// True if `job` may have a line in the logs (requirement 15).
+    bool may_log(LibraryJob& job);
 
     // ---- Keeping the machine awake (specs/health-checks/spec.md, 10b) ----
 
@@ -1077,6 +1227,24 @@ private:
     std::vector<PendingAttach> attaches_;
     std::vector<PendingDetach> detaches_;
     std::vector<PendingUnload> unloads_;
+
+    /// Library jobs (specs/library-jobs/spec.md).
+    struct Library {
+        /// The most workers that run at once while no deck plays.
+        std::size_t pool = 1;
+        /// The jobs waiting for a worker, oldest first.
+        std::deque<std::unique_ptr<LibraryJob>> queue;
+        /// Those whose worker has been started, and not yet reaped.
+        std::vector<std::unique_ptr<LibraryJob>> started;
+        std::uint64_t next_number = 1;
+        PassClock clock;
+        JobLogLimit log_limit;
+        /// The answers since the last summary line.
+        std::uint64_t read = 0;
+        std::uint64_t refused = 0;
+        std::uint64_t unavailable = 0;
+    };
+    Library library_;
 
     /// The worker program, the track memory budget in bytes, and every load
     /// not yet over.
@@ -1916,6 +2084,9 @@ std::optional<int> Supervisor::step() {
             polled_loads.push_back(load.get());
         }
     }
+    // Then each library worker, whose jobs are only erased at the end too.
+    const std::size_t first_job = polled.size();
+    const std::vector<LibraryJob*> polled_jobs = poll_library_workers(polled);
     const int timeout = poll_wait();
     const int ready = ::poll(polled.data(), static_cast<nfds_t>(polled.size()), timeout);
     if (ready == -1 && errno != EINTR) {
@@ -1945,6 +2116,7 @@ std::optional<int> Supervisor::step() {
             handle_worker(*polled_loads[i], events);
         }
     }
+    handle_library_workers(polled_jobs, std::span{polled}.subspan(first_job));
     std::erase_if(clients_, [](const Client& client) { return client.dropped; });
     // Closes each finished load's segment, and frees what it counted.
     std::erase_if(loads_, [](const std::unique_ptr<Load>& load) { return load->over(); });
@@ -1955,6 +2127,7 @@ std::optional<int> Supervisor::step() {
     if (const std::optional<int> status = settle_restore()) {
         return status;
     }
+    run_library_jobs();
     return deadline_passed();
 }
 
@@ -2411,7 +2584,7 @@ void Supervisor::handle_client(Client& client, short events) {
                 return;
             }
         }
-        const std::optional<ipc::ReceivedFrame>& frame = *received;
+        std::optional<ipc::ReceivedFrame>& frame = *received;
         if (!frame) {
             return;
         }
@@ -2420,11 +2593,12 @@ void Supervisor::handle_client(Client& client, short events) {
             refuse_and_drop(client, frame->frame.request_id, "a message that doesn't decode");
             return;
         }
-        handle_client_message(client, *message);
+        handle_client_message(client, *message, frame->fds);
     }
 }
 
-void Supervisor::handle_client_message(Client& client, const ipc::Message& message) {
+void Supervisor::handle_client_message(Client& client, const ipc::Message& message,
+                                       std::vector<ipc::Fd>& fds) {
     const std::uint32_t id = message.request_id;
     if (const auto* const hello = std::get_if<ipc::msg::Hello>(&message.body)) {
         if (client.welcomed || stopping()) {
@@ -2457,6 +2631,8 @@ void Supervisor::handle_client_message(Client& client, const ipc::Message& messa
         load_file(client, id, *load);
     } else if (const auto* const unload = std::get_if<ipc::msg::UnloadDeck>(&message.body)) {
         unload_deck(client, id, *unload);
+    } else if (std::holds_alternative<ipc::msg::ReadFile>(message.body)) {
+        read_file(client, id, fds);
     } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
         warning(std::format("client '{}' reported an error: {}", client.name, error->text));
     } else {
@@ -2507,6 +2683,7 @@ void Supervisor::drop(Client& client, std::string_view why, ipc::LogLevel level)
         }
         client.ring.reset();
     }
+    drop_library_jobs(client.id);
 }
 
 void Supervisor::begin_stop(std::string_view why) {
@@ -2525,6 +2702,7 @@ void Supervisor::begin_stop(std::string_view why) {
             signal_worker(*load, SIGTERM);
         }
     }
+    stop_library_jobs();
     listener_.reset();
     // A replacement engine that's still starting hasn't read its socket: its
     // stop signal ends it (specs/engine-restart/spec.md requirement 9).
@@ -3432,6 +3610,11 @@ int Supervisor::prepare_loading() {
         budget_ = physical / 2 / kMib * kMib;
     }
     info(std::format("track memory budget: {} MiB", budget_ / kMib));
+
+    library_.pool = options_->library_workers
+                        ? std::size_t{*options_->library_workers}
+                        : default_library_workers(::sysconf(_SC_NPROCESSORS_ONLN));
+    info(std::format("library jobs: up to {} at once", library_.pool));
     return kExitOk;
 }
 
@@ -3488,7 +3671,7 @@ void Supervisor::load_file(Client& client, std::uint32_t id, const ipc::msg::Loa
     loads_.push_back(std::move(load));
 }
 
-std::expected<void, std::string> Supervisor::start_worker(Load& load) {
+std::expected<void, std::string> Supervisor::start_worker(WorkerProcess& worker, bool library) {
     std::expected<ipc::Fd, std::error_code> segment =
         factory_->create(ipc::SegmentKind::Log, ipc::kLogLayoutVersion, ipc::kLogSegmentSize);
     if (!segment) {
@@ -3507,18 +3690,21 @@ std::expected<void, std::string> Supervisor::start_worker(Load& load) {
     if (!pair || !set_nonblocking_cloexec(pair->first.get())) {
         return std::unexpected{std::string{"can't create its socket"}};
     }
-    const std::vector<std::string> args{"--supervisor-fd", "3", "--log-fd", "4"};
+    std::vector<std::string> args{"--supervisor-fd", "3", "--log-fd", "4"};
+    if (library) {
+        args.emplace_back("--library");
+    }
     const std::array<Inherit, 2> fds{Inherit{.parent = pair->second.get(), .child = 3},
                                      Inherit{.parent = segment->get(), .child = 4}};
     const std::expected<pid_t, std::error_code> pid = spawn(worker_path_, args, fds);
     if (!pid) {
         return std::unexpected{pid.error().message()};
     }
-    load.worker_pid = *pid;
-    load.worker = std::make_unique<ipc::Connection>(std::move(pair->first));
-    load.log_segment = std::move(*segment);
-    load.log_region = std::make_unique<ipc::Region>(std::move(*region));
-    load.log_reader = std::make_unique<ipc::LogReader>(*ring);
+    worker.worker_pid = *pid;
+    worker.worker = std::make_unique<ipc::Connection>(std::move(pair->first));
+    worker.log_segment = std::move(*segment);
+    worker.log_region = std::make_unique<ipc::Region>(std::move(*region));
+    worker.log_reader = std::make_unique<ipc::LogReader>(*ring);
     return {};
 }
 
@@ -3773,9 +3959,9 @@ void Supervisor::close_worker(Load& load, std::string_view why, bool stop) {
     }
 }
 
-void Supervisor::signal_worker(const Load& load, int signal) {
-    if (load.worker_pid > 0) {
-        ::kill(load.worker_pid, signal);
+void Supervisor::signal_worker(const WorkerProcess& worker, int signal) {
+    if (worker.worker_pid > 0) {
+        ::kill(worker.worker_pid, signal);
     }
 }
 
@@ -3839,18 +4025,35 @@ bool Supervisor::track_released(std::uint64_t track_id) {
 
 void Supervisor::reap_workers() {
     for (const std::unique_ptr<Load>& load : loads_) {
-        if (load->worker_pid <= 0) {
-            continue;
-        }
-        int status = 0;
-        pid_t reaped = ::waitpid(load->worker_pid, &status, WNOHANG);
-        while (reaped == -1 && errno == EINTR) {
-            reaped = ::waitpid(load->worker_pid, &status, WNOHANG);
-        }
-        if (reaped == load->worker_pid) {
-            worker_ended(*load, status);
+        if (const std::optional<int> status = reap(*load)) {
+            worker_ended(*load, *status);
         }
     }
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        if (const std::optional<int> status = reap(*job)) {
+            library_worker_ended(*job, *status);
+        }
+    }
+}
+
+std::optional<int> Supervisor::reap(const WorkerProcess& worker) {
+    if (worker.worker_pid <= 0) {
+        return std::nullopt;
+    }
+    int status = 0;
+    pid_t reaped = ::waitpid(worker.worker_pid, &status, WNOHANG);
+    while (reaped == -1 && errno == EINTR) {
+        reaped = ::waitpid(worker.worker_pid, &status, WNOHANG);
+    }
+    return reaped == worker.worker_pid ? std::optional{status} : std::nullopt;
+}
+
+int Supervisor::kill_and_reap(const WorkerProcess& worker) {
+    ::kill(worker.worker_pid, SIGKILL);
+    int status = 0;
+    while (::waitpid(worker.worker_pid, &status, 0) == -1 && errno == EINTR) {
+    }
+    return status;
 }
 
 void Supervisor::worker_ended(Load& load, int status) {
@@ -3858,9 +4061,7 @@ void Supervisor::worker_ended(Load& load, int status) {
     load.worker_pid = 0;
     // Its last lines, then its log segment closes.
     drain_worker_log(load);
-    load.log_reader.reset();
-    load.log_region.reset();
-    load.log_segment.reset();
+    close_worker_log(load);
     // Its last messages: one sent just before it exited, such as a refusal,
     // may still be unread, since signals are handled before sockets in a
     // pass of the poll loop. Once they're read, the connection closes.
@@ -3910,20 +4111,34 @@ void Supervisor::drain_worker_logs() {
     for (const std::unique_ptr<Load>& load : loads_) {
         drain_worker_log(*load);
     }
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        drain_library_log(*job);
+    }
 }
 
 void Supervisor::drain_worker_log(Load& load) {
+    const std::string prefix = std::format("track {}: ", load.track_id);
+    const auto write = [this](ipc::LogLevel level, std::uint64_t time, std::string_view text) {
+        worker_line(level, time, text);
+    };
+    if (drain_log_ring(load, prefix, write)) {
+        error(prefix + std::string{kCorruptWorkerLog});
+    }
+}
+
+bool Supervisor::drain_log_ring(WorkerProcess& worker, std::string_view prefix,
+                                const LineWriter& write) {
     // Every call into the reader runs inside this (see SignalsBlocked).
     const SignalsBlocked blocked;
-    if (!load.log_reader || load.log_reader->corrupt()) {
-        return;
+    if (!worker.log_reader || worker.log_reader->corrupt()) {
+        return false;
     }
-    const std::string prefix = std::format("track {}: ", load.track_id);
     for (std::size_t i = 0; i < ipc::kLogRingCapacity; ++i) {
-        const std::optional<ipc::LogRecord> record = load.log_reader->next();
+        const std::optional<ipc::LogRecord> record = worker.log_reader->next();
         if (!record) {
             break;
         }
+        std::string text{prefix};
         // The record is a copy; validate it before using any of it, as
         // format_log_record() does.
         const bool valid = record->level >= static_cast<std::uint64_t>(ipc::LogLevel::Error) &&
@@ -3931,30 +4146,34 @@ void Supervisor::drain_worker_log(Load& load) {
                            record->length <= ipc::kLogTextSize &&
                            (record->flags & ~ipc::kLogTruncated) == 0;
         if (!valid) {
-            worker_line(ipc::LogLevel::Warning, record->time, prefix + "[invalid log record]");
+            write(ipc::LogLevel::Warning, record->time, text + "[invalid log record]");
             continue;
         }
         const std::span<const std::uint8_t> bytes =
             std::span{record->text}.first(static_cast<std::size_t>(record->length));
-        std::string text = prefix;
         text.append(bytes.begin(), bytes.end());
         if ((record->flags & ipc::kLogTruncated) != 0) {
             text += "…";
         }
-        worker_line(static_cast<ipc::LogLevel>(record->level), record->time, text);
+        write(static_cast<ipc::LogLevel>(record->level), record->time, text);
     }
-    if (load.log_reader->corrupt()) {
-        const std::string corrupt = std::format(
-            "track {}: ks-worker's log ring is corrupt; it won't be read again", load.track_id);
-        worker_line(ipc::LogLevel::Error, steady_now_ns(), corrupt);
-        error(corrupt);
-        return;
+    if (worker.log_reader->corrupt()) {
+        write(ipc::LogLevel::Error, steady_now_ns(),
+              std::format("{}{}", prefix, kCorruptWorkerLog));
+        return true;
     }
-    if (const std::uint64_t dropped = load.log_reader->take_dropped(); dropped > 0) {
-        worker_line(ipc::LogLevel::Warning, steady_now_ns(),
-                    std::format("{}{} {} dropped because its log ring was full", prefix, dropped,
-                                dropped == 1 ? "line was" : "lines were"));
+    if (const std::uint64_t dropped = worker.log_reader->take_dropped(); dropped > 0) {
+        write(ipc::LogLevel::Warning, steady_now_ns(),
+              std::format("{}{} {} dropped because its log ring was full", prefix, dropped,
+                          dropped == 1 ? "line was" : "lines were"));
     }
+    return false;
+}
+
+void Supervisor::close_worker_log(WorkerProcess& worker) noexcept {
+    worker.log_reader.reset();
+    worker.log_region.reset();
+    worker.log_segment.reset();
 }
 
 void Supervisor::worker_line(ipc::LogLevel level, std::uint64_t time, std::string_view text) {
@@ -3989,28 +4208,375 @@ void Supervisor::stop_workers(Clock::time_point deadline) {
     for (const std::unique_ptr<Load>& load : loads_) {
         signal_worker(*load, SIGTERM);
     }
+    stop_library_jobs();
     for (;;) {
         reap_workers();
-        if (running_workers() == 0 || Clock::now() >= deadline) {
+        if (running_workers() + running_library_workers() == 0 || Clock::now() >= deadline) {
             break;
         }
         static_cast<void>(::poll(nullptr, 0, 10));
     }
     for (const std::unique_ptr<Load>& load : loads_) {
-        if (load->worker_pid <= 0) {
-            continue;
+        if (load->worker_pid > 0) {
+            worker_ended(*load, kill_and_reap(*load));
         }
-        ::kill(load->worker_pid, SIGKILL);
-        int status = 0;
-        while (::waitpid(load->worker_pid, &status, 0) == -1 && errno == EINTR) {
+    }
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        if (job->worker_pid > 0) {
+            library_worker_ended(*job, kill_and_reap(*job));
         }
-        worker_ended(*load, status);
     }
 }
 
 std::size_t Supervisor::running_workers() const {
     return static_cast<std::size_t>(std::ranges::count_if(
         loads_, [](const std::unique_ptr<Load>& load) { return load->worker_pid > 0; }));
+}
+
+std::size_t Supervisor::running_library_workers() const {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(library_.started, [](const std::unique_ptr<LibraryJob>& job) {
+            return job->worker_pid > 0;
+        }));
+}
+
+// ---- Library jobs (specs/library-jobs/spec.md) ---------------------------------------
+
+void Supervisor::read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds) {
+    const auto refuse = [&](ipc::ErrorCode code, std::string why) {
+        send_to_client(client, error_message(id, code, std::move(why)));
+    };
+    if (stopping()) {
+        refuse(ipc::ErrorCode::NotSupported, "stopping");
+        return;
+    }
+    // decode() checked the count; the connection delivers what it says.
+    if (fds.size() != 1 || !is_read_only(fds.front().get())) {
+        refuse(ipc::ErrorCode::Refused, "the file isn't open for reading only");
+        return;
+    }
+    if (unanswered_library_jobs(client.id) >= ipc::kMaxClientLibraryJobs) {
+        refuse(ipc::ErrorCode::Unavailable,
+               std::format("{} files are waiting for this client already",
+                           ipc::kMaxClientLibraryJobs));
+        return;
+    }
+    if (unanswered_library_jobs() >= kMaxLibraryJobs) {
+        refuse(ipc::ErrorCode::Unavailable,
+               std::format("{} files are waiting already", kMaxLibraryJobs));
+        return;
+    }
+    auto job = std::make_unique<LibraryJob>();
+    job->number = library_.next_number++;
+    job->client = client.id;
+    job->client_name = client.name;
+    job->client_request = id;
+    job->file = std::move(fds.front());
+    library_.queue.push_back(std::move(job));
+}
+
+void Supervisor::run_library_jobs() {
+    time_library_jobs();
+    if (!library_.queue.empty()) {
+        const std::size_t limit = library_limit();
+        std::size_t running = running_library_workers();
+        while (running < limit && !library_.queue.empty()) {
+            std::unique_ptr<LibraryJob> job = std::move(library_.queue.front());
+            library_.queue.pop_front();
+            if (start_library_job(*job)) {
+                library_.started.push_back(std::move(job));
+                ++running;
+            }
+        }
+    }
+    std::erase_if(library_.started,
+                  [](const std::unique_ptr<LibraryJob>& job) { return job->worker_pid == 0; });
+    summarize_library_jobs();
+}
+
+void Supervisor::time_library_jobs() {
+    const Clock::duration passed = library_.clock.pass(Clock::now());
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        job->ran += passed;
+        // A worker that has answered, or whose client has gone, and doesn't
+        // exit holds its place in the pool no longer than any other.
+        if (job->worker_pid > 0 && !job->killed && job->ran >= library_job_timeout()) {
+            kill_library_job(
+                *job, std::format("ks-worker didn't finish within {} s",
+                                  std::chrono::duration<double>(library_job_timeout()).count()));
+        }
+    }
+}
+
+std::size_t Supervisor::library_limit() const {
+    EngineActivity activity = EngineActivity::Idle;
+    if (stopping()) {
+        activity = EngineActivity::Stopping;
+    } else if (restarting_) {
+        activity = EngineActivity::Restarting;
+    } else if (any_deck_playing()) {
+        activity = EngineActivity::Playing;
+    }
+    return library_worker_limit(activity, library_.pool);
+}
+
+bool Supervisor::start_library_job(LibraryJob& job) {
+    job.path = path_of(job.file.get());
+    open_worker_log();
+    if (const std::expected<void, std::string> started = start_worker(job, true); !started) {
+        fail_library_job(job, ipc::ErrorCode::Unavailable,
+                         "can't start ks-worker: " + started.error());
+        return false;
+    }
+    // The Pong says whether the worker got as far as the file
+    // (library_worker_ended()).
+    send_to_library_worker(
+        job, ipc::Message{.request_id = kLibraryPingRequest, .body = ipc::msg::Ping{}});
+    const std::array<int, 1> fds{job.file.get()};
+    send_to_library_worker(
+        job, ipc::Message{.request_id = kReadRequest, .body = ipc::msg::ReadFile{}}, fds);
+    // The worker, or its connection's queue, has a copy of its own now.
+    job.file.reset();
+    return true;
+}
+
+std::vector<LibraryJob*> Supervisor::poll_library_workers(std::vector<pollfd>& polled) const {
+    std::vector<LibraryJob*> jobs;
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        if (job->worker) {
+            const int events = job->worker->has_queued() ? POLLIN | POLLOUT : POLLIN;
+            polled.push_back(
+                {.fd = job->worker->socket(), .events = static_cast<short>(events), .revents = 0});
+            jobs.push_back(job.get());
+        }
+    }
+    return jobs;
+}
+
+void Supervisor::handle_library_workers(std::span<LibraryJob* const> jobs,
+                                        std::span<const pollfd> polled) {
+    for (std::size_t i = 0; i < jobs.size() && i < polled.size(); ++i) {
+        if (polled[i].revents != 0) {
+            handle_library_worker(*jobs[i], polled[i].revents);
+        }
+    }
+}
+
+void Supervisor::handle_library_worker(LibraryJob& job, short events) {
+    if ((events & POLLOUT) != 0 && job.worker) {
+        flush_library_worker(job);
+    }
+    while (job.worker) {
+        std::expected<std::optional<ipc::ReceivedFrame>, ipc::ConnectionFailure> received =
+            job.worker->receive();
+        if (!received) {
+            if (received.error().error == ipc::ConnectionError::BadFrame) {
+                kill_library_job(job, "ks-worker sent a bad frame");
+            }
+            // Otherwise it has exited, or is about to: reaping it does the
+            // rest.
+            job.worker.reset();
+            return;
+        }
+        const std::optional<ipc::ReceivedFrame>& frame = *received;
+        if (!frame) {
+            return;
+        }
+        const std::expected<ipc::Message, ipc::MessageError> message = ipc::decode(frame->frame);
+        if (!message) {
+            kill_library_job(job, "ks-worker sent a message that doesn't decode");
+            return;
+        }
+        handle_library_message(job, *message);
+    }
+}
+
+void Supervisor::handle_library_message(LibraryJob& job, const ipc::Message& message) {
+    const std::uint32_t id = message.request_id;
+    if (std::holds_alternative<ipc::msg::Pong>(message.body)) {
+        job.ponged = job.ponged || id == kLibraryPingRequest;
+    } else if (std::holds_alternative<ipc::msg::Ping>(message.body)) {
+        send_to_library_worker(job, ipc::Message{.request_id = id, .body = ipc::msg::Pong{}});
+    } else if (const auto* const read = std::get_if<ipc::msg::FileRead>(&message.body);
+               read != nullptr && id == kReadRequest) {
+        answer_library_job(job, *read);
+    } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
+        // The worker's own refusal is the client's to report.
+        if (id == kReadRequest && (error->code == ipc::ErrorCode::Refused ||
+                                   error->code == ipc::ErrorCode::Unavailable)) {
+            answer_library_job(job, *error);
+        } else {
+            kill_library_job(job, "ks-worker sent an unexpected error: " + error->text);
+        }
+    } else {
+        send_to_library_worker(job, error_message(id, ipc::ErrorCode::NotSupported, "not now"));
+    }
+}
+
+void Supervisor::send_to_library_worker(LibraryJob& job, const ipc::Message& message,
+                                        std::span<const int> fds) {
+    if (!job.worker) {
+        return;
+    }
+    const std::expected<ipc::Frame, ipc::MessageError> frame = ipc::encode(message);
+    if (!frame || !job.worker->send(*frame, fds)) {
+        // It can't be given its job, or doesn't read: SIGTERM ends it, and
+        // reaping it answers the client.
+        job.worker.reset();
+        signal_worker(job, SIGTERM);
+        return;
+    }
+    flush_library_worker(job);
+}
+
+void Supervisor::flush_library_worker(LibraryJob& job) {
+    if (const std::expected<void, std::error_code> flushed = job.worker->flush(); !flushed) {
+        // The worker has exited, or is about to. What it sent before that is
+        // still there to be read, so the connection stays open:
+        // handle_library_worker() reads it to its end.
+    }
+}
+
+void Supervisor::library_worker_ended(LibraryJob& job, int status) {
+    job.worker_pid = 0;
+    drain_library_log(job);
+    close_worker_log(job);
+    // Its last messages, as for a load's worker (worker_ended()).
+    if (job.worker) {
+        handle_library_worker(job, POLLIN);
+    }
+    job.worker.reset();
+    if (job.answered) {
+        return;
+    }
+    const std::string how = how_it_ended(status);
+    // Without an answer, it exits with status 0 only when it's told to stop, as
+    // when the user logs out, or loses its connection.
+    const bool told_to_stop = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (told_to_stop) {
+        fail_library_job(job, ipc::ErrorCode::Unavailable,
+                         "ks-worker was stopped before it had read the file");
+    } else if (job.ponged) {
+        fail_library_job(job, ipc::ErrorCode::Refused,
+                         std::format("ks-worker {} while it read the file", how));
+    } else {
+        // It never got as far as the file, which may be fine.
+        fail_library_job(job, ipc::ErrorCode::Unavailable,
+                         std::format("ks-worker {} before it read the file", how));
+    }
+}
+
+template <typename Body>
+void Supervisor::answer_library_job(LibraryJob& job, Body body) {
+    job.worker.reset();
+    if (job.answered) {
+        return;
+    }
+    job.answered = true;
+    if constexpr (std::is_same_v<Body, ipc::msg::FileRead>) {
+        ++library_.read;
+    } else if (body.code == ipc::ErrorCode::Refused) {
+        ++library_.refused;
+    } else if (body.code == ipc::ErrorCode::Unavailable) {
+        ++library_.unavailable;
+    }
+    if (Client* const client = find_client(job.client)) {
+        send_to_client(*client,
+                       ipc::Message{.request_id = job.client_request, .body = std::move(body)});
+    }
+}
+
+void Supervisor::fail_library_job(LibraryJob& job, ipc::ErrorCode code, const std::string& why) {
+    if (job.answered) {
+        return;
+    }
+    if (may_log(job)) {
+        warning(std::format("library job {} for client '{}' failed: {}{}", job.number,
+                            job.client_name, why,
+                            job.path.empty() ? std::string{} : std::format(" ({})", job.path)));
+    }
+    answer_library_job(job,
+                       ipc::msg::Error{.code = code, .text = clipped(why, ipc::kMaxErrorTextSize)});
+}
+
+void Supervisor::kill_library_job(LibraryJob& job, const std::string& why) {
+    fail_library_job(job, ipc::ErrorCode::Refused, why);
+    job.killed = true;
+    job.worker.reset();
+    signal_worker(job, SIGKILL);
+}
+
+void Supervisor::stop_library_jobs() {
+    const ipc::msg::Error stopping{.code = ipc::ErrorCode::NotSupported, .text = "stopping"};
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        answer_library_job(*job, stopping);
+        signal_worker(*job, SIGTERM);
+    }
+    // Moved out first: answering can drop a client, which drops its jobs.
+    for (const std::unique_ptr<LibraryJob>& job : std::exchange(library_.queue, {})) {
+        answer_library_job(*job, stopping);
+    }
+    summarize_library_jobs();
+}
+
+void Supervisor::drop_library_jobs(std::uint64_t client) {
+    std::erase_if(library_.queue, [client](const std::unique_ptr<LibraryJob>& job) {
+        return job->client == client;
+    });
+    for (const std::unique_ptr<LibraryJob>& job : library_.started) {
+        if (job->client == client && !job->answered) {
+            job->answered = true;
+            signal_worker(*job, SIGTERM);
+        }
+    }
+}
+
+std::size_t Supervisor::unanswered_library_jobs(std::optional<std::uint64_t> client) const {
+    const auto counts = [client](const std::unique_ptr<LibraryJob>& job) {
+        return !job->answered && (!client || job->client == *client);
+    };
+    return static_cast<std::size_t>(std::ranges::count_if(library_.queue, counts) +
+                                    std::ranges::count_if(library_.started, counts));
+}
+
+void Supervisor::summarize_library_jobs() {
+    if (library_.read + library_.refused + library_.unavailable == 0 ||
+        unanswered_library_jobs() > 0) {
+        return;
+    }
+    info(std::format("library jobs: {} read, {} refused, {} unavailable", library_.read,
+                     library_.refused, library_.unavailable));
+    library_.read = 0;
+    library_.refused = 0;
+    library_.unavailable = 0;
+}
+
+void Supervisor::drain_library_log(LibraryJob& job) {
+    const std::string prefix = std::format("library job {}: ", job.number);
+    const bool corrupt = drain_log_ring(
+        job, prefix, [&](ipc::LogLevel level, std::uint64_t time, std::string_view text) {
+            // Only what went wrong (requirement 14).
+            if (level != ipc::LogLevel::Info && may_log(job)) {
+                worker_line(level, time, text);
+            }
+        });
+    if (corrupt && may_log(job)) {
+        error(prefix + std::string{kCorruptWorkerLog});
+    }
+}
+
+bool Supervisor::may_log(LibraryJob& job) {
+    switch (library_.log_limit.ask(job.logged)) {
+    case JobLogLimit::Answer::Log:
+        return true;
+    case JobLogLimit::Answer::LastWords:
+        warning(std::format("{} library jobs have had lines in the logs; later ones have none",
+                            kMaxLoggedLibraryJobs));
+        break;
+    case JobLogLimit::Answer::Drop:
+        break;
+    }
+    return false;
 }
 
 std::uint64_t Supervisor::in_use() const {
