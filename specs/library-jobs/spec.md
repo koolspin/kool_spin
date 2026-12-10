@@ -39,8 +39,8 @@ Connect the read job of step 3a to its client. `ks-library` opens a file and pas
    | Answer | Meaning | When |
    |---|---|---|
    | `FileRead` | The result | The worker sent one that `decode()` accepts |
-   | `Error` `Refused` | This file can't be read: asking again won't help until the file changes | The worker refused it, crashed, sent something invalid, or ran out of time |
-   | `Error` `Unavailable` | Nothing is known about the file: ask again later | The caps, a worker that couldn't start, or the drive failing (requirement 12) |
+   | `Error` `Refused` | This file can't be read: asking again won't help until the file changes | The worker refused it, crashed on it, sent something invalid, or ran out of time |
+   | `Error` `Unavailable` | Nothing is known about the file: ask again later | The caps, a worker that couldn't start or was told to stop (requirement 9), or the drive failing (requirement 12) |
    | `Error` `NotSupported` | `kool_spin` is stopping | Requirement 10 |
 
    Step 4 flags a file on `Refused`, and on nothing else.
@@ -64,7 +64,7 @@ Connect the read job of step 3a to its client. `ks-library` opens a file and pas
    - **`FileRead`:** passed to the client, with the client's request ID.
    - **`Error` `Refused` or `Unavailable`:** passed to the client, with its code and text.
    - **Anything invalid** (a bad frame, a message that doesn't decode, or any other `Error`): the answer is `Error` `Refused`, and the worker is killed with `SIGKILL`. A `Pong` is expected, a `Ping` is answered, and any other valid message is answered `NotSupported`, as for a load's worker.
-   - **The worker ends without an answer:** the supervisor first reads what is unread on its connection, as for a load. If there's still no answer, then: if its `Pong` had arrived, it had started properly and the file brought it down, so the answer is `Error` `Refused`, saying how it ended; if not, it never got as far as the file, so the answer is `Error` `Unavailable`. Without that difference, a `ks-worker` that can't run at all (a broken install) would flag every file in the library.
+   - **The worker ends without an answer:** the supervisor first reads what is unread on its connection, as for a load. If there's still no answer, then: if its `Pong` had arrived, it had started properly and the file brought it down, so the answer is `Error` `Refused`, saying how it ended; if not, it never got as far as the file, so the answer is `Error` `Unavailable`. Without that difference, a `ks-worker` that can't run at all (a broken install) would flag every file in the library. A worker that exits with status 0 is `Unavailable` too, `Pong` or not: it does that without an answer only when it's told to stop, or loses its connection. Otherwise, logging out during a scan, when the system may stop the workers just before the supervisor, would flag good files.
    - **Too long:** a job that has run for `kLibraryJobTimeout` (5 minutes) is answered `Error` `Refused`, saying so, and its worker is killed with `SIGKILL`. A worker hung inside a parser doesn't see `SIGTERM`.
 
    The time a job has run is counted by the supervisor's loop: each pass adds the time since the last one, and at most 1 s. So a laptop that sleeps during a scan, where macOS's clock runs on, doesn't time out its jobs when it wakes. `--library-job-timeout <ms>`, from 1 to 3,600,000, replaces the 5 minutes, for tests.
@@ -134,6 +134,7 @@ The supervisor (`supervisor_test.cpp`):
 - [ ] `[auto]` **While a deck plays:** with `--library-workers 3`, a real track playing, and 4 held jobs, 1 runs. When the deck is paused, 3 do. When it plays again, those 3 carry on, and as they're let go one by one, the 4th starts only once none is left. (test: "Library jobs: one while a deck plays")
 - [ ] `[auto]` **Loads don't wait:** with the pool full of held jobs, and more queued, four files load on the four decks, and play. (test: "Library jobs: deck loads never wait")
 - [ ] `[auto]` **A crash:** a worker that kills itself with `SIGSEGV` after its `Pong` gets its client `Refused`, with the signal in the text; one that dies before its `Pong`, `Unavailable`. The jobs queued behind them are read, a playing deck's heartbeat and position keep advancing, and `kool_spin.log` has `library job <n>` and `ks-worker was killed by signal 11`, with the file's path. An executable that exits at once, given as `--worker`, gets every job `Unavailable`. (test: "Library jobs: a worker that crashes")
+- [ ] `[auto]` **Told to stop:** a worker with a held job, sent `SIGTERM` by the test, exits with status 0, and its client gets `Unavailable`. (test: "Library jobs: a worker that is told to stop")
 - [ ] `[auto]` **An answer just before the worker exits:** on Linux, with `kool_spin` stopped by `SIGSTOP` until a worker has answered and exited, and then continued, the client gets the `FileRead`. (test: "Library jobs: an answer just before the worker exits")
 - [ ] `[auto]` **Invalid messages:** a worker that sends a bad frame, and one that sends a `FileRead` with a rate of 0, get their clients `Refused`, and are gone. (test: "Library jobs: a worker that sends nonsense")
 - [ ] `[auto]` **A hang:** with `--library-workers 1` and `--library-job-timeout 3000`, which leaves a busy machine time for the job behind it, a hung worker that ignores `SIGTERM` is killed, its client gets `Refused`, and the job behind it is read. (test: "Library jobs: a worker that hangs")

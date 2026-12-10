@@ -443,6 +443,21 @@ TEST_CASE("Library jobs: an answer just before the worker exits", "[supervisor][
 }
 #endif
 
+TEST_CASE("Library jobs: a worker that is told to stop", "[supervisor][library-jobs]") {
+    const Session session{kFakeLibraryWorkerPath};
+    TrackClient client = join(session, "stopped");
+    const FakeJob job = held_jobs(session.dir(), "job", 1).front();
+    const std::uint32_t id = send_read(client, job.file);
+    REQUIRE(job.starts());
+
+    // As the system does to every process when the user logs out. The worker
+    // has answered the Ping by the time it takes the signal, and exits with
+    // status 0.
+    REQUIRE(::kill(job.worker().value_or(0), SIGTERM) == 0);
+    CHECK(next_outcome(client, id).starts_with("unavailable: "));
+    CHECK(gone(job.worker()));
+}
+
 TEST_CASE("Library jobs: a worker that sends nonsense", "[supervisor][library-jobs]") {
     const Session session{kFakeLibraryWorkerPath};
     TrackClient client = join(session, "nonsense");
@@ -493,6 +508,10 @@ TEST_CASE("Library jobs: time asleep doesn't count", "[supervisor][library-jobs]
 TEST_CASE("Library jobs: a client that leaves", "[supervisor][library-jobs]") {
     Session session{kFakeLibraryWorkerPath, {"--library-workers", "2"}};
     TrackClient stays = join(session, "stays");
+    // The first worker opens ks-worker.log, which stays open: before the
+    // baseline.
+    const FakeJob first = make_job(session.dir(), "first", {.end = "read first"});
+    REQUIRE(next_outcome(stays, send_read(stays, first.file)) == "read: first");
     const std::optional<std::size_t> before =
         ks::engine_restart::test::steady_descriptors(session.process().pid());
 
