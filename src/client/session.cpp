@@ -642,6 +642,20 @@ Result<ipc::msg::DecodeEnded> Session::next_decode_ended(Milliseconds timeout) {
     return impl_->next_decode_ended(deadline);
 }
 
+// A stub until specs/library-jobs/spec.md's tests are approved.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
+Result<std::uint32_t> Session::start_read(int file) {
+    static_cast<void>(file);
+    return std::unexpected{make_error(ErrorKind::Protocol, "start_read() isn't written yet")};
+}
+
+// A stub until specs/library-jobs/spec.md's tests are approved.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
+Result<ReadAnswer> Session::next_read(Milliseconds timeout) {
+    static_cast<void>(timeout);
+    return std::unexpected{make_error(ErrorKind::Protocol, "next_read() isn't written yet")};
+}
+
 bool Session::connected() const noexcept {
     return impl_ && impl_->connection.has_value();
 }

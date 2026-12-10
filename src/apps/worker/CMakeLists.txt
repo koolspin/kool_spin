@@ -5,6 +5,7 @@
 # The library holds everything except argument handling, so tests can use it.
 add_library(ks_worker_app STATIC
     options.cpp
+    read.cpp
     run.cpp)
 add_library(ks::worker_app ALIAS ks_worker_app)
 
@@ -13,6 +14,7 @@ target_sources(ks_worker_app PUBLIC
     BASE_DIRS include
     FILES
         include/ks/worker_app/options.h
+        include/ks/worker_app/read.h
         include/ks/worker_app/run.h)
 
 target_link_libraries(ks_worker_app

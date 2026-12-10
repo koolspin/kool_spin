@@ -28,6 +28,10 @@ inline constexpr int kExitEngineFailed = 3;
 inline constexpr std::uint64_t kMinTrackMemoryMib = 1;
 inline constexpr std::uint64_t kMaxTrackMemoryMib = 1'048'576;
 
+/// The most library workers --library-workers takes
+/// (specs/library-jobs/spec.md requirement 5).
+inline constexpr std::uint32_t kMaxLibraryWorkers = 16;
+
 /// kool_spin's command line, parsed. Options not given are empty.
 struct Options {
     std::optional<std::filesystem::path> runtime_dir;
@@ -71,6 +75,13 @@ struct Options {
     /// place of systemd-inhibit or caffeinate, with the same arguments
     /// (specs/health-checks/spec.md requirement 23).
     std::optional<std::filesystem::path> inhibit_command;
+    /// `--library-workers <n>`: the most library workers that run at once
+    /// while no deck plays, 1 to kMaxLibraryWorkers (specs/library-jobs/spec.md
+    /// requirement 5).
+    std::optional<std::uint32_t> library_workers;
+    /// `--library-job-timeout <ms>`: replaces kLibraryJobTimeout, for tests
+    /// (requirement 9). 1 to 3,600,000.
+    std::optional<std::uint64_t> library_job_timeout_ms;
     /// Everything after "--", for ks-engine, unchecked.
     std::vector<std::string> engine_args;
     bool help = false;

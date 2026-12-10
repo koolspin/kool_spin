@@ -108,7 +108,7 @@ Connect the read job of step 3a to its client. `ks-library` opens a file and pas
       artist: Artist
     ```
 
-    The path is as given on the command line. The tags come in `TagField`'s order, named `title`, `artist`, `album`, `album artist`, `genre`, `comment`, `composer`, `remixer`, `label`, `grouping`, `year`, `track number`, `bpm`, and `key`, without those that are empty. Control characters are printed as `\xNN`, as in its error lines, so every value is one line.
+    The path is as given on the command line. A file with one channel has `1 channel`. The length is in minutes, seconds, and milliseconds, rounded to the nearest millisecond; minutes go past 59. The tags come in `TagField`'s order, named `title`, `artist`, `album`, `album artist`, `genre`, `comment`, `composer`, `remixer`, `label`, `grouping`, `year`, `track number`, `bpm`, and `key`, without those that are empty. Control characters are printed as `\xNN`, as in its error lines, so every value is one line.
 20. **Failures:** a file that can't be opened, isn't a regular file, or gets an `Error` has one line on standard error, `ks-library: <path>: <why>`, and the others are still read. The exit status is 0 if every file was read, and 1 otherwise. If `kool_spin` can't be reached, or the connection is lost, one line says so, and the status is 1.
 21. **A `kool_spin` that stops answering:** jobs can wait in the queue for as long as it takes, so `ks-library` has no limit of its own. Instead, whenever 10 s pass without an answer, it sends a `Ping`, and fails if no `Pong` comes within 5 s.
 
@@ -136,7 +136,7 @@ The supervisor (`supervisor_test.cpp`):
 - [ ] `[auto]` **A crash:** a worker that kills itself with `SIGSEGV` after its `Pong` gets its client `Refused`, with the signal in the text; one that dies before its `Pong`, `Unavailable`. The jobs queued behind them are read, a playing deck's heartbeat and position keep advancing, and `kool_spin.log` has `library job <n>` and `ks-worker was killed by signal 11`, with the file's path. An executable that exits at once, given as `--worker`, gets every job `Unavailable`. (test: "Library jobs: a worker that crashes")
 - [ ] `[auto]` **An answer just before the worker exits:** on Linux, with `kool_spin` stopped by `SIGSTOP` until a worker has answered and exited, and then continued, the client gets the `FileRead`. (test: "Library jobs: an answer just before the worker exits")
 - [ ] `[auto]` **Invalid messages:** a worker that sends a bad frame, and one that sends a `FileRead` with a rate of 0, get their clients `Refused`, and are gone. (test: "Library jobs: a worker that sends nonsense")
-- [ ] `[auto]` **A hang:** with `--library-workers 1` and `--library-job-timeout 1000`, a hung worker that ignores `SIGTERM` is killed, its client gets `Refused`, and the job behind it is read. (test: "Library jobs: a worker that hangs")
+- [ ] `[auto]` **A hang:** with `--library-workers 1` and `--library-job-timeout 3000`, which leaves a busy machine time for the job behind it, a hung worker that ignores `SIGTERM` is killed, its client gets `Refused`, and the job behind it is read. (test: "Library jobs: a worker that hangs")
 - [ ] `[auto]` **Sleeping isn't hanging:** with `--library-job-timeout 5000` and one held job, `kool_spin` is stopped with `SIGSTOP` for 6 s and continued, and the job is then let go: it's answered with `FileRead`. (test: "Library jobs: time asleep doesn't count")
 - [ ] `[auto]` **A client that leaves:** a client with 2 held jobs running and 5 queued closes its connection: the 2 workers end, none of the 5 ever starts, and another client's job is read. `kool_spin`'s descriptor count returns to what it was. (test: "Library jobs: a client that leaves")
 - [ ] `[auto]` **Stopping:** with jobs running and queued, one of them hung and ignoring `SIGTERM`, a `Stop` gets every `ReadFile` `NotSupported`, then `Done`; `kool_spin` exits with status 0 within 3 s, and every worker is gone. (test: "Library jobs: stopping")
@@ -154,7 +154,7 @@ The client library (`session_test.cpp`):
 
 `ks-library read` (`read_test.cpp`):
 
-- [ ] `[auto]` **Reading:** for a tagged copy of each fixture of `specs/read-job/spec.md`, in one command, standard output is exactly what requirement 19 says, in the order given, with status 0; a tag with a newline prints `\x0A`. On Linux, a file whose name isn't valid UTF-8 is read. No library folder is created. (test: "ks-library read: tags, facts, and hash")
+- [ ] `[auto]` **Reading:** for a tagged copy of each fixture of `specs/read-job/spec.md`, in one command, standard output is exactly what requirement 19 says, in the order given, with status 0; a tag with a newline prints `\x0A`. On Linux, a file whose name isn't valid UTF-8 is read. No library folder is created. (test: "ks-library read: tags facts and hash")
 - [ ] `[auto]` **Many files:** 100 files are read in one command, more than may be asked for at once, and printed in order. (test: "ks-library read: many files")
 - [ ] `[auto]` **Failures:** between two good files, a missing file, a directory, a FIFO, and a text file each have their line on standard error, the good ones are printed, and the status is 1. With no `kool_spin`, and with one killed while a job is held, it says so, with status 1. With `kool_spin` stopped by `SIGSTOP`, it fails within 20 s. (test: "ks-library read: failures")
 - [ ] `[auto]` **Usage:** each usage error of requirement 17 exits with status 2, a line starting `ks-library: `, and nothing on standard output. (test: "ks-library read: usage")
@@ -162,7 +162,7 @@ The client library (`session_test.cpp`):
 
 Everywhere:
 
-- [ ] `[auto]` **The earlier steps' tests** all pass, unchanged.
+- [ ] `[auto]` **The earlier steps' tests** all pass, unchanged, except that `ks_library_args_fuzz` also accepts the new command.
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
 - [ ] `[manual]` **Real music,** on Linux and macOS: `ks-library read` on a folder of the maintainer's own files, in each format they have, shows the tags their tagger shows. After some are retagged, renamed, and moved, their hashes are the same.
 - [ ] `[manual]` **While playing,** on the Inpulse 500: `ks-library read` on several hundred files while a deck plays causes no audible fault, and `late_blocks` in `ks-play status` doesn't rise.

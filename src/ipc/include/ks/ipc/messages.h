@@ -142,6 +142,11 @@ inline constexpr std::size_t kMaxErrorTextSize = 1024;
 /// one byte.
 inline constexpr std::size_t kMaxClientNameSize = 64;
 
+/// The most ReadFiles a client may have waiting for their answers: the
+/// supervisor answers one more with Error Unavailable
+/// (specs/library-jobs/spec.md requirement 1).
+inline constexpr std::size_t kMaxClientLibraryJobs = 16;
+
 /// The longest length a FileRead reports, in frames (specs/read-job/spec.md
 /// requirement 4).
 inline constexpr std::uint64_t kMaxReadFrames = std::uint64_t{1} << 40U;
@@ -417,9 +422,10 @@ struct KeepAwake {
 };
 
 /// Asks for a library job: read a file's tags and hash its audio. Its one
-/// descriptor is the file, open for reading. The supervisor sends it to a
-/// worker started with --library (and, from specs/read-job/spec.md's step
-/// 3b, a client sends it to the supervisor).
+/// descriptor is the file, open for reading only. A client sends it to the
+/// supervisor, which answers with a FileRead or an Error once the job has
+/// ended (specs/library-jobs/spec.md requirements 1 and 3), and the supervisor
+/// sends it to a worker started with --library.
 struct ReadFile {
     friend bool operator==(const ReadFile&, const ReadFile&) = default;
 };
