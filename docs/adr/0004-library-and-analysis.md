@@ -198,6 +198,12 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
    - the worker job that reads tags and hashes audio, with the tag reader and the new messages fuzzed.
 
    Interactive.
+
+   Then, before step 4 stores any hash, **the hash on real files** (amended in step 3b, whose manual check found a retagged MP3 whose hash changed):
+   - a tool that hashes every file in a copy of the maintainer's library, retags each with TagLib, hashes it again, and lists each file whose hash changed, with the cause;
+   - for each cause it finds, a test with a file of that shape, built from the fixtures, and the read-job spec amended to say what the hash does.
+
+   Interactive. Changing the hash now costs nothing; once step 4 stores hashes, it means reading every library again.
 4. **Scanner:** the fast path, new, changed, moved, and missing files, batches, and flags. Built by a loop. Closes:
    - a rescan of 10,000 unchanged tracks in seconds;
    - a worker crash flags its file while the scan continues.
