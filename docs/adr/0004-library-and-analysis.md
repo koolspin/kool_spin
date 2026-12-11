@@ -83,7 +83,7 @@ Constraints:
 
 - **A track is its audio, not its file.**
   - The worker reads the file's compressed audio packets through FFmpeg, without decoding them, and hashes them in order with xxHash (XXH3, 128 bits).
-  - Tags, cover art, and container headers aren't part of the hash. So a moved, renamed, or retagged file is the same track, and keeps its analysis and cue points.
+  - Tags, cover art, and container headers aren't part of the hash, nor are ID3v1 and APEv2 tags at the end of the file, which FFmpeg would otherwise put in the last packet (amended in step 3b). So a moved, renamed, or retagged file is the same track, and keeps its analysis and cue points.
   - A re-encoded file, or one whose audio was edited, is a new track and is analyzed again.
 - **Files and tracks are separate.**
   - A file is a path, its tags, and its status. A track is an audio hash and its analysis.

@@ -23,7 +23,7 @@ namespace ks::decode {
 /// What the hash covers. Raise it with any change to what is hashed,
 /// including a new FFmpeg that changes the packets for a file: every track's
 /// identity changes with it (requirement 3).
-inline constexpr std::uint32_t kAudioHashVersion = 1;
+inline constexpr std::uint32_t kAudioHashVersion = 2;
 
 /// An XXH3-128 hash, as xxHash's XXH128_hash_t gives its halves.
 struct AudioHash {
@@ -69,9 +69,10 @@ using IdentityFailure = std::variant<Refusal, ReadError>;
 
 /// Opens the file and finds its best audio stream as Decoder::open() does,
 /// then hashes every packet of that stream as FFmpeg's demuxer returns it,
-/// without decoding (requirements 2 to 5). Calls `stopping()` at least every
-/// 1,000 packets and every 10 ms of reading, and gives a ReadError when it
-/// returns true.
+/// without decoding (requirements 2 to 5). FFmpeg reads the file as if it
+/// ended before an ID3v1 or APEv2 tag at its end, which isn't audio. Calls
+/// `stopping()` before reading anything, then at least every 1,000 packets
+/// and every 10 ms of reading, and gives a ReadError when it returns true.
 [[nodiscard]] std::expected<AudioIdentity, IdentityFailure>
 read_identity(std::unique_ptr<Source> source, const std::function<bool()>& stopping);
 
