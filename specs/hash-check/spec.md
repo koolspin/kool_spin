@@ -161,3 +161,16 @@ None. The maintainer approved these on 2026-12-11, with the spec:
 5. **The decisions ship in this step's pull request** (requirement 20), with the tool, so that the tool, its findings, and the tests for them are reviewed together. The `[manual]` runs come before the pull request.
 
 Amended by the maintainer on 2026-12-11, with the acceptance tests, from what FFmpeg does with the fixtures (requirements 11, 12, and 13, and the criteria "Clean fixtures hold", "Shapes are found", "Compare finds a change", "Not audio and failures", "Stopping cleans up", and "Where packets differ"): `junk-before-audio` is for MP3s only, and leaves out the Xing or Info frame that FFmpeg reads but doesn't return, since every LAME MP3 has one and every FLAC has its headers there; `bytes-after-last-frame` includes a last packet without a frame header, since FFmpeg returns bytes after the last frame as a packet of their own; the MP3 fixture has an ID3v2 tag; the order of `<where>`, and `none`; the names of refusal reasons; and the tests' wording.
+
+## Results
+
+The maintainer's runs on macOS, 2026-12-11 (requirement 20):
+
+- **`retag`** on the whole music library: `files: 3077`, `audio: 3077`, `not audio: 0 (none)`, `failed: 0`, `formats: mp3/mp3 3077`, `changed: 0 (none)`, `shapes: bytes-after-last-frame 4/0, cut-last-frame 3024/0, id3v1 3077/0, id3v2 3077/0, lyrics3 2/0`.
+- **`compare`** of the library against a copy retagged in the maintainer's metadata editor: `files: 3077`, `audio: 3075`, `failed: 0`, `missing: 2`, `changed: 0 (none)`, with the same shapes. The two missing files were renamed by the editor, because their artist changed, so they had no file at the same path to compare with.
+
+No hash changed, so nothing is amended in `specs/read-job/spec.md`, and `kAudioHashVersion` stays 2. The maintainer's decisions:
+
+1. **The hash doesn't change.** Almost every file (3,024 of 3,077) has a last frame cut short, and every one has an ID3v1 tag: step 3b's fix for that shape covers nearly the whole library.
+2. **Lyrics3 stays out of scope.** Two files have Lyrics3 tags, which are hashed; no retag changed them. A tagger that removed them would change those two files' hashes.
+3. **MP3Gain waits.** No file has MP3Gain's APEv2 item, so whether such a file is the same track is left until a library has some.
