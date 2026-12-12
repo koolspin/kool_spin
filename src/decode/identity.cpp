@@ -273,8 +273,11 @@ std::expected<Packets, ReadError> hash_packets(detail::DecoderState& state,
 
 } // namespace
 
-std::expected<AudioIdentity, IdentityFailure> read_identity(std::unique_ptr<Source> source,
-                                                            const std::function<bool()>& stopping) {
+std::expected<AudioIdentity, IdentityFailure>
+read_identity(std::unique_ptr<Source> source, const std::function<bool()>& stopping,
+              [[maybe_unused]] const PacketObserver& observer) {
+    // Stub (specs/hash-check/spec.md requirement 1): the observer isn't
+    // called yet.
     detail::quiet_ffmpeg();
     // At a fixed address: FFmpeg holds a pointer to its input.
     auto state = std::make_unique<detail::DecoderState>();

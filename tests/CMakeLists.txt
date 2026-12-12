@@ -124,6 +124,14 @@ ks_add_test(ks_library_app_tests
         library_app/run_test.cpp
     LIBRARIES ks::library_app)
 
+ks_add_test(ks_hash_check_app_tests
+    SOURCES
+        hash_check/report_test.cpp
+        hash_check/shapes_test.cpp
+    LIBRARIES ks::decode ks::hash_check_app)
+# The shapes' bytes and the fuzz checks, from the acceptance tests' helpers.
+target_include_directories(ks_hash_check_app_tests PRIVATE acceptance/hash-check)
+
 ks_add_test(ks_engine_app_tests
     SOURCES engine_app/segment_track_test.cpp
             engine_app/keep_awake_test.cpp

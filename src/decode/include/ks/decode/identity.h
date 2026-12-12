@@ -11,10 +11,13 @@
 
 #include <ks/decode/decoder.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <variant>
 
@@ -67,13 +70,29 @@ struct ReadError {
 /// Decoder::open() refuses it (never TooLong), or an error partway.
 using IdentityFailure = std::variant<Refusal, ReadError>;
 
+/// One packet that read_identity() hashed (specs/hash-check/spec.md
+/// requirement 1). Its bytes belong to read_identity(): copy what you keep.
+struct Packet {
+    /// Exactly the bytes that were hashed.
+    std::span<const std::byte> payload;
+    /// Where FFmpeg says it starts in the file, if it knows.
+    std::optional<std::uint64_t> offset;
+    /// Its duration in the stream's time base; 0 if it has none.
+    std::int64_t duration = 0;
+};
+
+/// Called once for each hashed packet, in order.
+using PacketObserver = std::function<void(const Packet&)>;
+
 /// Opens the file and finds its best audio stream as Decoder::open() does,
 /// then hashes every packet of that stream as FFmpeg's demuxer returns it,
 /// without decoding (requirements 2 to 5). FFmpeg reads the file as if it
 /// ended before an ID3v1 or APEv2 tag at its end, which isn't audio. Calls
 /// `stopping()` before reading anything, then at least every 1,000 packets
 /// and every 10 ms of reading, and gives a ReadError when it returns true.
+/// `observer`, if given, sees each hashed packet, and changes nothing else.
 [[nodiscard]] std::expected<AudioIdentity, IdentityFailure>
-read_identity(std::unique_ptr<Source> source, const std::function<bool()>& stopping);
+read_identity(std::unique_ptr<Source> source, const std::function<bool()>& stopping,
+              const PacketObserver& observer = {});
 
 } // namespace ks::decode
