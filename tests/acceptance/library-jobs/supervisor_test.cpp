@@ -357,7 +357,12 @@ TEST_CASE("Library jobs: one while a deck plays", "[supervisor][library-jobs]") 
 }
 
 TEST_CASE("Library jobs: deck loads never wait", "[supervisor][library-jobs]") {
-    const Session session{kFakeLibraryWorkerPath, {"--library-workers", "2"}};
+    // A long hang timeout: on macOS tsan, the engine's heartbeat has stood
+    // still for over 500 ms while a third deck loaded, and the supervisor
+    // killed it. Hang detection has its own tests; this one is about the
+    // queue.
+    const Session session{kFakeLibraryWorkerPath,
+                          {"--library-workers", "2", "--hang-timeout", "10000"}};
     TrackClient library = join(session, "library");
     const std::vector<FakeJob> jobs = held_jobs(session.dir(), "job", 6);
     const std::vector<std::uint32_t> ids = send_reads(library, jobs);
