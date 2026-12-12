@@ -5,6 +5,7 @@
 
 add_library(ks_decode STATIC
     decoder.cpp
+    end_tags.cpp
     identity.cpp)
 add_library(ks::decode ALIAS ks_decode)
 
@@ -13,6 +14,7 @@ target_sources(ks_decode PUBLIC
     BASE_DIRS include
     FILES
         include/ks/decode/decoder.h
+        include/ks/decode/end_tags.h
         include/ks/decode/identity.h)
 
 find_package(FFMPEG REQUIRED)
