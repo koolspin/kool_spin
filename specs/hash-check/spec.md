@@ -1,6 +1,6 @@
 # Feature: The hash on real files
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-11. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, between steps 3 and 4 (ADR 0004 §11, "the hash on real files")
 - **Built by:** interactive
 
@@ -152,8 +152,10 @@ Everywhere:
 
 ## Open questions
 
-1. **`compare` for the maintainer's own tagger and DJ software** (requirement 10, and the second `[manual]` criterion). TagLib's defaults aren't what Apple Music, Mp3tag, Serato, or rekordbox write. Recommended: yes. It's small, and it's the only way to check the software that will actually touch the files.
-2. **Retags on a copy, never in place** (requirement 7). The run then writes about four times the library's size to the temporary folder's disk, one file at a time, so it never needs more free space than four copies of the largest file. `--temp-dir` can point at a faster or bigger disk. Recommended: as written. Retagging a copy of the library by hand would need the library's whole size free at once, and risks being pointed at the originals.
-3. **One file at a time, in the tool's own process** (requirement 14 and "Out of scope"). Recommended: yes, for a first run. It's simpler, a crash names its file, and `--jobs` can follow if the run is too slow.
-4. **Fuzzing `audio_end()`** (requirements 2 and 19). Step 3b added it to the worker without a fuzz target, though it parses outside input, against `CLAUDE.md`'s rule. Recommended: fix that here, since this step moves it to its own function anyway.
-5. **Where the decisions go** (requirement 20): in this step's pull request, with the tool, rather than a pull request of their own. Recommended: as written, so that the tool, its findings, and the tests for them are reviewed together. The `[manual]` runs come before the pull request.
+None. The maintainer approved these on 2026-12-11, with the spec:
+
+1. **`compare` checks the maintainer's own tagger and DJ software** (requirement 10, and the second `[manual]` criterion). TagLib's defaults aren't what Apple Music, Mp3tag, Serato, or rekordbox write, and it's the only way to check the software that will actually touch the files.
+2. **Retags are made on a copy, never in place** (requirement 7). The run writes about four times the library's size to the temporary folder's disk, one file at a time, so it never needs more free space than four copies of the largest file. `--temp-dir` can point at a faster or bigger disk.
+3. **One file at a time, in the tool's own process** (requirement 14 and "Out of scope"), for a first run: simpler, and a crash names its file. `--jobs` can follow if the run is too slow.
+4. **`audio_end()` is fuzzed here** (requirements 2 and 19). Step 3b added it to the worker without a fuzz target, though it parses outside input; this step moves it to its own function anyway.
+5. **The decisions ship in this step's pull request** (requirement 20), with the tool, so that the tool, its findings, and the tests for them are reviewed together. The `[manual]` runs come before the pull request.
