@@ -69,7 +69,7 @@ Find out, before step 4 stores any hash, whether retagging changes the audio has
     ```
     - `<retag>` is the retag's name (requirement 8), or `compare`.
     - `<path>` is the original's path, as found under the folder given.
-    - `<where>` is `count` if the number of packets changed; otherwise the packets whose bytes differ: `first`, `last`, or `middle`, joined by spaces, followed by `(<k> of <n>)`.
+    - `<where>` is `count` if the number of packets changed; otherwise the packets whose sizes or bytes differ: `first`, `last`, and `middle`, those that apply, in that order, joined by spaces, followed by `(<k> of <n>)`, where `k` packets of `n` differ. A single packet is both `first` and `last`. If no packet differs (only the length, rate, or channels did), it's `none (0 of <n>)`.
     - `shapes:` lists the original's shapes (requirement 13); with none, it says `none`.
 
     A file that fails prints `failed <path>: <text>`. A file under `<before>` with no pair prints `missing <path>`. Unchanged files print nothing.
@@ -83,20 +83,20 @@ Find out, before step 4 stores any hash, whether retagging changes the audio has
     changed: <n> (<retag> <n>, ...)
     shapes: <shape> <n>/<n changed>, ...
     ```
-    Lists in parentheses and after `formats:` and `shapes:` are sorted by name, and leave out zeros; an empty list prints `none`. `files` counts every regular file found, and `changed` counts each file once, however many of its retags changed it. For `compare`, it adds `missing: <n>` after `failed:`.
+    A `<reason>` is the `RefusalReason`'s name in lower case, with a hyphen between words, such as `no-audio`. Lists in parentheses and after `formats:` and `shapes:` are sorted by name, and leave out zeros; an empty list prints `none`. `files` counts every regular file found, and `changed` counts each file once, however many of its retags changed it. For `compare`, it adds `missing: <n>` after `failed:`.
 13. **Shapes,** found in the original file's bytes and its packets, and printed by these names:
 
     | Shape | Found when |
     |---|---|
     | `id3v2` | the file begins with an ID3v2 tag |
     | `id3v2-twice` | that tag is followed at once by another |
-    | `junk-before-audio` | bytes lie between the end of the ID3v2 tags at the start (or the file's start) and the first packet's offset (only when FFmpeg gives that offset) |
+    | `junk-before-audio` | an MP3 with bytes between the end of the ID3v2 tags at the start (or the file's start) and its first packet's offset, other than one Xing, Info, or VBRI frame, which FFmpeg reads but doesn't return as a packet (only when FFmpeg gives that offset; other formats have their headers there) |
     | `id3v1` | the last 128 bytes begin `TAG` |
     | `apev2-end` | an APEv2 footer ends where the ID3v1 tag begins, or at the end of the file |
     | `lyrics3` | a Lyrics3v2 tag ends where the ID3v1 tag begins (`LYRICS200`) |
     | `id3v2-end` | an ID3v2 footer (`3DI`) ends where the ID3v1 or APEv2 tag begins, or at the end of the file |
     | `cut-last-frame` | an MP3 whose last packet is shorter than its frame header says |
-    | `bytes-after-last-frame` | an MP3 whose last packet is longer than its frame header says |
+    | `bytes-after-last-frame` | an MP3 whose last packet is longer than its frame header says, or doesn't begin with a frame header: FFmpeg returns bytes after the last frame, such as an ID3v2 tag at the end, as a packet of their own |
     | `mp3gain` | its APEv2 tag has an `MP3GAIN_UNDO` item: MP3Gain changed its frames |
 
     Finding a shape never fails a file. A shape that can't be read for sure, such as an ID3v2 tag whose size runs past the end, isn't reported.
@@ -121,16 +121,16 @@ The packets (`tests/acceptance/hash-check/packets_test.cpp`):
 
 The tool (`tests/acceptance/hash-check/tool_test.cpp`):
 
-- [ ] `[auto]` **Clean fixtures hold:** `retag` on a folder holding every read-job fixture prints no `changed` or `failed` block, a summary with `files:` and `audio:` equal to the number of fixtures, `changed: 0 (none)`, and exits with status 0. Every original's bytes and modification time are unchanged, and `--temp-dir` is empty afterwards. (test: "Hash check: clean fixtures hold")
-- [ ] `[auto]` **Shapes are found:** for a folder of files the test writes, one per shape of requirement 13, each built from the MP3 fixture (and, for `id3v1`, `apev2-end`, and `id3v2`, also from the FLAC fixture), the summary's `shapes:` counts each, and none appears for the clean fixtures. (test: "Hash check: shapes are found")
-- [ ] `[auto]` **Compare finds a change:** with `<before>` holding a 16-bit WAV the test writes, a copy, and a WAV of the same samples with a different `LIST` chunk, and `<after>` holding the first with one sample changed by one in its last packet, the copy unchanged, the `LIST` one with another `LIST` chunk, and no third file: `compare` prints one `changed compare` block, for the first, with `differ: last (1 of <n>)`; one `missing` line; nothing for the others; `missing: 1` in the summary; and status 1. Neither folder's files change. (test: "Hash check: compare finds a change")
-- [ ] `[auto]` **Not audio and failures:** among the fixtures, a text file and a PNG are counted under `not audio` by reason, and don't fail the run; a file without read permission fails with a `failed` line, the files after it are still checked, and the status is 1 (skipped when the test runs as root). A symbolic link to a folder, and a file named `.hidden.mp3`, aren't counted. (test: "Hash check: not audio and failures")
-- [ ] `[auto]` **Stopping cleans up:** `SIGTERM` during a `retag` of a folder holding 200 copies of the WAV fixture stops the tool within 2 s, and leaves `--temp-dir` empty. (test: "Hash check: stopping cleans up")
+- [ ] `[auto]` **Clean fixtures hold:** `retag` on a folder holding every read-job fixture prints no `changed` or `failed` block, a summary with `files:` and `audio:` equal to the number of fixtures, `changed: 0 (none)`, and `shapes: id3v2 1/0` (`ffmpeg` wrote an ID3v2 tag at the start of the MP3 fixture, and nothing else has a shape), and exits with status 0. Every original's bytes and modification time are unchanged, and `--temp-dir` is empty afterwards. (test: "Hash check: clean fixtures hold")
+- [ ] `[auto]` **Shapes are found:** for a folder of files the test writes, one per shape of requirement 13, each built from the MP3 fixture (and, for `id3v1`, `apev2-end`, and `id3v2`, also from the FLAC fixture), the summary's `shapes:` counts each. (test: "Hash check: shapes are found")
+- [ ] `[auto]` **Compare finds a change:** with `<before>` holding a 16-bit WAV the test writes, a copy, a WAV of the same samples with a `LIST` chunk, and a fourth WAV, and `<after>` holding the first with its last sample changed by one, the copy unchanged, the third with another `LIST` chunk, and no fourth file: `compare` prints one `changed compare` block, for the first, with `differ: last (1 of <n>)`; one `missing` line; nothing for the others; `missing: 1` in the summary; and status 1. Neither folder's files change. (test: "Hash check: compare finds a change")
+- [ ] `[auto]` **Not audio and failures:** among the fixtures, a text file and a PNG are counted under `not audio` by reason, and don't fail the run; a file without read permission fails with a `failed` line, the files after it are still checked, and the status is 1 (skipped when the test runs as root). A symbolic link to a folder, a file named `.hidden.mp3`, and a folder named `.cache`, aren't counted. (test: "Hash check: not audio and failures")
+- [ ] `[auto]` **Stopping cleans up:** `SIGTERM` during a `retag` of a folder holding 1,000 hard links to a copy of the WAV fixture (many files, without the disk space), sent once the tool has made its folder in `--temp-dir` and while it still runs, stops the tool within 2 s, and leaves `--temp-dir` empty. (test: "Hash check: stopping cleans up")
 - [ ] `[auto]` **Usage:** each usage error of requirement 4 exits with status 2, one line on standard error starting `ks-hash-check: `, and nothing on standard output; `--help` prints the usage with status 0. (test: "Hash check: usage")
 
 Unit tests (`tests/hash_check/`):
 
-- [ ] `[auto]` **Where packets differ:** packet lists that differ in their first, last, a middle, and several packets, and in their count, give `first`, `last`, `middle`, a joined list, and `count`, each with the right `(<k> of <n>)`. (test: "Hash check: where packets differ")
+- [ ] `[auto]` **Where packets differ:** packet lists that differ in their first, last, a middle, and several packets, in a packet's size, in their count, and not at all, and a list of one packet, give `first`, `last`, `middle`, a joined list, `count`, and `none`, each but `count` with the right `(<k> of <n>)`. (test: "Hash check: where packets differ")
 - [ ] `[auto]` **Shapes from bytes:** each shape of requirement 13 is found in bytes built by the test, and none is found in a buffer of zeros, in a truncated ID3v2 header, or in an ID3v2 tag whose size runs past the end. (test: "Hash check: shapes from bytes")
 
 Everywhere:
@@ -159,3 +159,5 @@ None. The maintainer approved these on 2026-12-11, with the spec:
 3. **One file at a time, in the tool's own process** (requirement 14 and "Out of scope"), for a first run: simpler, and a crash names its file. `--jobs` can follow if the run is too slow.
 4. **`audio_end()` is fuzzed here** (requirements 2 and 19). Step 3b added it to the worker without a fuzz target, though it parses outside input; this step moves it to its own function anyway.
 5. **The decisions ship in this step's pull request** (requirement 20), with the tool, so that the tool, its findings, and the tests for them are reviewed together. The `[manual]` runs come before the pull request.
+
+Amended by the maintainer on 2026-12-11, with the acceptance tests, from what FFmpeg does with the fixtures (requirements 11, 12, and 13, and the criteria "Clean fixtures hold", "Shapes are found", "Compare finds a change", "Not audio and failures", "Stopping cleans up", and "Where packets differ"): `junk-before-audio` is for MP3s only, and leaves out the Xing or Info frame that FFmpeg reads but doesn't return, since every LAME MP3 has one and every FLAC has its headers there; `bytes-after-last-frame` includes a last packet without a frame header, since FFmpeg returns bytes after the last frame as a packet of their own; the MP3 fixture has an ID3v2 tag; the order of `<where>`, and `none`; the names of refusal reasons; and the tests' wording.
