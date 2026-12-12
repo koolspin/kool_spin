@@ -13,6 +13,7 @@
 #include "segments_support.h"
 #include <catch2/catch_test_macros.hpp>
 #include <taglib/apetag.h>
+#include <taglib/flacfile.h>
 #include <taglib/id3v1tag.h>
 #include <taglib/infotag.h>
 #include <taglib/mpegfile.h>
@@ -301,6 +302,76 @@ TEST_CASE("Audio identity: retagging keeps the hash", "[read-job][identity]") {
             REQUIRE(file.save(TagLib::RIFF::WAV::File::Info, TagLib::File::StripOthers));
         }
         CHECK(same_audio(identity_of(info), original));
+    }
+}
+
+TEST_CASE("Audio identity: tags at the end aren't audio", "[read-job][identity]") {
+    const TempDir dir;
+    // Longer, then shorter: the tags at the end grow, then shrink.
+    constexpr std::array<std::string_view, 3> kTitles{"100 Dollar Bag", "100 Dollar Baggie", "Bag"};
+
+    SECTION("MP3 whose last frame is cut short: ID3v1, APEv2, and both") {
+        const std::filesystem::path cut = copy_fixture(dir.path(), "tone.mp3", "cut.mp3");
+        std::filesystem::resize_file(cut, std::filesystem::file_size(cut) - 100);
+        const AudioIdentity untagged = identity_of(cut);
+        struct EndTags {
+            std::string_view name;
+            bool id3v1;
+            bool ape;
+        };
+        for (const EndTags& end : {EndTags{.name = "id3v1.mp3", .id3v1 = true, .ape = false},
+                                   EndTags{.name = "ape.mp3", .id3v1 = false, .ape = true},
+                                   EndTags{.name = "both.mp3", .id3v1 = true, .ape = true}}) {
+            CAPTURE(end.name);
+            const std::filesystem::path copy = dir.path() / end.name;
+            std::filesystem::copy_file(cut, copy);
+            for (const std::string_view title : kTitles) {
+                CAPTURE(title);
+                {
+                    TagLib::MPEG::File file{copy.c_str()};
+                    REQUIRE(file.isValid());
+                    int types = TagLib::MPEG::File::NoTags;
+                    if (end.id3v1) {
+                        file.ID3v1Tag(true)->setTitle(TagLib::String{std::string{title}});
+                        types |= TagLib::MPEG::File::ID3v1;
+                    }
+                    if (end.ape) {
+                        file.APETag(true)->setTitle(TagLib::String{std::string{title}});
+                        types |= TagLib::MPEG::File::APE;
+                    }
+                    REQUIRE(file.save(types, TagLib::File::StripNone));
+                }
+                {
+                    const TagLib::MPEG::File file{copy.c_str()};
+                    REQUIRE(file.hasID3v1Tag() == end.id3v1);
+                    REQUIRE(file.hasAPETag() == end.ape);
+                }
+                const AudioIdentity tagged = identity_of(copy);
+                CAPTURE(hex(untagged.hash), hex(tagged.hash));
+                CHECK(same_audio(tagged, untagged));
+            }
+        }
+    }
+
+    SECTION("FLAC: ID3v1") {
+        const AudioIdentity untagged = identity_of(fixture("tone.flac"));
+        const std::filesystem::path copy = copy_fixture(dir.path(), "tone.flac", "id3v1.flac");
+        for (const std::string_view title : kTitles) {
+            CAPTURE(title);
+            {
+                TagLib::FLAC::File file{copy.c_str()};
+                REQUIRE(file.isValid());
+                file.ID3v1Tag(true)->setTitle(TagLib::String{std::string{title}});
+                REQUIRE(file.save());
+            }
+            {
+                const TagLib::FLAC::File file{copy.c_str()};
+                REQUIRE(file.hasID3v1Tag());
+            }
+            const AudioIdentity tagged = identity_of(copy);
+            CAPTURE(hex(untagged.hash), hex(tagged.hash));
+            CHECK(same_audio(tagged, untagged));
+        }
     }
 }
 

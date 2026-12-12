@@ -3,8 +3,8 @@
 
 /// @file
 /// ks-library's command line (specs/library-core/spec.md requirements 23,
-/// 24, and 26), parsed without touching the file system or the environment,
-/// so it can be fuzzed.
+/// 24, and 26; specs/library-jobs/spec.md requirement 17), parsed without
+/// touching the file system or the environment, so it can be fuzzed.
 
 #include <expected>
 #include <filesystem>
@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace ks::library_app {
 
@@ -36,16 +37,27 @@ struct FolderList {
     bool long_format = false;
 };
 
+/// `read <file>...`.
+struct ReadFiles {
+    /// As given on the command line, which is how they're printed: at least
+    /// one, none of them empty. A relative one is relative to the working
+    /// directory.
+    std::vector<std::string> files;
+};
+
 /// `--help`.
 struct Help {};
 
-using Request = std::variant<FolderAdd, FolderRemove, FolderList, Help>;
+using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, Help>;
 
 /// A parsed command line.
 struct Invocation {
     /// `--library-dir`'s value, made absolute against the working directory;
     /// nothing for the default folder.
     std::optional<std::filesystem::path> library_dir;
+    /// `--runtime-dir`'s value, made absolute against the working directory:
+    /// only with ReadFiles. Nothing for the default directory.
+    std::optional<std::filesystem::path> runtime_dir = std::nullopt;
     Request request;
 };
 

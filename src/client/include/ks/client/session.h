@@ -107,6 +107,16 @@ struct LoadedFile {
     std::uint64_t estimated_frames = 0;
 };
 
+/// The answer to a start_read() (specs/library-jobs/spec.md requirement 16).
+struct ReadAnswer {
+    /// What start_read() returned.
+    std::uint32_t request_id = 0;
+    /// What the worker found, or the supervisor's Error: Refused if the file
+    /// can't be read, Unavailable if nothing is known about it yet, and
+    /// NotSupported if kool_spin is stopping (requirement 3).
+    std::expected<ipc::msg::FileRead, ipc::msg::Error> result;
+};
+
 /// The longest name Session::connect() takes, in bytes (the same as Hello's).
 inline constexpr std::size_t kMaxNameSize = ipc::kMaxClientNameSize;
 
@@ -194,6 +204,22 @@ public:
     /// one to arrive, or a Timeout error after `timeout`.
     [[nodiscard]] Result<ipc::msg::DecodeEnded>
     next_decode_ended(Milliseconds timeout = Milliseconds{5'000});
+
+    /// Sends ReadFile with a duplicate of `file`, a file open for reading
+    /// only, and returns its request ID without waiting for the answer, which
+    /// next_read() returns. The caller can close `file` as soon as this
+    /// returns. InvalidArgument, with nothing sent, if `file` isn't open, or
+    /// can't be duplicated or queued. The supervisor takes ipc::kMaxClientLibraryJobs at once, and
+    /// answers any more with Error Unavailable.
+    [[nodiscard]] Result<std::uint32_t> start_read(int file);
+
+    /// The next answer to any start_read(), in the order they arrive, which
+    /// may not be the order they were asked for. Answers that arrived during
+    /// another call come first. A Timeout error if none comes within
+    /// `timeout`: the answer is still owed, and a later call returns it. An
+    /// InvalidArgument error if none is owed. Once the connection is lost,
+    /// returns the answers already received, and then the error.
+    [[nodiscard]] Result<ReadAnswer> next_read(Milliseconds timeout = Milliseconds{5'000});
 
     /// False once a call has found the connection lost, or the session is
     /// over. Doesn't read the socket: it says what the last call found.

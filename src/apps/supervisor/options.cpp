@@ -95,6 +95,27 @@ std::expected<void, std::string> set_stall(std::optional<std::uint32_t>& field,
     return {};
 }
 
+/// Sets --library-workers' number, 1 to kMaxLibraryWorkers
+/// (specs/library-jobs/spec.md requirement 5).
+std::expected<void, std::string> set_library_workers(std::optional<std::uint32_t>& field,
+                                                     std::string_view value) {
+    if (field) {
+        return std::unexpected{std::string{"kool_spin: --library-workers given twice"}};
+    }
+    std::uint32_t workers = 0;
+    const char* const first = std::to_address(value.begin());
+    const char* const last = std::to_address(value.end());
+    const auto [end, error] = std::from_chars(first, last, workers);
+    if (value.empty() || error != std::errc{} || end != last || workers < 1 ||
+        workers > kMaxLibraryWorkers) {
+        return std::unexpected{
+            std::format("kool_spin: --library-workers takes a whole number from 1 to {}, not '{}'",
+                        kMaxLibraryWorkers, value)};
+    }
+    field = workers;
+    return {};
+}
+
 /// Sets --inhibit-command's program, an absolute path, for tests
 /// (specs/health-checks/spec.md requirement 23).
 std::expected<void, std::string> set_inhibit_command(std::optional<std::filesystem::path>& field,
@@ -135,7 +156,8 @@ bool takes_value(Options& options, std::string_view arg) {
     return path_field(options, arg) != nullptr || arg == "--track-memory" ||
            arg == "--crash-window" || arg == "--ready-timeout" || arg == "--hang-timeout" ||
            arg == "--ping-interval" || arg == "--journal-interval" ||
-           arg == "--journal-stall-after" || arg == "--inhibit-command";
+           arg == "--journal-stall-after" || arg == "--inhibit-command" ||
+           arg == "--library-workers" || arg == "--library-job-timeout";
 }
 
 /// Applies `value` to the option `arg`, one of those takes_value() accepts.
@@ -164,6 +186,12 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
     }
     if (arg == "--inhibit-command") {
         return set_inhibit_command(options.inhibit_command, value);
+    }
+    if (arg == "--library-workers") {
+        return set_library_workers(options.library_workers, value);
+    }
+    if (arg == "--library-job-timeout") {
+        return set_milliseconds(options.library_job_timeout_ms, arg, value);
     }
     return set_track_memory(options.track_memory_mib, value);
 }
@@ -210,6 +238,9 @@ std::string usage() {
            "                        kool_spin)\n"
            "  --track-memory <MiB>  the memory decoded tracks may use, 1 to 1048576\n"
            "                        (default: half of physical memory)\n"
+           "  --library-workers <n> the most files read for the library at once while no\n"
+           "                        deck plays, 1 to 16 (default: half the logical cores,\n"
+           "                        at most 4); one is while a deck plays\n"
            "  --stop-previous       stop an engine still running from an earlier session,\n"
            "                        without asking\n"
            "  --new-session         start with empty decks, rather than restoring the\n"
@@ -227,6 +258,9 @@ std::string usage() {
            "  --journal-interval <ms>\n"
            "                        for tests: how often the session journal is brought\n"
            "                        up to date (default: 1000)\n"
+           "  --library-job-timeout <ms>\n"
+           "                        for tests: how long reading one file for the library\n"
+           "                        may take (default: 300000)\n"
            "  --help                print this text and exit\n"
            "\n"
            "Everything after -- goes to ks-engine: --backend, --device, --rate,\n"

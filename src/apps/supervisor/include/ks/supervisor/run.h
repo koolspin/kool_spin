@@ -39,6 +39,13 @@ inline constexpr std::size_t kMaxWorkers = 4;
 /// it exits other than by stopping (requirement 18).
 inline constexpr std::chrono::seconds kWorkerStopTimeout{1};
 
+/// The most ReadFiles waiting for their answers, from all clients together
+/// (specs/library-jobs/spec.md requirement 1). One client's limit is
+/// ipc::kMaxClientLibraryJobs.
+inline constexpr std::size_t kMaxLibraryJobs = 64;
+/// How long a library job may run (requirement 9).
+inline constexpr std::chrono::minutes kLibraryJobTimeout{5};
+
 /// Hang detection (specs/hang-detection/spec.md): the engine is killed when
 /// its heartbeat hasn't changed for kHangTimeout, which the supervisor checks
 /// every kHeartbeatPoll (a fifth of the timeout, at least 10 ms). It pings

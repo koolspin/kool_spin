@@ -1,10 +1,15 @@
 # ks-library: the command-line owner of the library database
-# (specs/library-core/spec.md).
+# (specs/library-core/spec.md), and a client of kool_spin, which reads files for
+# it (specs/library-jobs/spec.md).
 
 # The library holds everything except argument passing, so tests can use it.
 add_library(ks_library_app STATIC
     options.cpp
-    run.cpp)
+    read.cpp
+    read.h
+    run.cpp
+    text.cpp
+    text.h)
 add_library(ks::library_app ALIAS ks_library_app)
 
 target_sources(ks_library_app PUBLIC
@@ -16,7 +21,7 @@ target_sources(ks_library_app PUBLIC
 
 target_link_libraries(ks_library_app
     PUBLIC ks::library
-    PRIVATE ks::warnings)
+    PRIVATE ks::client ks::ipc ks::warnings)
 
 add_executable(ks-library main.cpp)
 target_link_libraries(ks-library PRIVATE ks::library_app ks::warnings)

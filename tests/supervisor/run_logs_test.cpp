@@ -134,12 +134,14 @@ TEST_CASE("Supervisor logs: a starting failure is in kool_spin.log and on standa
     CHECK(mode_of(session / "kool_spin.log") == 0600U);
 
     const std::vector<std::string> log = lines_in(session / "kool_spin.log");
-    // The header, the track memory budget, then the error.
-    REQUIRE(log.size() == 3);
+    // The header, the track memory budget, the library workers, then the
+    // error.
+    REQUIRE(log.size() == 4);
     CHECK(log[0].starts_with("# kool_spin log; session started "));
     CHECK(log[1].find(" info track memory budget: ") != std::string::npos);
-    CHECK(log[2].find(" error can't start ") != std::string::npos);
-    CHECK(log[2].find("no-such-engine") != std::string::npos);
+    CHECK(log[2].find(" info library jobs: up to ") != std::string::npos);
+    CHECK(log[3].find(" error can't start ") != std::string::npos);
+    CHECK(log[3].find("no-such-engine") != std::string::npos);
 
     // ks-engine.log is created just before the engine is started, with the
     // session's clock.
@@ -171,14 +173,16 @@ TEST_CASE("Supervisor logs: without a log folder, lines go to standard error",
 
     CHECK(run_once(options, out, err) == kExitStartFailed);
 
-    // One warning saying why, with the path, the track memory budget (an
-    // info line, here without a log file), then the starting failure.
+    // One warning saying why, with the path, the track memory budget and the
+    // library workers (info lines, here without a log file), then the
+    // starting failure.
     const std::vector<std::string> reported = lines_of(err.str());
-    REQUIRE(reported.size() == 3);
+    REQUIRE(reported.size() == 4);
     CHECK(reported[0].starts_with("kool_spin: can't create the log folder "));
     CHECK(reported[0].find(not_a_folder.string()) != std::string::npos);
     CHECK(reported[1].starts_with("kool_spin: track memory budget: "));
-    CHECK(reported[2].starts_with("kool_spin: can't start "));
+    CHECK(reported[2].starts_with("kool_spin: library jobs: up to "));
+    CHECK(reported[3].starts_with("kool_spin: can't start "));
     CHECK(fs::is_regular_file(not_a_folder));
     CHECK(lines_in(not_a_folder) == std::vector<std::string>{"a file"});
 }
@@ -198,11 +202,12 @@ TEST_CASE("Supervisor logs: a session folder that can't be created", "[superviso
 
     if (::geteuid() != 0) {
         const std::vector<std::string> reported = lines_of(err.str());
-        REQUIRE(reported.size() == 3);
+        REQUIRE(reported.size() == 4);
         CHECK(reported[0].starts_with("kool_spin: can't create the session folder "));
         CHECK(reported[0].find((dir.path() / "logs").string()) != std::string::npos);
         CHECK(reported[1].starts_with("kool_spin: track memory budget: "));
-        CHECK(reported[2].starts_with("kool_spin: can't start "));
+        CHECK(reported[2].starts_with("kool_spin: library jobs: up to "));
+        CHECK(reported[3].starts_with("kool_spin: can't start "));
         CHECK(entries(dir.path() / "logs").empty());
     }
 }
@@ -276,10 +281,11 @@ TEST_CASE("Supervisor logs: without log files, the engine's lines go to standard
 
     // The engine's line comes before how it ended.
     const std::vector<std::string> reported = lines_of(err.str());
-    REQUIRE(reported.size() >= 5);
+    REQUIRE(reported.size() >= 6);
     CHECK(reported[0].starts_with("kool_spin: can't create the log folder "));
     CHECK(reported[1].starts_with("kool_spin: track memory budget: "));
-    CHECK(reported[2].starts_with("kool_spin: started ks-engine (process "));
+    CHECK(reported[2].starts_with("kool_spin: library jobs: up to "));
+    CHECK(reported[3].starts_with("kool_spin: started ks-engine (process "));
     const auto engine = std::ranges::find_if(
         reported, [](const std::string& line) { return line.starts_with("ks-engine: "); });
     REQUIRE(engine != reported.end());

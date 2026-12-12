@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's argument parser's fuzz target (specs/library-core/spec.md
-// requirement 24). Built only under the fuzz preset.
+// requirement 24; specs/library-jobs/spec.md requirement 17). Built only under
+// the fuzz preset.
 //
 // The input is split into arguments at NUL bytes. The parser must never
 // crash, and every command line it accepts must have a command, with
-// absolute, non-empty paths.
+// absolute, non-empty paths, except read's files, which are as given. Only
+// read takes a runtime directory, and it takes no library folder.
 
 #include <ks/library_app/options.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -27,6 +30,15 @@ bool is_absolute_path(const std::filesystem::path& path) {
 
 bool accepted_is_allowed(const app::Invocation& invocation) {
     if (invocation.library_dir && !is_absolute_path(*invocation.library_dir)) {
+        return false;
+    }
+    if (const auto* const read = std::get_if<app::ReadFiles>(&invocation.request)) {
+        return !invocation.library_dir &&
+               (!invocation.runtime_dir || is_absolute_path(*invocation.runtime_dir)) &&
+               !read->files.empty() &&
+               std::ranges::none_of(read->files, [](const std::string& f) { return f.empty(); });
+    }
+    if (invocation.runtime_dir) {
         return false;
     }
     if (const auto* const add = std::get_if<app::FolderAdd>(&invocation.request)) {

@@ -6,9 +6,13 @@
 
 #include <ks/library_app/run.h>
 
+#include <ks/ipc/runtime_dir.h>
 #include <ks/library/database.h>
 #include <ks/library/folders.h>
 #include <ks/library/paths.h>
+
+#include "read.h"
+#include "text.h"
 
 #include <chrono>
 #include <cstddef>
@@ -27,22 +31,6 @@
 namespace ks::library_app {
 
 namespace {
-
-/// `text` on one line: control characters and DEL as `\xNN`, so every
-/// message is one `ks-library: ` line (requirement 25).
-std::string one_line(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte < 0x20U || byte == 0x7FU) {
-            out += std::format("\\x{:02X}", byte);
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
 
 int fail(std::ostream& err, std::string_view message) {
     err << "ks-library: " << one_line(message) << '\n';
@@ -164,6 +152,15 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
     if (std::holds_alternative<Help>(invocation.request)) {
         out << usage();
         return finish(out, err);
+    }
+    if (const auto* read = std::get_if<ReadFiles>(&invocation.request); read != nullptr) {
+        // Neither the library folder nor the database is opened.
+        const std::filesystem::path dir =
+            invocation.runtime_dir.value_or(ipc::default_runtime_directory_path());
+        if (const std::optional<std::string> problem = check_absolute(dir); problem) {
+            return fail(err, *problem);
+        }
+        return read_files(dir, *read, out, err);
     }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {

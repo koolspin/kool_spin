@@ -45,10 +45,11 @@ ks_add_test(ks_client_tests
     SOURCES
         client/command_test.cpp
         client/decode_queue_test.cpp
+        client/read_queue_test.cpp
         client/session_test.cpp
         client/snapshot_test.cpp
     LIBRARIES ks::client)
-# ks::client's private headers, such as decode_queue.h.
+# ks::client's private headers, decode_queue.h and read_queue.h.
 target_include_directories(ks_client_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/client)
 
 ks_add_test(ks_play_app_tests
@@ -133,12 +134,35 @@ ks_add_test(ks_supervisor_tests
             supervisor/log_file_test.cpp
             supervisor/run_logs_test.cpp
             supervisor/keep_awake_test.cpp
+            supervisor/library_jobs_test.cpp
     LIBRARIES ks::supervisor)
+# library_jobs_test.cpp tests ks::supervisor's private library_jobs.h.
+target_include_directories(ks_supervisor_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/apps/supervisor)
 # run_logs_test.cpp runs the real engine to a starting failure.
 target_compile_definitions(ks_supervisor_tests PRIVATE
     KS_ENGINE_PATH="$<TARGET_FILE:ks-engine>"
     KS_WORKER_PATH="$<TARGET_FILE:ks-worker>")
 add_dependencies(ks_supervisor_tests ks-engine ks-worker)
+
+ks_add_test(ks_worker_app_tests
+    SOURCES worker_app/run_test.cpp
+    LIBRARIES ks::decode ks::dsp ks::ipc ks::supervisor ks::tags TagLib::tag)
+# The acceptance tests' helpers for processes, and for tagged files.
+target_include_directories(ks_worker_app_tests PRIVATE
+    acceptance/decode-worker
+    acceptance/processes
+    acceptance/read-job
+    acceptance/segments
+    acceptance/socket-protocol)
+target_compile_definitions(ks_worker_app_tests PRIVATE
+    KS_WORKER_PATH="$<TARGET_FILE:ks-worker>"
+    KS_KOOL_SPIN_PATH="$<TARGET_FILE:kool_spin>"
+    KS_ENGINE_PATH="$<TARGET_FILE:ks-engine>"
+    KS_PROBE_PATH="$<TARGET_FILE:ks_process_probe>"
+    KS_READ_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/acceptance/read-job/data"
+    KS_DECODE_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/acceptance/decode-worker/data")
+add_dependencies(ks_worker_app_tests ks-worker)
 
 ks_add_test(ks_tone_tests
     SOURCES
