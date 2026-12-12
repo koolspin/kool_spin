@@ -172,6 +172,20 @@ Summary summary_of(const std::vector<std::string>& lines) {
     return sum;
 }
 
+/// What a load's `answer` was, for a failure's message: its body's type, as
+/// its index in ipc::Message's variant, with an Error's code and text.
+std::string describe(const std::optional<ks::processes::test::Received>& answer) {
+    if (!answer) {
+        return "nothing within 5 s, or an answer to another request";
+    }
+    std::string text = "request " + std::to_string(answer->message.request_id) + ", body type " +
+                       std::to_string(answer->message.body.index());
+    if (const auto* const error = std::get_if<msg::Error>(&answer->message.body)) {
+        text += ": Error " + std::to_string(static_cast<int>(error->code)) + ", " + error->text;
+    }
+    return text;
+}
+
 } // namespace
 
 TEST_CASE("Library jobs: reading files", "[supervisor][library-jobs]") {
@@ -343,7 +357,12 @@ TEST_CASE("Library jobs: one while a deck plays", "[supervisor][library-jobs]") 
 }
 
 TEST_CASE("Library jobs: deck loads never wait", "[supervisor][library-jobs]") {
-    const Session session{kFakeLibraryWorkerPath, {"--library-workers", "2"}};
+    // A long hang timeout: on macOS tsan, the engine's heartbeat has stood
+    // still for over 500 ms while a third deck loaded, and the supervisor
+    // killed it. Hang detection has its own tests; this one is about the
+    // queue.
+    const Session session{kFakeLibraryWorkerPath,
+                          {"--library-workers", "2", "--hang-timeout", "10000"}};
     TrackClient library = join(session, "library");
     const std::vector<FakeJob> jobs = held_jobs(session.dir(), "job", 6);
     const std::vector<std::uint32_t> ids = send_reads(library, jobs);
@@ -353,8 +372,10 @@ TEST_CASE("Library jobs: deck loads never wait", "[supervisor][library-jobs]") {
     ClientRing ring = open_ring(decks);
     const fs::path track = write_silence(session.dir(), "long.wav");
     for (std::uint32_t deck = 0; deck < 4; ++deck) {
-        CAPTURE(deck, contents(session.kool_spin_log()));
-        REQUIRE(file_loaded(load(decks, deck, track)).has_value());
+        const std::optional<ks::processes::test::Received> answer = load(decks, deck, track);
+        // The log as it is after the load, not before.
+        CAPTURE(deck, describe(answer), contents(session.kool_spin_log()));
+        REQUIRE(file_loaded(answer).has_value());
         play(decks, ring, deck, true, deck + 1);
         CHECK(ks::track_loading::test::position_advances(*decks.decks, deck));
     }

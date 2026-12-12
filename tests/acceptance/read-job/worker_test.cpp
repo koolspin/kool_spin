@@ -320,15 +320,21 @@ bool closes_without_reply(Worker& worker) {
 
 /// Starts a library worker reading the long WAV at `path`, and pauses it
 /// with SIGSTOP partway: after a moment's reading, before it has replied.
-/// If it replied first, starts again, up to 5 times, and fails the test if
-/// every try finished first.
+/// If it replied first, starts again with half the wait, down to 250 us, up
+/// to 20 times, and fails the test if every try finished first. The worker
+/// reads with pread(), so nothing outside it shows how far it has got; and
+/// on a busy macOS runner, a 5 ms sleep can last as long as the whole read.
 std::unique_ptr<Worker> pause_while_reading(const std::filesystem::path& path) {
-    for (int attempt = 0; attempt < 5; ++attempt) {
+    constexpr int kTries = 20;
+    constexpr std::chrono::microseconds kShortestWait{250};
+    std::chrono::microseconds wait{5'000};
+    for (int attempt = 0; attempt < kTries; ++attempt) {
         std::unique_ptr<Worker> worker = start_worker();
         REQUIRE(pings(*worker, 1));
         send_read(*worker, path, 2);
         // Let it read for a moment: reading the 10-minute WAV takes longer.
-        std::this_thread::sleep_for(milliseconds{5});
+        std::this_thread::sleep_for(wait);
+        wait = std::max(wait / 2, kShortestWait);
         const pid_t pid = worker->process.pid();
         REQUIRE(::kill(pid, SIGSTOP) == 0);
         siginfo_t info{};
@@ -345,7 +351,7 @@ std::unique_ptr<Worker> pause_while_reading(const std::filesystem::path& path) {
         }
         ::kill(pid, SIGCONT);
     }
-    FAIL("the worker read the whole file before it could be paused, 5 times");
+    FAIL("the worker read the whole file before it could be paused, " << kTries << " times");
     return {};
 }
 
