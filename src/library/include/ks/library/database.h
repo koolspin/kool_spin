@@ -26,7 +26,7 @@ namespace ks::library {
 inline constexpr std::uint32_t kApplicationId = 0x4B53504EU;
 
 /// The schema version this program's migrations end at (requirement 11).
-inline constexpr int kSchemaVersion = 1;
+inline constexpr int kSchemaVersion = 2;
 
 /// One migration: it takes a database from `version` - 1 to `version`
 /// (requirement 12). `sql` is one or more statements, run in the migration's

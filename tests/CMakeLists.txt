@@ -112,6 +112,7 @@ ks_add_test(ks_library_tests
     SOURCES
         library/backups_test.cpp
         library/database_test.cpp
+        library/files_test.cpp
         library/folders_test.cpp
         library/paths_test.cpp
     LIBRARIES ks::library ks::ipc)

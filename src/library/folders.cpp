@@ -272,11 +272,17 @@ std::expected<std::vector<MusicFolder>, FolderFailure> music_folders(const Datab
         return folders;
     }
     try {
-        SQLite::Statement query{*db, "SELECT path, added_at FROM music_folders ORDER BY path"};
+        SQLite::Statement query{
+            *db, "SELECT path, added_at, scanned_at FROM music_folders ORDER BY path"};
         while (query.executeStep()) {
-            folders.push_back(MusicFolder{.path = query.getColumn(0).getString(),
-                                          .added_at = std::chrono::sys_seconds{std::chrono::seconds{
-                                              query.getColumn(1).getInt64()}}});
+            MusicFolder folder{.path = query.getColumn(0).getString(),
+                               .added_at = std::chrono::sys_seconds{
+                                   std::chrono::seconds{query.getColumn(1).getInt64()}}};
+            if (!query.getColumn(2).isNull()) {
+                folder.scanned_at =
+                    std::chrono::sys_seconds{std::chrono::seconds{query.getColumn(2).getInt64()}};
+            }
+            folders.push_back(std::move(folder));
         }
     } catch (const std::exception& error) {
         return std::unexpected{failure(
