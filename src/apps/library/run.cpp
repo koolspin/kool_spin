@@ -12,6 +12,7 @@
 #include <ks/library/paths.h>
 
 #include "read.h"
+#include "scan.h"
 #include "text.h"
 
 #include <chrono>
@@ -146,6 +147,29 @@ int folder_list(const Folder& folder, const FolderList& list, std::ostream& out,
     return finish(out, err);
 }
 
+int scan(const Folder& folder, const Invocation& invocation, const ScanFolders& request,
+         std::ostream& out, std::ostream& err) {
+    // kool_spin's runtime directory, as `ks-library read` finds it
+    // (specs/scanner/spec.md requirement 23), checked before anything opens.
+    const std::filesystem::path dir =
+        invocation.runtime_dir.value_or(ipc::default_runtime_directory_path());
+    if (const std::optional<std::string> problem = check_absolute(dir); problem) {
+        return fail(err, *problem);
+    }
+    for (const std::filesystem::path& path : request.folders) {
+        if (const std::optional<std::string> problem = check_absolute(path); problem) {
+            return fail(err, *problem);
+        }
+    }
+    std::expected<library::Database, library::OpenFailure> database =
+        library::open_writer(folder.path, folder.named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    return scan_folders(*database, dir, request, out, err);
+}
+
 } // namespace
 
 int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
@@ -162,13 +186,12 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
         }
         return read_files(dir, *read, out, err);
     }
-    if (std::holds_alternative<ScanFolders>(invocation.request)) {
-        // Not built yet (specs/scanner/plan.md task 8). Nothing is opened.
-        return fail(err, "scan isn't available yet");
-    }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {
         return fail(err, folder.error());
+    }
+    if (const auto* folders = std::get_if<ScanFolders>(&invocation.request); folders != nullptr) {
+        return scan(*folder, invocation, *folders, out, err);
     }
     if (const auto* add = std::get_if<FolderAdd>(&invocation.request); add != nullptr) {
         return folder_add(*folder, *add, out, err);

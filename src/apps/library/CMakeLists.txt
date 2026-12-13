@@ -4,10 +4,14 @@
 
 # The library holds everything except argument passing, so tests can use it.
 add_library(ks_library_app STATIC
+    answering.cpp
+    answering.h
     options.cpp
     read.cpp
     read.h
     run.cpp
+    scan.cpp
+    scan.h
     text.cpp
     text.h)
 add_library(ks::library_app ALIAS ks_library_app)
