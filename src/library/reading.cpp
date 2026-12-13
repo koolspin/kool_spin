@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A scan's second phase (specs/scanner/spec.md requirements 2, 3, 15, 16, 18,
-// and 23): asking for each file that needs reading, and storing the answers,
-// a batch to a transaction.
+// A scan's second phase (specs/scanner/spec.md requirements 2, 3, 15 to 18,
+// 20, 23, and 26's progress line): asking for each file that needs reading,
+// asking again for those that are unavailable, and storing the answers, a
+// batch to a transaction.
 
 #include "reading.h"
 
@@ -32,7 +33,9 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace ks::library::detail {
 
@@ -303,7 +306,8 @@ class Reading {
 public:
     Reading(SQLite::Database& db, const ScanOptions& options, std::int64_t start,
             std::span<const ReadRequest> requests, const ReadSink& sink)
-        : writer_{db, options, start, named_rows(requests)}, requests_{requests}, sink_{&sink} {}
+        : writer_{db, options, start, named_rows(requests)}, options_{&options},
+          requests_{requests}, sink_{&sink}, tries_(requests.size(), 0) {}
 
     void run(const Connect& connect) {
         auto made = connect ? connect()
@@ -315,19 +319,24 @@ public:
             return;
         }
         reader_ = std::move(*made);
+        next_progress_ = Clock::now() + options_->progress_every;
         for (;;) {
-            while (!lost_ && waiting_.size() < ipc::kMaxClientLibraryJobs &&
-                   next_ < requests_.size()) {
-                ask(next_++);
-            }
-            // Never wait for an answer that isn't owed.
-            if (waiting_.empty()) {
-                break;
-            }
+            ask_what_is_due();
             if (writer_.due(Clock::now())) {
                 writer_.commit();
             }
-            auto answer = reader_->next_read(writer_.wait(Clock::now()));
+            report_progress();
+            if (waiting_.empty()) {
+                if (retries_.empty()) {
+                    break;
+                }
+                // Never wait for an answer that isn't owed: with only retries
+                // left, sleep until the next is due (or a batch or progress
+                // line is).
+                std::this_thread::sleep_for(wait_for(Clock::now()));
+                continue;
+            }
+            auto answer = reader_->next_read(wait_for(Clock::now()));
             if (!answer) {
                 if (answer.error().error == ReaderError::Timeout) {
                     continue;
@@ -336,9 +345,6 @@ public:
                 break;
             }
             take(*answer);
-            if (writer_.due(Clock::now())) {
-                writer_.commit();
-            }
         }
         writer_.commit();
     }
@@ -348,6 +354,70 @@ private:
         std::size_t index = 0;
         FileStatus status;
     };
+
+    /// How many answers a file may have that are Unavailable (requirement
+    /// 20): the third is the last.
+    static constexpr std::uint8_t kMostUnavailable = 3;
+
+    /// Asks for the retries that are due, then for files not yet asked for,
+    /// while fewer than kMaxClientLibraryJobs are waiting.
+    void ask_what_is_due() {
+        while (!stopped_ && waiting_.size() < ipc::kMaxClientLibraryJobs) {
+            if (!retries_.empty() && retries_.begin()->first <= Clock::now()) {
+                const std::size_t index = retries_.begin()->second;
+                retries_.erase(retries_.begin());
+                ask(index);
+            } else if (next_ < requests_.size()) {
+                ask(next_++);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// How long to wait for an answer, or sleep: until the open batch is
+    /// due, the next retry (if it could be asked for), or the next progress
+    /// line, whichever comes first.
+    [[nodiscard]] std::chrono::milliseconds wait_for(Clock::time_point now) const {
+        std::chrono::milliseconds wait = writer_.wait(now);
+        const auto until = [now](Clock::time_point when) {
+            return when <= now ? std::chrono::milliseconds{0}
+                               : std::chrono::ceil<std::chrono::milliseconds>(when - now);
+        };
+        if (!retries_.empty() && waiting_.size() < ipc::kMaxClientLibraryJobs) {
+            wait = std::min(wait, until(retries_.begin()->first));
+        }
+        if (progress_on()) {
+            wait = std::min(wait, until(next_progress_));
+        }
+        return wait;
+    }
+
+    /// A non-positive progress_every gives no progress lines.
+    [[nodiscard]] bool progress_on() const noexcept {
+        return options_->progress_every > std::chrono::milliseconds{0};
+    }
+
+    /// Requirement 26: `read <n> of <m> files`, every progress_every.
+    void report_progress() {
+        if (!progress_on()) {
+            return;
+        }
+        const Clock::time_point now = Clock::now();
+        if (now < next_progress_) {
+            return;
+        }
+        sink_->say(std::format("read {} of {} files", finished_, requests_.size()));
+        while (next_progress_ <= now) {
+            next_progress_ += options_->progress_every;
+        }
+    }
+
+    /// Passes the outcome of the request at `index` on, and counts it.
+    void finish(std::size_t index, ReadOutcome outcome) {
+        ++finished_;
+        sink_->done(index, outcome);
+    }
 
     static std::set<std::int64_t> named_rows(std::span<const ReadRequest> requests) {
         std::set<std::int64_t> rows;
@@ -364,7 +434,7 @@ private:
     void unavailable(std::size_t index, std::string_view why) {
         sink_->say(std::format("{}: unavailable: {}", printable(request(index).full_path),
                                printable(why)));
-        sink_->done(index, ReadOutcome::Unavailable);
+        finish(index, ReadOutcome::Unavailable);
     }
 
     /// Opens the request at `index` and sends it (requirement 15).
@@ -396,7 +466,7 @@ private:
         if (!sent) {
             if (sent.error().error == ReaderError::Lost) {
                 lose(sent.error().message);
-                sink_->done(index, ReadOutcome::Unavailable);
+                finish(index, ReadOutcome::Unavailable);
                 return;
             }
             unavailable(index, sent.error().message);
@@ -419,7 +489,7 @@ private:
             if (stored.outcome == ReadOutcome::Moved && sink_->moved) {
                 sink_->moved(asked.index, stored.row);
             }
-            sink_->done(asked.index, stored.outcome);
+            finish(asked.index, stored.outcome);
             return;
         }
         const ipc::msg::Error& error = answer.result.error();
@@ -427,8 +497,27 @@ private:
             writer_.refuse(file, asked.status, error.text);
             sink_->say(std::format("warning: {}: refused: {}", printable(file.full_path),
                                    printable(error.text)));
-            sink_->done(asked.index, ReadOutcome::Refused);
+            finish(asked.index, ReadOutcome::Refused);
             return;
+        }
+        if (error.code == ipc::ErrorCode::NotSupported) {
+            // kool_spin is stopping (requirement 16): this file's line, and
+            // nothing more is asked for.
+            unavailable(asked.index, error.text);
+            stop();
+            return;
+        }
+        if (error.code == ipc::ErrorCode::Unavailable) {
+            // Requirement 20: asked again after first_retry, then after
+            // second_retry, counted from the answer.
+            std::uint8_t& tries = tries_[asked.index];
+            ++tries;
+            if (tries < kMostUnavailable) {
+                const std::chrono::milliseconds after =
+                    tries == 1 ? options_->first_retry : options_->second_retry;
+                retries_.emplace(Clock::now() + after, asked.index);
+                return;
+            }
         }
         unavailable(asked.index, error.text);
     }
@@ -436,31 +525,49 @@ private:
     /// The reader is lost (requirement 23): one line, and every file waiting
     /// or not yet asked for is unavailable.
     void lose(const std::string& message) {
-        lost_ = true;
         sink_->say(printable(message));
+        stop();
+    }
+
+    /// Nothing more is asked for: every file waiting, waiting to be asked
+    /// again, or not yet asked for is unavailable, without a line of its own.
+    void stop() {
+        stopped_ = true;
         for (const auto& [id, asked] : waiting_) {
-            sink_->done(asked.index, ReadOutcome::Unavailable);
+            finish(asked.index, ReadOutcome::Unavailable);
         }
         waiting_.clear();
+        for (const auto& [when, index] : retries_) {
+            finish(index, ReadOutcome::Unavailable);
+        }
+        retries_.clear();
         give_up(next_);
     }
 
     /// Every request from `first` on that wasn't asked for is unavailable.
     void give_up(std::size_t first) {
         for (std::size_t i = first; i < requests_.size(); ++i) {
-            sink_->done(i, ReadOutcome::Unavailable);
+            finish(i, ReadOutcome::Unavailable);
         }
         next_ = requests_.size();
     }
 
     Writer writer_;
+    const ScanOptions* options_;
     std::span<const ReadRequest> requests_;
     const ReadSink* sink_;
     std::unique_ptr<Reader> reader_;
     /// The requests sent and not yet answered, by request ID.
     std::map<std::uint32_t, Waiting> waiting_;
+    /// The files to ask for again, by when they're due (requirement 20).
+    std::multimap<Clock::time_point, std::size_t> retries_;
+    /// How many Unavailable answers each request has had.
+    std::vector<std::uint8_t> tries_;
     std::size_t next_ = 0;
-    bool lost_ = false;
+    /// How many requests have an outcome.
+    std::size_t finished_ = 0;
+    Clock::time_point next_progress_;
+    bool stopped_ = false;
 };
 
 } // namespace

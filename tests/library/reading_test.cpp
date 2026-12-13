@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// scan()'s reads (specs/scanner/spec.md requirements 2, 3, 15, 16, 18, and
-// 23), with a small reader of the test's own: what's stored for a file read
-// or refused, the hash's byte order, and the batches.
+// scan()'s reads (specs/scanner/spec.md requirements 2, 3, 15 to 18, 20, 23,
+// and 26's progress line), with a small reader of the test's own: what's
+// stored for a file read or refused, the hash's byte order, the batches,
+// asking again, NotSupported, and progress.
 
 #include "reading.h"
 
@@ -92,19 +93,36 @@ std::string read_all(int file) {
     }
 }
 
+/// Each ask a TestReader had, by the file's text, and when.
+using Asks = std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>>;
+
 /// Answers at once, from the file: `read <high> <low> <title>`, the hash's
-/// halves in hexadecimal, or
-/// `refuse <why>`. After `lose_after` answers, next_read() says it's lost.
+/// halves in hexadecimal; `refuse <why>`; `stop`, for NotSupported; or
+/// `flaky <n> <high> <low> <title>`, Unavailable for the first `n` asks, then
+/// as `read`. After `lose_after` answers, next_read() says it's lost.
 class TestReader final : public ks::library::Reader {
 public:
-    explicit TestReader(std::size_t lose_after) : lose_after_{lose_after} {}
+    TestReader(std::size_t lose_after, Asks& asks) : lose_after_{lose_after}, asks_{&asks} {}
 
     std::expected<std::uint32_t, ks::library::ReaderFailure> start_read(int file) override {
-        std::istringstream in{read_all(file)};
+        const std::string text = read_all(file);
+        const auto before = std::ranges::count(*asks_, text, &Asks::value_type::first);
+        asks_->emplace_back(text, std::chrono::steady_clock::now());
+        std::istringstream in{text};
         std::string verb;
         in >> verb;
         ks::library::ReadAnswer answer{.request_id = next_id_++, .result = {}};
-        if (verb == "read") {
+        if (verb == "flaky") {
+            int unavailable = 0;
+            in >> unavailable;
+            verb = before < unavailable ? "unavailable" : "read";
+        }
+        if (verb == "unavailable" || verb == "stop") {
+            answer.result = std::unexpected{ks::ipc::msg::Error{
+                .code = verb == "stop" ? ks::ipc::ErrorCode::NotSupported
+                                       : ks::ipc::ErrorCode::Unavailable,
+                .text = verb == "stop" ? "kool_spin is stopping" : "no worker"}};
+        } else if (verb == "read") {
             ks::ipc::msg::FileRead found{.hash_low = 0,
                                          .hash_high = 0,
                                          .hash_version = 2,
@@ -143,6 +161,7 @@ public:
 
 private:
     std::size_t lose_after_;
+    Asks* asks_;
     std::uint32_t next_id_ = 1;
     std::size_t answered_ = 0;
     std::deque<ks::library::ReadAnswer> ready_;
@@ -154,8 +173,14 @@ struct Fixture {
     std::vector<std::size_t> commits;
     int connects = 0;
     std::size_t lose_after = SIZE_MAX;
+    Asks asks;
 
     Fixture() { fs::create_directories(music); }
+
+    /// How many times the file with `text` was asked for.
+    [[nodiscard]] std::size_t asks_for(const std::string& text) const {
+        return static_cast<std::size_t>(std::ranges::count(asks, text, &Asks::value_type::first));
+    }
 
     ks::library::ScanOptions options(sys_seconds start) {
         ks::library::ScanOptions options;
@@ -167,7 +192,7 @@ struct Fixture {
     ks::library::Connect connect() {
         return [this]() -> std::expected<std::unique_ptr<ks::library::Reader>, std::string> {
             ++connects;
-            return std::make_unique<TestReader>(lose_after);
+            return std::make_unique<TestReader>(lose_after, asks);
         };
     }
 
@@ -484,4 +509,101 @@ TEST_CASE("reading: a file that can't be opened is unavailable", "[library]") {
     const ks::library::Listing listing = listing_of(*db);
     REQUIRE(listing.files.size() == 1);
     CHECK(listing.files.front().path == "open.mp3");
+}
+
+TEST_CASE("reading: unavailable files are asked again, then left", "[library]") {
+    using std::chrono::milliseconds;
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    const std::string once = "flaky 1 1 1 Once";
+    const std::string thrice = "flaky 3 2 2 Thrice";
+    write(fx.music / "once.mp3", once);
+    write(fx.music / "thrice.mp3", thrice);
+    write(fx.music / "plain.mp3", "read 3 3 Plain");
+
+    ks::library::ScanOptions options = fx.options(kStart);
+    options.first_retry = milliseconds{40};
+    options.second_retry = milliseconds{80};
+    const ks::library::ScanReport report = fx.scan(*db, options);
+    CAPTURE(report.messages);
+    CHECK_FALSE(report.whole);
+    // The reader says "no answer is owed" if it's asked for one while none
+    // is: that would be a lost reader's line.
+    REQUIRE(report.messages.size() == 1);
+    CHECK(report.messages.front() ==
+          (fx.music / "thrice.mp3").string() + ": unavailable: no worker");
+    CHECK(report.folders.front().counts.added == 2);
+    CHECK(report.folders.front().counts.unavailable == 1);
+    CHECK(fx.asks_for(once) == 2);
+    CHECK(fx.asks_for(thrice) == 3);
+    CHECK(fx.asks_for("read 3 3 Plain") == 1);
+
+    std::vector<std::chrono::steady_clock::time_point> times;
+    for (const auto& [text, when] : fx.asks) {
+        if (text == thrice) {
+            times.push_back(when);
+        }
+    }
+    REQUIRE(times.size() == 3);
+    CHECK(times.at(1) - times.at(0) >= options.first_retry);
+    CHECK(times.at(2) - times.at(1) >= options.second_retry);
+
+    const ks::library::Listing listing = listing_of(*db);
+    CHECK(listing.files.size() == 2);
+    CHECK(std::ranges::find(listing.files, "thrice.mp3", &ks::library::File::path) ==
+          listing.files.end());
+}
+
+TEST_CASE("reading: NotSupported stops the asking", "[library]") {
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    constexpr std::size_t kFiles = 30;
+    for (std::size_t i = 0; i < kFiles; ++i) {
+        const std::string name = "f" + std::to_string(10 + i);
+        write(fx.music / (name + ".mp3"),
+              i == 2 ? std::string{"stop"} : "read " + std::to_string(i + 1) + " 0 " + name);
+    }
+    const ks::library::ScanReport report = fx.scan(*db, fx.options(kStart));
+    CAPTURE(report.messages);
+    CHECK_FALSE(report.whole);
+    REQUIRE(report.messages.size() == 1);
+    CHECK(report.messages.front() ==
+          (fx.music / "f12.mp3").string() + ": unavailable: kool_spin is stopping");
+    CHECK(report.folders.front().counts.added == 2);
+    CHECK(report.folders.front().counts.unavailable == kFiles - 2);
+    CHECK(fx.asks.size() < kFiles);
+    for (const auto& [text, when] : fx.asks) {
+        CHECK(fx.asks_for(text) == 1);
+    }
+    CHECK(listing_of(*db).files.size() == 2);
+}
+
+TEST_CASE("reading: a progress line while files are read", "[library]") {
+    using std::chrono::milliseconds;
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    write(fx.music / "a.mp3", "read 1 1 A");
+    write(fx.music / "b.mp3", "flaky 1 2 2 B");
+
+    ks::library::ScanOptions options = fx.options(kStart);
+    options.first_retry = milliseconds{100};
+    options.progress_every = milliseconds{20};
+    const ks::library::ScanReport report = fx.scan(*db, options);
+    CAPTURE(report.messages);
+    CHECK(report.whole);
+    REQUIRE_FALSE(report.messages.empty());
+    // While b waits to be asked again, a has been read.
+    CHECK(std::ranges::count(report.messages, std::string{"read 1 of 2 files"}) >= 1);
+    for (const std::string& line : report.messages) {
+        CHECK((line == "read 1 of 2 files" || line == "read 2 of 2 files"));
+    }
 }
