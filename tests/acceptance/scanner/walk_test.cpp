@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -238,13 +239,24 @@ TEST_CASE("Scanner: names that are skipped", "[scanner]") {
 #endif
     write_script(music / "two\nlines.mp3", tagged("lines", "audio lines"));
     ++skipped;
-    // A full path longer than 4,096 bytes, in a folder whose own path isn't.
-    const std::string component(250, 'd');
-    const int depth = static_cast<int>((ks::ipc::kMaxPathSize - 1 - music.string().size()) /
-                                       (component.size() + 1));
-    const DeepFile deep{music, component, depth, std::string(250, 'n') + ".mp3"};
-    REQUIRE(deep.path().size() > ks::ipc::kMaxPathSize);
-    REQUIRE(fs::path{deep.path()}.parent_path().string().size() < ks::ipc::kMaxPathSize);
+    // The longest full path the system opens in one call: PATH_MAX counts
+    // the terminating NUL (4,095 bytes on Linux, 1,023 on macOS). Deep in
+    // one folder, a file whose full path is exactly that is found, and one
+    // a byte longer is skipped. The folder's depth leaves 20 to 220 bytes
+    // for the names.
+    constexpr std::size_t kLongest = static_cast<std::size_t>(PATH_MAX) - 1;
+    const std::string component(200, 'd');
+    const std::size_t room = kLongest - music.string().size() - 1;
+    const std::size_t depth = (room - 20) / (component.size() + 1);
+    const std::size_t name_size = room - (depth * (component.size() + 1));
+    REQUIRE(name_size >= 20);
+    REQUIRE(name_size <= 220);
+    const DeepFile longest{music, component, static_cast<int>(depth),
+                           std::string(name_size - 4, 'e') + ".mp3"};
+    const DeepFile too_long{music, component, static_cast<int>(depth),
+                            std::string(name_size - 3, 'n') + ".mp3"};
+    REQUIRE(longest.path().size() == kLongest);
+    REQUIRE(too_long.path().size() == kLongest + 1);
     ++skipped;
 
     std::vector<std::string> lines;
@@ -252,9 +264,13 @@ TEST_CASE("Scanner: names that are skipped", "[scanner]") {
     options.on_message = [&lines](std::string_view line) { lines.emplace_back(line); };
     const ks::library::ScanReport report = lib.scan(options);
     CHECK(report.whole);
-    CHECK(report_for(report, music).counts == counts(1, 1, 0, 0, 0, 0, 0, 0, skipped));
-    CHECK(paths_in(lib.listing(), music) == std::vector<std::string>{"ok.mp3"});
-    CHECK(lib.fake().asks().size() == 1);
+    CHECK(report_for(report, music).counts == counts(2, 2, 0, 0, 0, 0, 0, 0, skipped));
+    // Sorted by bytes: the deep folders' 'd' comes before 'o'.
+    const std::string longest_path = longest.path().substr(music.string().size() + 1);
+    CHECK(paths_in(lib.listing(), music) == std::vector<std::string>{longest_path, "ok.mp3"});
+    CHECK(lib.fake().asks().size() == 2);
+    CHECK(lines_with(report.messages, {"/" + too_long.path().substr(too_long.path().rfind('/') + 1),
+                                       "skipped: "}) == 1);
 
     CAPTURE(report.messages);
     CHECK(lines == report.messages);

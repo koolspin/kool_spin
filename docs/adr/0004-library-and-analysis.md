@@ -102,7 +102,7 @@ Constraints:
 ### 5. Folders and scanning
 
 - **Library folders** are the folders the user adds to the library. `ks-library scan` rescans them incrementally (section 4), and writes in batches, each a transaction.
-- **What counts as music** is decided by the file's extension, from the formats the read job knows. Hidden files and folders are skipped, which leaves out the `._` files macOS writes on FAT drives. Symbolic links to files are followed, and those to folders aren't. A file whose path isn't valid UTF-8, or has a control character, is skipped and reported. (Added in step 4.)
+- **What counts as music** is decided by the file's extension, from the formats the read job knows. Hidden files and folders are skipped, which leaves out the `._` files macOS writes on FAT drives. Symbolic links to files are followed, and those to folders aren't. A file whose path isn't valid UTF-8, or has a control character, or is too long for the system to open (over 4,095 bytes on Linux, 1,023 on macOS), is skipped and reported. (Added in step 4.)
 - **An offline folder,** one that doesn't exist, or that holds no music where the library has files, is skipped, and its files are left as they were, so that an unplugged drive doesn't mark its files missing. (Added in step 4.)
 - **`kool_spin` only when needed:** a scan connects to the supervisor when the first file needs a worker, so a rescan with nothing to read doesn't need `kool_spin` running. (Added in step 4.)
 - **No live notifications in Phase 2.** A command-line tool that exits when its command finishes can't watch anything. inotify (Linux) and FSEvents (macOS) arrive in Phase 3, in the UI process, which keeps running and has a screen to show the changes on.

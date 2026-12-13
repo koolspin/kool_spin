@@ -111,14 +111,20 @@ TEST_CASE("walk: skipped names") {
     CHECK(skip_reason("/music", "a\tb.mp3") == SkipReason::ControlCharacter);
     CHECK(skip_reason("/music", "a\x7F.mp3") == SkipReason::ControlCharacter);
 
-    // The full path is "/music/" and the relative path: 4,096 bytes in all
-    // is allowed, one more isn't.
+    // The full path is "/music/" and the relative path: the system's limit
+    // in all is allowed, one more byte isn't. PATH_MAX counts the NUL.
+    using ks::library::detail::kMaxFullPath;
+#ifdef __APPLE__
+    CHECK(kMaxFullPath == 1023);
+#else
+    CHECK(kMaxFullPath == 4095);
+#endif
     const std::string_view root = "/music";
-    const std::string longest(4096 - root.size() - 1, 'a');
+    const std::string longest(kMaxFullPath - root.size() - 1, 'a');
     CHECK_FALSE(skip_reason(root, longest).has_value());
     CHECK(skip_reason(root, longest + "a") == SkipReason::TooLong);
-    CHECK_FALSE(skip_reason("/", std::string(4095, 'a')).has_value());
-    CHECK(skip_reason("/", std::string(4096, 'a')) == SkipReason::TooLong);
+    CHECK_FALSE(skip_reason("/", std::string(kMaxFullPath - 1, 'a')).has_value());
+    CHECK(skip_reason("/", std::string(kMaxFullPath, 'a')) == SkipReason::TooLong);
 
     CHECK_FALSE(ks::library::detail::describe(SkipReason::NotUtf8).empty());
     CHECK_FALSE(ks::library::detail::describe(SkipReason::ControlCharacter).empty());

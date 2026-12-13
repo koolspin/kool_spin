@@ -8,6 +8,8 @@
 
 #include <sys/stat.h>
 
+#include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -17,6 +19,11 @@
 #include <vector>
 
 namespace ks::library::detail {
+
+/// The longest full path a music file may have (requirement 7): the longest
+/// the system opens in one call. PATH_MAX counts the terminating NUL, so
+/// it's 4,095 bytes on Linux, and 1,023 on macOS.
+inline constexpr std::size_t kMaxFullPath = static_cast<std::size_t>(PATH_MAX) - 1;
 
 /// A file's status (requirement 9): its size, and its modification and
 /// status-change times in nanoseconds since the Unix epoch.
@@ -44,7 +51,7 @@ enum class SkipReason : std::uint8_t {
     NotUtf8,
     /// Its relative path has a control character (U+0000–U+001F, U+007F).
     ControlCharacter,
-    /// Its full path is longer than ipc::kMaxPathSize.
+    /// Its full path is longer than kMaxFullPath.
     TooLong,
 };
 

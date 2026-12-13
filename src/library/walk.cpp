@@ -337,6 +337,9 @@ bool valid_utf8(std::string_view text) noexcept {
     return true;
 }
 
+// A path the scan stores, it must be able to load on a deck too.
+static_assert(kMaxFullPath <= ipc::kMaxPathSize);
+
 std::optional<SkipReason> skip_reason(std::string_view root, std::string_view relative) noexcept {
     if (!valid_utf8(relative)) {
         return SkipReason::NotUtf8;
@@ -352,7 +355,7 @@ std::optional<SkipReason> skip_reason(std::string_view root, std::string_view re
     // The full path: the root, a '/' unless the root ends in one, and the
     // relative path.
     const std::size_t separator = root.ends_with('/') ? 0 : 1;
-    if (root.size() + separator + relative.size() > ipc::kMaxPathSize) {
+    if (root.size() + separator + relative.size() > kMaxFullPath) {
         return SkipReason::TooLong;
     }
     return std::nullopt;
@@ -365,8 +368,13 @@ std::string_view describe(SkipReason reason) noexcept {
     case SkipReason::ControlCharacter:
         return "its name has a control character";
     case SkipReason::TooLong:
-        static_assert(ipc::kMaxPathSize == 4096);
-        return "its path is longer than 4096 bytes";
+#ifdef __APPLE__
+        static_assert(kMaxFullPath == 1023);
+        return "its path is longer than 1023 bytes, the most macOS can open";
+#else
+        static_assert(kMaxFullPath == 4095);
+        return "its path is longer than 4095 bytes, the most Linux can open";
+#endif
     }
     return "its name can't be stored";
 }
