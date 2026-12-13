@@ -165,6 +165,26 @@ TEST_CASE("walk: which entries are found") {
     CHECK(walked->files[2].status.size == 6);
 }
 
+TEST_CASE("walk: links named as music that lead nowhere are ignored") {
+    const TempDir temp;
+    REQUIRE_FALSE(temp.path().empty());
+    const fs::path root = temp.path() / "music";
+    write_file(root / "ok.mp3");
+    write_file(temp.path() / "outside" / "target.wav");
+    fs::create_symlink("self.mp3", root / "self.mp3");
+    fs::create_symlink("b.mp3", root / "a.mp3");
+    fs::create_symlink("a.mp3", root / "b.mp3");
+    // Through a file, as if it were a folder.
+    fs::create_symlink(temp.path() / "outside" / "target.wav" / "x.mp3", root / "through.mp3");
+
+    const auto walked = ks::library::detail::walk_folder(root);
+    REQUIRE(walked.has_value());
+    CHECK(found_paths(*walked) == std::vector<std::string>{"ok.mp3"});
+    CHECK(walked->skipped.empty());
+    CHECK(walked->unstatable.empty());
+    CHECK(walked->whole());
+}
+
 TEST_CASE("walk: skipped names are listed, not statted") {
     const TempDir temp;
     REQUIRE_FALSE(temp.path().empty());

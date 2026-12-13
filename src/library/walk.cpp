@@ -257,8 +257,11 @@ private:
         const std::string owned{name};
         if (::fstatat(fd, owned.c_str(), &info, 0) != 0) {
             const int error = errno;
-            // Gone since it was listed (requirement 21), or a dangling link.
-            if (error != ENOENT) {
+            // Gone since it was listed (requirement 21). A link that leads
+            // nowhere is ignored (requirement 6): its target is gone, or is a
+            // loop of links, or its path goes through a file.
+            const bool dangling = link && (error == ELOOP || error == ENOTDIR);
+            if (error != ENOENT && !dangling) {
                 walk_.unstatable.push_back({.path = std::move(path), .error = error_text(error)});
             }
             return;
