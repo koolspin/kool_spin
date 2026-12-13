@@ -9,6 +9,10 @@ tests/acceptance/*
 tests/guardrails/*
 tests/*/golden/*
 
+# The hardware tier: its script and what it measured on the reference machines
+tools/hardware.sh
+docs/hardware/*
+
 # Build, warning, sanitizer, and lint configuration
 CMakePresets.json
 cmake/*

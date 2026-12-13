@@ -13,6 +13,7 @@ Exit criteria are tagged `[auto]` (CI or a loop can verify it) or `[manual]` (ne
 ## Test hardware
 
 - Linux laptop (Ubuntu 24.04, PipeWire, x86_64) and a Mac.
+- The hardware tier's reference machines (`docs/process.md`, "Timing: CI and the hardware tier"): a Linux desktop (Ubuntu 24.04, AMD Ryzen 7 7840HS), the MacBook, and the Linux laptop with the Inpulse 500 where the audio path matters.
 - Hercules DJControl Inpulse 500: MIDI controller with a built-in audio interface (24-bit, 44.1 kHz; master on outputs 1–2, headphones on outputs 3–4). Mixxx ships a mapping for it (added in Mixxx 2.5.1).
 
 ## Phase 0: Foundations
