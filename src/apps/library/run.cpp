@@ -162,6 +162,10 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
         }
         return read_files(dir, *read, out, err);
     }
+    if (std::holds_alternative<ScanFolders>(invocation.request)) {
+        // Not built yet (specs/scanner/plan.md task 8). Nothing is opened.
+        return fail(err, "scan isn't available yet");
+    }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {
         return fail(err, folder.error());
