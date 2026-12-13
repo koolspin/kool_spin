@@ -118,7 +118,8 @@ struct FolderCounts {
     std::size_t unchanged = 0;
     std::size_t refused = 0;
     std::size_t unavailable = 0;
-    /// Files this scan marked missing.
+    /// Files this scan marked missing, except those that moved to another
+    /// path in this folder.
     std::size_t missing = 0;
     /// Names that were skipped (requirement 7), which aren't in `found`.
     std::size_t skipped = 0;

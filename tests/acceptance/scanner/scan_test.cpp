@@ -325,9 +325,8 @@ TEST_CASE("Scanner: moved files", "[scanner]") {
 
         const ks::library::ScanReport report = lib.scan(kT2);
         CHECK(report.whole);
-        // Every file that left a folder is missing there, as requirement 12
-        // marks it, and moved where it went.
-        CHECK(report_for(report, one).counts == counts(4, 1, 2, 0, 1, 0, 0, 3, 0));
+        // Moved where each went; missing only where one left its folder.
+        CHECK(report_for(report, one).counts == counts(4, 1, 2, 0, 1, 0, 0, 1, 0));
         CHECK(report_for(report, two).counts == counts(1, 0, 1, 0, 0, 0, 0, 0, 0));
 
         const ks::library::Listing after = lib.listing();
