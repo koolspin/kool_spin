@@ -5,6 +5,7 @@
 
 #include <ks/library/database.h>
 
+#include "lookup.h"
 #include <SQLiteCpp/Database.h>
 #include <SQLiteCpp/Exception.h>
 #include <SQLiteCpp/Statement.h>
@@ -84,23 +85,7 @@ bool good_name(std::string_view name) {
     return true;
 }
 
-/// `name` fit for a one-line message: control characters and bytes that
-/// aren't valid UTF-8 become `\xNN`.
-std::string printable(std::string_view name) {
-    std::string out;
-    std::size_t at = 0;
-    while (at < name.size()) {
-        const std::size_t length = sequence_length(name, at);
-        if (length == 0 || (length == 1 && is_control(name[at]))) {
-            out += std::format("\\x{:02X}", static_cast<unsigned char>(name[at]));
-            ++at;
-        } else {
-            out.append(name.substr(at, length));
-            at += length;
-        }
-    }
-    return out;
-}
+using detail::printable;
 
 /// Whether `inner` is `outer` or inside it, comparing whole components, so
 /// that `/music2` isn't inside `/music`.
@@ -154,6 +139,36 @@ std::string lexical(const fs::path& path) {
 }
 
 } // namespace
+
+namespace detail {
+
+std::string printable(std::string_view text) {
+    std::string out;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t length = sequence_length(text, at);
+        if (length == 0 || (length == 1 && is_control(text[at]))) {
+            out += std::format("\\x{:02X}", static_cast<unsigned char>(text[at]));
+            ++at;
+        } else {
+            out.append(text.substr(at, length));
+            at += length;
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> folder_candidates(const fs::path& path) {
+    std::vector<std::string> candidates{lexical(path)};
+    std::error_code code;
+    const fs::path canonical = fs::canonical(path, code);
+    if (!code && canonical.string() != candidates.front()) {
+        candidates.push_back(canonical.string());
+    }
+    return candidates;
+}
+
+} // namespace detail
 
 std::expected<Added, FolderFailure> add_music_folder(Database& database, const fs::path& path,
                                                      std::chrono::system_clock::time_point now) {
@@ -234,13 +249,7 @@ std::expected<std::string, FolderFailure> remove_music_folder(Database& database
     if (!db) {
         return std::unexpected{db.error()};
     }
-    // The path as given, lexically; then, if it exists, its canonical path.
-    std::vector<std::string> candidates{lexical(path)};
-    std::error_code code;
-    const fs::path canonical = fs::canonical(path, code);
-    if (!code && canonical.string() != candidates.front()) {
-        candidates.push_back(canonical.string());
-    }
+    const std::vector<std::string> candidates = detail::folder_candidates(path);
 
     SQLite::Database& connection = **db;
     try {
