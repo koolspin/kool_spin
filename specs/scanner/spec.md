@@ -259,9 +259,9 @@ Everywhere:
 
 - [ ] `[auto]` **The earlier steps' tests** all pass, unchanged, except library-core's, which count schema versions from `kSchemaVersion` instead of 1 (see **Context**).
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
-- [x] `[manual]` **Real music,** on Linux and macOS: a first scan of the maintainer's library reads every file, with no `refused` that the file doesn't deserve; a rescan reads nothing, and takes seconds. Then, after retagging a few files (one with the tagger keeping the modification time), renaming and moving a few, and deleting one, a rescan counts them `changed`, `moved`, and `missing`, and their rows say so. Test was performed on 2026-12-13 and passed on the MacBook AIR. 3,079 files.
-- [x] `[manual]` **A drive that comes and goes:** a music folder on a USB drive, scanned; the drive unplugged, and a scan says the folder is offline and leaves its files; plugged back in, mounted again, and a scan reads nothing. Test was performed on 2026-12-13 and passed on the MacBook AIR.
-- [x] `[manual]` **While playing,** on the Inpulse 500: a first scan of several hundred files while a deck plays causes no audible fault, and `late_blocks` in `ks-play status` doesn't rise. Test was performed on 2026-12-13 and passed on the MacBook AIR. No late_blocks and no audible faults.
+- [x] `[manual]` **Real music,** on Linux and macOS: a first scan of the maintainer's library reads every file, with no `refused` that the file doesn't deserve; a rescan reads nothing, and takes seconds. Then, after retagging a few files (one with the tagger keeping the modification time), renaming and moving a few, and deleting one, a rescan counts them `changed`, `moved`, and `missing`, and their rows say so. Test was performed on 2026-12-13 and passed on the MacBook AIR and Linux laptop. 3,079 files.
+- [x] `[manual]` **A drive that comes and goes:** a music folder on a USB drive, scanned; the drive unplugged, and a scan says the folder is offline and leaves its files; plugged back in, mounted again, and a scan reads nothing. Test was performed on 2026-12-13 and passed on the MacBook AIR and Linux laptop.
+- [x] `[manual]` **While playing,** on the Inpulse 500: a first scan of several hundred files while a deck plays causes no audible fault, and `late_blocks` in `ks-play status` doesn't rise. Test was performed on 2026-12-13 and passed on the MacBook AIR and Linux laptop. No late_blocks and no audible faults.
 
 ## Out of scope
 
