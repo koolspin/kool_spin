@@ -151,7 +151,7 @@ TEST_CASE("Library: killed mid-migration", "[library-core]") {
         const fs::path timing = dir.path() / ("timing-" + std::to_string(run));
         create_library(timing);
         window = std::min(window, timed(scratch, {"migrate", timing.string()}));
-        CHECK(query_int(timing / "library.db", "PRAGMA user_version") == 2);
+        CHECK(query_int(timing / "library.db", "PRAGMA user_version") == kNext);
         CHECK(query_int(timing / "library.db", "SELECT count(*) FROM test_rows") == kSlowRows);
     }
     const std::chrono::microseconds shortest = window;
@@ -169,9 +169,9 @@ TEST_CASE("Library: killed mid-migration", "[library-core]") {
         CHECK(query_text(file, "PRAGMA integrity_check") == "ok");
         const std::int64_t version = query_int(file, "PRAGMA user_version");
         CAPTURE(version);
-        REQUIRE((version == 1 || version == 2));
+        REQUIRE((version == kProgram || version == kNext));
         SQLite::Database db{file.string(), SQLite::OPEN_READONLY};
-        if (version == 1) {
+        if (version == kProgram) {
             CHECK(!has_table(db, "test_rows"));
         } else {
             CHECK(db.execAndGet("SELECT count(*) FROM test_rows").getInt() == kSlowRows);

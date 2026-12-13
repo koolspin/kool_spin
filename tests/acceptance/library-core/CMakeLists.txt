@@ -25,8 +25,11 @@ target_compile_definitions(ks_library_core_acceptance_tests PRIVATE
     KS_LIBRARY_HELPER_PATH="$<TARGET_FILE:ks_library_helper>")
 add_dependencies(ks_library_core_acceptance_tests ks-library ks_library_helper)
 
-# ks-library's argument parser's fuzz target, run under the fuzz preset only.
+# ks-library's argument parser's fuzz target, run under the fuzz preset only,
+# from a command line of each kind: arguments separated by NUL bytes.
+file(GLOB args_seeds CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/args-seeds/*")
 ks_add_fuzz_target(ks_library_args_fuzz
     SOURCES library_args_fuzz.cpp
     RUNS 1000000
-    LIBRARIES ks::library_app)
+    LIBRARIES ks::library_app
+    SEED_INPUTS ${args_seeds})

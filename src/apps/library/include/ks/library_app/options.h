@@ -45,10 +45,18 @@ struct ReadFiles {
     std::vector<std::string> files;
 };
 
+/// `scan [--full] [<folder>...]` (specs/scanner/spec.md requirement 25).
+struct ScanFolders {
+    bool full = false;
+    /// Absolute: each argument resolved against the working directory,
+    /// lexically, as for FolderRemove. Empty: every music folder.
+    std::vector<std::filesystem::path> folders;
+};
+
 /// `--help`.
 struct Help {};
 
-using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, Help>;
+using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders, Help>;
 
 /// A parsed command line.
 struct Invocation {
@@ -56,7 +64,8 @@ struct Invocation {
     /// nothing for the default folder.
     std::optional<std::filesystem::path> library_dir;
     /// `--runtime-dir`'s value, made absolute against the working directory:
-    /// only with ReadFiles. Nothing for the default directory.
+    /// only with ReadFiles and ScanFolders. Nothing for the default
+    /// directory.
     std::optional<std::filesystem::path> runtime_dir = std::nullopt;
     Request request;
 };

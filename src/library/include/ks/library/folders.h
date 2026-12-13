@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,10 @@ struct MusicFolder {
     std::string path;
     /// When it was added, from the writer's clock.
     std::chrono::sys_seconds added_at;
+    /// The start of the last scan that walked it whole, and read or refused
+    /// every file in it that needed reading (specs/scanner/spec.md
+    /// requirement 22); nothing if none has.
+    std::optional<std::chrono::sys_seconds> scanned_at = std::nullopt;
 };
 
 /// Why a music-folder operation failed.

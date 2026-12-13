@@ -5,9 +5,11 @@
 add_library(ks_library STATIC
     backups.cpp
     database.cpp
+    files.cpp
     folders.cpp
     open.cpp
-    paths.cpp)
+    paths.cpp
+    scan.cpp)
 add_library(ks::library ALIAS ks_library)
 
 target_sources(ks_library PUBLIC
@@ -15,12 +17,15 @@ target_sources(ks_library PUBLIC
     BASE_DIRS include
     FILES
         include/ks/library/database.h
+        include/ks/library/files.h
         include/ks/library/folders.h
-        include/ks/library/paths.h)
+        include/ks/library/paths.h
+        include/ks/library/scan.h)
 
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)
-# database.h exposes the SQLiteCpp connection, so SQLiteCpp is public.
+# database.h exposes the SQLiteCpp connection, and scan.h and files.h
+# ks::ipc's messages, so both are public.
 target_link_libraries(ks_library
-    PUBLIC SQLiteCpp unofficial::sqlite3::sqlite3
-    PRIVATE ks::ipc ks::warnings)
+    PUBLIC SQLiteCpp unofficial::sqlite3::sqlite3 ks::ipc
+    PRIVATE ks::warnings)

@@ -66,12 +66,13 @@ TEST_CASE("Library backups: when", "[library-core]") {
             const Opened db = open_writer(library, true, at(third), list);
             REQUIRE(db.has_value());
             CHECK(db->backup() == BackupOutcome::Made);
-            CHECK(db->schema_version() == 2);
+            CHECK(db->schema_version() == kNext);
             REQUIRE(db->backup_path().has_value());
             CHECK(db->backup_path().value_or(fs::path{}).filename() == backup_name(third));
         }
         REQUIRE(backups(library).size() == 3);
-        CHECK(query_int(library / "backups" / backup_name(third), "PRAGMA user_version") == 1);
+        CHECK(query_int(library / "backups" / backup_name(third), "PRAGMA user_version") ==
+              kProgram);
     }
 
     SECTION("a backup dated in the future doesn't count") {
@@ -105,7 +106,7 @@ TEST_CASE("Library backups: a complete copy", "[library-core]") {
     CHECK(integrity(copy) == "ok");
     SQLite::Database db{copy.string(), SQLite::OPEN_READONLY};
     CHECK(db.execAndGet("PRAGMA application_id").getInt64() == ks::library::kApplicationId);
-    CHECK(db.execAndGet("PRAGMA user_version").getInt() == 1);
+    CHECK(db.execAndGet("PRAGMA user_version").getInt() == kProgram);
     SQLite::Statement query{db, "SELECT path FROM music_folders ORDER BY path"};
     std::vector<std::string> paths;
     while (query.executeStep()) {
@@ -156,7 +157,7 @@ TEST_CASE("Library backups: a failed backup", "[library-core]") {
         CHECK(db->backup() == BackupOutcome::Failed);
         REQUIRE(db->warning().has_value());
         CHECK(!db->warning().value_or("").empty());
-        CHECK(db->schema_version() == 1);
+        CHECK(db->schema_version() == kProgram);
     }
 
     SECTION("stops a migration") {
@@ -164,7 +165,7 @@ TEST_CASE("Library backups: a failed backup", "[library-core]") {
         const Opened db = open_writer(library, true, at(kT0 + kDay), list);
         REQUIRE(!db.has_value());
         CHECK(db.error().error == ks::library::OpenError::Backup);
-        CHECK(query_int(library / "library.db", "PRAGMA user_version") == 1);
+        CHECK(query_int(library / "library.db", "PRAGMA user_version") == kProgram);
     }
 
     CHECK(bytes_of(library / "backups") == "in the way");
