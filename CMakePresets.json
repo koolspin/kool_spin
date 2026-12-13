@@ -96,6 +96,15 @@
         "ASAN_OPTIONS": "detect_stack_use_after_return=1:strict_init_order=1",
         "UBSAN_OPTIONS": "print_stacktrace=1"
       }
+    },
+    {
+      "name": "hardware",
+      "displayName": "Hardware tier: the [hardware] tests, timed, on a reference machine (tools/hardware.sh)",
+      "inherits": "test-base",
+      "configurePreset": "release",
+      "environment": { "KS_HARDWARE": "1" },
+      "filter": { "include": { "label": "^hardware$" } },
+      "execution": { "noTestsAction": "error", "jobs": 1 }
     }
   ],
   "workflowPresets": [

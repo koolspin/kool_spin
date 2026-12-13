@@ -17,7 +17,7 @@ You are one pass of an unattended build loop for one kool_spin feature. Each pas
 
        cmake --preset debug && cmake --build --preset debug && ctest --preset debug -L acceptance
 
-   Acceptance tests (CTest label `acceptance`) describe the finished feature, so some fail until the last task is done. None that pass now may fail after your change.
+   Acceptance tests (CTest label `acceptance`) describe the finished feature, so some fail until the last task is done. None that pass now may fail after your change. Tests tagged `[hardware]` skip themselves here: they measure speed on the maintainer's machines, and their criteria are the maintainer's to check, like `[manual]` ones.
 4. Implement the task, with unit tests for new behavior. Follow `CLAUDE.md`: the real-time rules, `KS_NONBLOCKING`, naming, and SPDX headers.
 5. Run the checks. All of them must pass:
    - For each of the `debug`, `asan`, and `rtsan` presets (`rtsan` on Linux only), every test except the acceptance tests:

@@ -210,3 +210,24 @@ if(KS_SANITIZER STREQUAL "rtsan")
     set_tests_properties(guardrail.rtsan_reports_locking PROPERTIES
         PASS_REGULAR_EXPRESSION "Intercepted call to real-time unsafe function `pthread_mutex_lock` in real-time context")
 endif()
+
+# Guardrail: prove that a [hardware] test skips itself unless tools/hardware.sh
+# runs it, and runs when it does (docs/process.md, "Timing: CI and the
+# hardware tier"). The canary's one test fails once past the gate. It isn't
+# discovered as a Catch2 test, so it has no 'hardware' label of its own, and
+# the hardware preset never runs it.
+add_executable(ks_hardware_canary guardrails/hardware_gate.cpp)
+target_link_libraries(ks_hardware_canary PRIVATE ks::warnings Catch2::Catch2WithMain)
+target_include_directories(ks_hardware_canary PRIVATE ${PROJECT_SOURCE_DIR}/tests/acceptance)
+add_test(NAME guardrail.hardware_tests_skip_by_default
+    COMMAND ${CMAKE_COMMAND} -E env --unset=KS_HARDWARE $<TARGET_FILE:ks_hardware_canary>)
+# Catch2 exits with 4 when every test it ran was skipped.
+set_tests_properties(guardrail.hardware_tests_skip_by_default PROPERTIES
+    PASS_REGULAR_EXPRESSION "1 skipped")
+# A build with a sanitizer skips them even when asked: it can't measure speed.
+if(NOT KS_SANITIZER)
+    add_test(NAME guardrail.hardware_tests_run_when_asked
+        COMMAND ${CMAKE_COMMAND} -E env KS_HARDWARE=1 $<TARGET_FILE:ks_hardware_canary>)
+    set_tests_properties(guardrail.hardware_tests_run_when_asked PROPERTIES
+        PASS_REGULAR_EXPRESSION "past the hardware gate")
+endif()

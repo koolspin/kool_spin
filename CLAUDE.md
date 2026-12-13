@@ -32,6 +32,8 @@ Before committing: the `debug`, `asan`, and `rtsan` workflows pass, and `tools/l
 
 In a build loop on Linux, Claude Code's sandbox blocks Unix sockets, so every test that starts `kool_spin` fails there, before it checks anything: `can't open the supervisor socket: Operation not permitted`. That isn't the loop's to fix. Write `BLOCKED.md` saying so rather than retrying; the maintainer runs those tests outside the sandbox.
 
+Tests that measure speed are tagged `[hardware]` and skip themselves except under `tools/hardware.sh <machine>`, which runs them on the maintainer's reference machines and records the results in `docs/hardware/`. CI's tests count work rather than timing it, and their deadlines only catch hangs (`docs/process.md`, "Timing: CI and the hardware tier").
+
 CI (`.github/workflows/ci.yml`) runs every preset on Linux, `debug`/`release`/`asan`/`tsan` on macOS arm64, and lint, on every pull request and on pushes to `main`. Every night, its stress jobs run every test on `main` ten times, on Linux `tsan` and macOS `release`. `tools/ci-flakes.sh` groups CI's failures by test. The LLVM version is pinned in three places that must agree: `cmake/KsToolchain.cmake`, `tools/lint.sh`, and `ci.yml`. vcpkg is pinned by `builtin-baseline` in `vcpkg.json`; CI checks out exactly that commit.
 
 macOS `tsan` doesn't report data races in struct copies, by assignment or `memcpy`, only in scalar accesses, so Linux `tsan` is the check for data races.

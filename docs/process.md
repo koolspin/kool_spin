@@ -16,7 +16,7 @@ Each phase in the [roadmap](roadmap.md) says which parts are built which way.
 | 3. Plan | A loop, in planning mode (one pass) | `specs/<feature>/plan.md`, which the maintainer skims |
 | 4. Build | A loop, in build mode (one pass per task) | Commits, each leaving every check passing |
 | 5. Handoff | The loop's last pass | `specs/<feature>/pr-description.md` |
-| 6. Review | Maintainer | Checks the `[manual]` criteria, pushes, opens the pull request, merges |
+| 6. Review | Maintainer | Checks the `[manual]` and `[hardware]` criteria, pushes, opens the pull request, merges |
 
 Steps 1 and 2 are committed on the feature's branch before any loop runs. Once they're approved, the spec and the acceptance tests are protected: a loop can't change what "done" means.
 
@@ -52,10 +52,28 @@ Acceptance tests start real processes, and CI runs them on shared machines that 
   - a build with a sanitizer runs one try, and doesn't require it to be on time.
 
   A deadline with seconds to spare isn't a wall-clock check: missing it means something is wrong, so it fails at once. The spec's criterion says which of its checks are wall-clock checks. Two older tests, "Render core: load and late blocks" and "Worker: stopping", retry in their own way, which their criteria describe.
+
+  These tests came before the hardware tier (see **Timing: CI and the hardware tier**). A new test doesn't add a wall-clock check: it checks the behaviour in CI with a deadline that only catches a hang, and the speed in the hardware tier. The existing ones keep their five tries until they're split that way.
 - **Make the next failure explain itself.** A check that depends on what `kool_spin` did captures its log (`CAPTURE(contents(session.kool_spin_log()))`), so a failure in CI shows why.
 - **No commas in test names.** Catch2 reads a comma in a test spec as "or", so running a test by such a name runs other tests instead, and can pass without running it.
 
 **When a test fails in CI:** rerun only the failed job first. Then find the cause from the job's log (see **Tips**), even if the rerun passed, and fix it in a pull request of its own.
+
+## Timing: CI and the hardware tier
+
+CI's runners are shared machines, and its macOS runners are virtual ones. A check of how fast something is measures the runner as much as the code, and most of the failures CI has had were such checks. A pass there says little about a laptop on stage, and a failure often says nothing about the code. So timing is checked in two tiers.
+
+**In CI, count work, not time.** A test that CI runs checks what the code does, not how fast:
+- Where a requirement is about speed, the test checks, deterministically, the work that would make it slow: that a rescan opens no file, that a search uses its index, that a step runs once per block, not once per frame.
+- A deadline only catches a hang. It allows at least ten times what the work takes on a quiet machine, and missing it fails at once, with no second try.
+
+**Speed is measured on the reference machines,** in the hardware tier:
+- **The tests:** a test that checks a speed is tagged `[hardware]`, which is also its CTest label, and its first line is `ks::test::hardware_test_only()` (`tests/acceptance/hardware.h`). It reports each measurement with `report_measurement()`, and checks the limit itself. It usually sits beside the CI test of the same behaviour, and shares its setup.
+- **Where they run:** only under `tools/hardware.sh`, which sets `KS_HARDWARE=1`. Everywhere else they skip themselves, whatever `ctest`'s filters: in CI, in build loops, and in any build with a sanitizer. The guardrails `guardrail.hardware_tests_skip_by_default` and `guardrail.hardware_tests_run_when_asked` prove it.
+- **Running them:** `tools/hardware.sh <machine>` builds `release`, runs the `[hardware]` tests one at a time through the `hardware` test preset, and adds what they measured to `docs/hardware/<machine>.md`, with the commit, the machine, its power source, and its load. It refuses to run on battery. Run it on an idle machine, plugged in, with nothing else building or playing.
+- **The reference machines** are the maintainer's: the Linux desktop, the MacBook, and the Linux laptop with the Inpulse 500 where the audio path matters (roadmap, **Test hardware**).
+- **In a spec,** such a criterion is tagged `[hardware]`, and names its limit and its machines. A build loop writes its test, which it can't check, and leaves the criterion unticked, like a `[manual]` one. Before the pull request is merged, the maintainer runs `tools/hardware.sh` on each machine, or has Claude run it on the Linux desktop, commits the results, and ticks the criterion with the measurement.
+- **The results are protected,** so a slowdown shows up as a diff in review, and a loop can't write them.
 
 ## Running a loop
 
@@ -167,7 +185,7 @@ The runner exited with code 2. The pass took 24 seconds and cost $0.22.
 ## Protected paths
 
 `tools/loop/protected-paths` lists them:
-- acceptance, guardrail, and golden tests;
+- acceptance, guardrail, and golden tests, and the hardware tier's script and results;
 - build, warning, sanitizer, and lint configuration;
 - `vcpkg.json`;
 - `CLAUDE.md`, the ADRs, this file, the roadmap, approved specs, and the spec templates;
