@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Scanning the music folders (specs/scanner/spec.md requirements 10 to 14,
-// 19, 21, 22, and 25 to 27): the walks and their transactions. Files that
-// need reading are counted unavailable until reading is built.
+// 19, 21, 22, and 25 to 27): the walks and their transactions, then the reads
+// (reading.cpp).
 
 #include <ks/library/scan.h>
 
 #include <ks/library/database.h>
 
 #include "lookup.h"
+#include "reading.h"
 #include "walk.h"
 #include <SQLiteCpp/Database.h>
 #include <SQLiteCpp/Statement.h>
@@ -50,15 +51,8 @@ struct Row {
     bool missing = false;
 };
 
-/// A music file that needs reading (requirement 11).
-struct ToRead {
-    /// Its music folder's index in the report.
-    std::size_t folder = 0;
-    /// Relative to its music folder.
-    std::string path;
-    /// Its row, if it has one.
-    std::optional<std::int64_t> row;
-};
+using detail::ReadOutcome;
+using detail::ReadRequest;
 
 /// `relative`, a path in the music folder `root`, as a full path.
 std::string full_path(std::string_view root, std::string_view relative) {
@@ -96,7 +90,7 @@ public:
               std::chrono::floor<std::chrono::seconds>(options.start).time_since_epoch().count()} {}
 
     /// Scans `folders`, sorted by path.
-    ScanReport run(const std::vector<Folder>& folders) && {
+    ScanReport run(const std::vector<Folder>& folders, const Connect& connect) && {
         report_.whole = true;
         whole_.assign(folders.size(), false);
         for (std::size_t i = 0; i < folders.size(); ++i) {
@@ -104,7 +98,7 @@ public:
             report_.folders.push_back({.path = folder.path, .offline = false, .counts = {}});
             walk(i, folder);
         }
-        read_files();
+        read_files(connect);
         finish(folders);
         return std::move(report_);
     }
@@ -161,7 +155,7 @@ private:
         }
 
         report_problems(index, folder, found);
-        const Changes changes = classify(index, found, rows);
+        const Changes changes = classify(index, folder, found, rows);
         folder_report(index).counts.missing += changes.gone.size();
         whole_.at(index) = found.whole();
         if (!found.whole()) {
@@ -196,9 +190,17 @@ private:
     /// Compares what the walk found with the folder's rows (requirements 11
     /// to 13, and 21): counts the unchanged, queues what needs reading, and
     /// returns what the walk's transaction writes.
-    Changes classify(std::size_t index, const FolderWalk& found, const std::vector<Row>& rows) {
+    Changes classify(std::size_t index, const Folder& folder, const FolderWalk& found,
+                     const std::vector<Row>& rows) {
         FolderCounts& counts = folder_report(index).counts;
         Changes changes;
+        const auto needs_reading = [&](const std::string& path, std::optional<std::int64_t> id) {
+            to_read_.push_back({.folder = index,
+                                .folder_id = folder.id,
+                                .path = path,
+                                .full_path = full_path(folder.path, path),
+                                .row = id});
+        };
         // Both lists are sorted by the bytes of their paths: merge them.
         auto row = rows.begin();
         const auto leave_or_mark = [&](const Row& unmatched) {
@@ -223,11 +225,11 @@ private:
                         changes.back.push_back(row->id);
                     }
                 } else {
-                    to_read_.push_back({.folder = index, .path = file.path, .row = row->id});
+                    needs_reading(file.path, row->id);
                 }
                 ++row;
             } else {
-                to_read_.push_back({.folder = index, .path = file.path, .row = std::nullopt});
+                needs_reading(file.path, std::nullopt);
             }
         }
         for (; row != rows.end(); ++row) {
@@ -269,14 +271,35 @@ private:
         say(std::move(message));
     }
 
-    /// Reads the files that need it. Until reading is built, each is
-    /// unavailable, and its folder isn't scanned whole.
-    void read_files() {
-        for (const ToRead& file : to_read_) {
-            ++folder_report(file.folder).counts.unavailable;
-            whole_.at(file.folder) = false;
-            report_.whole = false;
-        }
+    /// Reads the files that need it (requirements 15 to 18, and 23), and
+    /// counts what became of each. A folder with a file left unavailable
+    /// isn't scanned whole.
+    void read_files(const Connect& connect) {
+        const detail::ReadSink sink{
+            .say = [this](std::string line) { say(std::move(line)); },
+            .done =
+                [this](std::size_t index, ReadOutcome outcome) {
+                    const std::size_t folder = to_read_.at(index).folder;
+                    FolderCounts& counts = folder_report(folder).counts;
+                    switch (outcome) {
+                    case ReadOutcome::Added:
+                        ++counts.added;
+                        break;
+                    case ReadOutcome::Changed:
+                        ++counts.changed;
+                        break;
+                    case ReadOutcome::Refused:
+                        ++counts.refused;
+                        break;
+                    case ReadOutcome::Unavailable:
+                        ++counts.unavailable;
+                        whole_.at(folder) = false;
+                        report_.whole = false;
+                        break;
+                    }
+                },
+        };
+        detail::read_files(*db_, *options_, start_, to_read_, connect, sink);
     }
 
     /// Sets `scanned_at` for the folders scanned whole (requirement 22).
@@ -310,7 +333,7 @@ private:
     /// read or refused.
     std::vector<bool> whole_;
     /// In folder-path, then path, order.
-    std::vector<ToRead> to_read_;
+    std::vector<ReadRequest> to_read_;
 };
 
 /// Every music folder, sorted by the bytes of its path.
@@ -362,7 +385,7 @@ std::expected<std::vector<Folder>, ScanFailure> chosen(std::vector<Folder> all,
 } // namespace
 
 std::expected<ScanReport, ScanFailure> scan(Database& database, const ScanOptions& options,
-                                            const Connect& /*connect*/) {
+                                            const Connect& connect) {
     if (database.read_only()) {
         return std::unexpected{
             ScanFailure{.error = ScanError::ReadOnly,
@@ -378,7 +401,7 @@ std::expected<ScanReport, ScanFailure> scan(Database& database, const ScanOption
         if (!folders) {
             return std::unexpected{std::move(folders.error())};
         }
-        return Scanner{*db, options}.run(*folders);
+        return Scanner{*db, options}.run(*folders, connect);
     } catch (const std::exception& error) {
         roll_back(*db);
         return std::unexpected{ScanFailure{.error = ScanError::Database,

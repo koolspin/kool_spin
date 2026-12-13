@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A scan's second phase (specs/scanner/spec.md requirements 2, 3, 15, 16, 18,
+// and 23): asking for each file that needs reading, and storing the answers,
+// a batch to a transaction.
+
+#include "reading.h"
+
+#include <ks/ipc/messages.h>
+#include <ks/library/scan.h>
+
+#include "lookup.h"
+#include "walk.h"
+#include <SQLiteCpp/Database.h>
+#include <SQLiteCpp/Statement.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace ks::library::detail {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+/// How long to wait for an answer while no batch is open.
+constexpr std::chrono::milliseconds kIdleWait{1'000};
+
+std::string error_text(int error) {
+    return std::error_code{error, std::system_category()}.message();
+}
+
+/// Closes a descriptor when it goes.
+class Descriptor {
+public:
+    explicit Descriptor(int fd) noexcept : fd_{fd} {}
+    Descriptor(const Descriptor&) = delete;
+    Descriptor& operator=(const Descriptor&) = delete;
+    Descriptor(Descriptor&&) = delete;
+    Descriptor& operator=(Descriptor&&) = delete;
+    ~Descriptor() {
+        if (fd_ >= 0) {
+            ::close(fd_);
+        }
+    }
+
+    [[nodiscard]] int get() const noexcept { return fd_; }
+
+private:
+    int fd_;
+};
+
+/// What a file's row is given: its status, and its track or its refusal.
+struct RowValues {
+    FileStatus status;
+    std::optional<std::int64_t> track;
+    std::optional<std::string> refused;
+    const std::array<std::string, ipc::kTagFieldCount>* tags = nullptr;
+};
+
+/// The columns that both writing statements set, as parameters 1 to 19.
+constexpr std::string_view kRowColumns =
+    "size, mtime_ns, ctime_ns, track_id, refused, title, artist, album, album_artist, genre, "
+    "comment, composer, remixer, label, grouping, year, track_number, bpm, initial_key";
+constexpr int kRowParameters = 19;
+
+/// The statements and the transaction that the answers are written with.
+class Writer {
+public:
+    Writer(SQLite::Database& db, const ScanOptions& options, std::int64_t start)
+        : db_{&db}, options_{&options}, start_{start},
+          find_track_{db, "SELECT id FROM tracks WHERE hash_version = ? AND hash = ?"},
+          add_track_{db, "INSERT INTO tracks (hash, hash_version, codec, sample_rate, channels, "
+                         "frames) VALUES (?, ?, ?, ?, ?, ?)"},
+          update_{db, std::format("UPDATE files SET ({}) = ({}), missing_since = NULL "
+                                  "WHERE id = ?",
+                                  kRowColumns, placeholders(kRowParameters))},
+          insert_{db, std::format("INSERT INTO files ({}, folder_id, path, added_at) "
+                                  "VALUES ({})",
+                                  kRowColumns, placeholders(kRowParameters + 3))} {}
+
+    /// Stores a FileRead for `request`, with the status taken when it was
+    /// opened: Added or Changed.
+    ReadOutcome read(const ReadRequest& request, const FileStatus& status,
+                     const ipc::msg::FileRead& found) {
+        begin();
+        const std::int64_t track = track_of(found);
+        write(request,
+              {.status = status, .track = track, .refused = std::nullopt, .tags = &found.tags});
+        return request.row ? ReadOutcome::Changed : ReadOutcome::Added;
+    }
+
+    /// Stores a refusal for `request`.
+    void refuse(const ReadRequest& request, const FileStatus& status, const std::string& why) {
+        begin();
+        static const std::array<std::string, ipc::kTagFieldCount> kNoTags{};
+        write(request, {.status = status, .track = std::nullopt, .refused = why, .tags = &kNoTags});
+    }
+
+    /// Commits the open batch, if any.
+    void commit() {
+        if (!open_) {
+            return;
+        }
+        db_->exec("COMMIT");
+        open_ = false;
+        if (options_->on_commit) {
+            options_->on_commit(count_);
+        }
+        count_ = 0;
+    }
+
+    /// Whether the open batch is due: full, or open for `batch_time`.
+    [[nodiscard]] bool due(Clock::time_point now) const noexcept {
+        return open_ && (count_ >= options_->batch_files || now >= deadline_);
+    }
+
+    /// How long next_read() may wait: no longer than the open batch has left.
+    [[nodiscard]] std::chrono::milliseconds wait(Clock::time_point now) const noexcept {
+        if (!open_) {
+            return kIdleWait;
+        }
+        if (now >= deadline_) {
+            return std::chrono::milliseconds{0};
+        }
+        return std::min(kIdleWait, std::chrono::ceil<std::chrono::milliseconds>(deadline_ - now));
+    }
+
+private:
+    static std::string placeholders(int count) {
+        std::string text = "?";
+        for (int i = 1; i < count; ++i) {
+            text += ", ?";
+        }
+        return text;
+    }
+
+    void begin() {
+        if (!open_) {
+            db_->exec("BEGIN IMMEDIATE");
+            open_ = true;
+            count_ = 0;
+            deadline_ = Clock::now() + options_->batch_time;
+        }
+        ++count_;
+    }
+
+    /// The track with `found`'s hash, added if there's none (requirement 2).
+    std::int64_t track_of(const ipc::msg::FileRead& found) {
+        const std::array<std::uint8_t, 16> hash = hash_bytes(found.hash_high, found.hash_low);
+        find_track_.bind(1, static_cast<std::int64_t>(found.hash_version));
+        find_track_.bind(2, hash.data(), static_cast<int>(hash.size()));
+        std::optional<std::int64_t> id;
+        if (find_track_.executeStep()) {
+            id = find_track_.getColumn(0).getInt64();
+        }
+        find_track_.reset();
+        if (id) {
+            return *id;
+        }
+        add_track_.bind(1, hash.data(), static_cast<int>(hash.size()));
+        add_track_.bind(2, static_cast<std::int64_t>(found.hash_version));
+        add_track_.bind(3, found.codec);
+        add_track_.bind(4, static_cast<std::int64_t>(found.sample_rate));
+        add_track_.bind(5, static_cast<std::int64_t>(found.channels));
+        add_track_.bind(6, static_cast<std::int64_t>(found.frames));
+        add_track_.exec();
+        add_track_.reset();
+        return db_->getLastInsertRowid();
+    }
+
+    static void bind_row(SQLite::Statement& statement, const RowValues& values) {
+        statement.bind(1, values.status.size);
+        statement.bind(2, values.status.mtime_ns);
+        statement.bind(3, values.status.ctime_ns);
+        if (values.track) {
+            statement.bind(4, *values.track);
+        } else {
+            statement.bind(4);
+        }
+        if (values.refused) {
+            statement.bind(5, *values.refused);
+        } else {
+            statement.bind(5);
+        }
+        int parameter = 6;
+        for (const std::string& tag : *values.tags) {
+            statement.bind(parameter, tag);
+            ++parameter;
+        }
+    }
+
+    /// Updates `request`'s row, keeping its `id` and `added_at`, or adds one
+    /// (requirement 16).
+    void write(const ReadRequest& request, const RowValues& values) {
+        if (request.row) {
+            bind_row(update_, values);
+            update_.bind(kRowParameters + 1, *request.row);
+            update_.exec();
+            update_.reset();
+        } else {
+            bind_row(insert_, values);
+            insert_.bind(kRowParameters + 1, request.folder_id);
+            insert_.bind(kRowParameters + 2, request.path);
+            insert_.bind(kRowParameters + 3, start_);
+            insert_.exec();
+            insert_.reset();
+        }
+    }
+
+    SQLite::Database* db_;
+    const ScanOptions* options_;
+    std::int64_t start_ = 0;
+    SQLite::Statement find_track_;
+    SQLite::Statement add_track_;
+    SQLite::Statement update_;
+    SQLite::Statement insert_;
+    bool open_ = false;
+    std::size_t count_ = 0;
+    Clock::time_point deadline_;
+};
+
+/// One run of read_files().
+class Reading {
+public:
+    Reading(SQLite::Database& db, const ScanOptions& options, std::int64_t start,
+            std::span<const ReadRequest> requests, const ReadSink& sink)
+        : writer_{db, options, start}, requests_{requests}, sink_{&sink} {}
+
+    void run(const Connect& connect) {
+        auto made = connect ? connect()
+                            : std::expected<std::unique_ptr<Reader>, std::string>{
+                                  std::unexpected{std::string{"no way to reach kool_spin"}}};
+        if (!made || *made == nullptr) {
+            sink_->say(made ? std::string{"no way to reach kool_spin"} : printable(made.error()));
+            give_up(0);
+            return;
+        }
+        reader_ = std::move(*made);
+        for (;;) {
+            while (!lost_ && waiting_.size() < ipc::kMaxClientLibraryJobs &&
+                   next_ < requests_.size()) {
+                ask(next_++);
+            }
+            // Never wait for an answer that isn't owed.
+            if (waiting_.empty()) {
+                break;
+            }
+            if (writer_.due(Clock::now())) {
+                writer_.commit();
+            }
+            auto answer = reader_->next_read(writer_.wait(Clock::now()));
+            if (!answer) {
+                if (answer.error().error == ReaderError::Timeout) {
+                    continue;
+                }
+                lose(answer.error().message);
+                break;
+            }
+            take(*answer);
+            if (writer_.due(Clock::now())) {
+                writer_.commit();
+            }
+        }
+        writer_.commit();
+    }
+
+private:
+    struct Waiting {
+        std::size_t index = 0;
+        FileStatus status;
+    };
+
+    const ReadRequest& request(std::size_t index) const { return requests_[index]; }
+
+    void unavailable(std::size_t index, std::string_view why) {
+        sink_->say(std::format("{}: unavailable: {}", printable(request(index).full_path),
+                               printable(why)));
+        sink_->done(index, ReadOutcome::Unavailable);
+    }
+
+    /// Opens the request at `index` and sends it (requirement 15).
+    void ask(std::size_t index) {
+        const std::string& path = request(index).full_path;
+        int fd = -1;
+        for (;;) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open() is variadic
+            fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+            if (fd >= 0 || errno != EINTR) {
+                break;
+            }
+        }
+        if (fd < 0) {
+            unavailable(index, error_text(errno));
+            return;
+        }
+        const Descriptor file{fd};
+        struct stat info{};
+        if (::fstat(file.get(), &info) != 0) {
+            unavailable(index, error_text(errno));
+            return;
+        }
+        if (!S_ISREG(info.st_mode)) {
+            unavailable(index, "it isn't a regular file");
+            return;
+        }
+        auto sent = reader_->start_read(file.get());
+        if (!sent) {
+            if (sent.error().error == ReaderError::Lost) {
+                lose(sent.error().message);
+                sink_->done(index, ReadOutcome::Unavailable);
+                return;
+            }
+            unavailable(index, sent.error().message);
+            return;
+        }
+        waiting_.insert_or_assign(*sent, Waiting{.index = index, .status = status_of(info)});
+    }
+
+    /// Stores an answer (requirement 16).
+    void take(const ReadAnswer& answer) {
+        const auto at = waiting_.find(answer.request_id);
+        if (at == waiting_.end()) {
+            return;
+        }
+        const Waiting asked = at->second;
+        waiting_.erase(at);
+        const ReadRequest& file = request(asked.index);
+        if (answer.result) {
+            sink_->done(asked.index, writer_.read(file, asked.status, *answer.result));
+            return;
+        }
+        const ipc::msg::Error& error = answer.result.error();
+        if (error.code == ipc::ErrorCode::Refused) {
+            writer_.refuse(file, asked.status, error.text);
+            sink_->say(std::format("warning: {}: refused: {}", printable(file.full_path),
+                                   printable(error.text)));
+            sink_->done(asked.index, ReadOutcome::Refused);
+            return;
+        }
+        unavailable(asked.index, error.text);
+    }
+
+    /// The reader is lost (requirement 23): one line, and every file waiting
+    /// or not yet asked for is unavailable.
+    void lose(const std::string& message) {
+        lost_ = true;
+        sink_->say(printable(message));
+        for (const auto& [id, asked] : waiting_) {
+            sink_->done(asked.index, ReadOutcome::Unavailable);
+        }
+        waiting_.clear();
+        give_up(next_);
+    }
+
+    /// Every request from `first` on that wasn't asked for is unavailable.
+    void give_up(std::size_t first) {
+        for (std::size_t i = first; i < requests_.size(); ++i) {
+            sink_->done(i, ReadOutcome::Unavailable);
+        }
+        next_ = requests_.size();
+    }
+
+    Writer writer_;
+    std::span<const ReadRequest> requests_;
+    const ReadSink* sink_;
+    std::unique_ptr<Reader> reader_;
+    /// The requests sent and not yet answered, by request ID.
+    std::map<std::uint32_t, Waiting> waiting_;
+    std::size_t next_ = 0;
+    bool lost_ = false;
+};
+
+} // namespace
+
+std::array<std::uint8_t, 16> hash_bytes(std::uint64_t high, std::uint64_t low) noexcept {
+    std::array<std::uint8_t, 16> bytes{};
+    std::size_t i = 0;
+    for (const std::uint64_t half : {high, low}) {
+        for (int shift = 56; shift >= 0; shift -= 8) {
+            std::span{bytes}[i] = static_cast<std::uint8_t>((half >> shift) & 0xFFU);
+            ++i;
+        }
+    }
+    return bytes;
+}
+
+void read_files(SQLite::Database& db, const ScanOptions& options, std::int64_t start,
+                std::span<const ReadRequest> requests, const Connect& connect,
+                const ReadSink& sink) {
+    if (requests.empty()) {
+        return;
+    }
+    Reading{db, options, start, requests, sink}.run(connect);
+}
+
+} // namespace ks::library::detail

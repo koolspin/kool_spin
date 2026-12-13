@@ -253,9 +253,9 @@ TEST_CASE("scan: the walk's transaction", "[library]") {
     const auto report = ks::library::scan(*db, options(), counting.connect());
     REQUIRE(report.has_value());
     CAPTURE(report->messages);
-    CHECK(report->messages.empty());
+    // With no reader, the files that need reading are unavailable.
+    CHECK(report->messages == std::vector<std::string>{"no reader in this test"});
     REQUIRE(report->folders.size() == 1);
-    // Until reading is built, a file that needs reading is unavailable.
     CHECK(report->folders.front().counts == ks::library::FolderCounts{.found = 4,
                                                                       .added = 0,
                                                                       .moved = 0,
@@ -266,7 +266,7 @@ TEST_CASE("scan: the walk's transaction", "[library]") {
                                                                       .missing = 1,
                                                                       .skipped = 0});
     CHECK_FALSE(report->whole);
-    CHECK(counting.calls == 0);
+    CHECK(counting.calls == 1);
     CHECK_FALSE(scanned_at(*db, music).has_value());
 
     const auto listing = ks::library::list_files(*db);

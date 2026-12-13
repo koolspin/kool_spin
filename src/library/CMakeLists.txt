@@ -9,6 +9,7 @@ add_library(ks_library STATIC
     folders.cpp
     open.cpp
     paths.cpp
+    reading.cpp
     scan.cpp
     walk.cpp)
 add_library(ks::library ALIAS ks_library)

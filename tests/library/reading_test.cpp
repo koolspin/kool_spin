@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// scan()'s reads (specs/scanner/spec.md requirements 2, 3, 15, 16, 18, and
+// 23), with a small reader of the test's own: what's stored for a file read
+// or refused, the hash's byte order, and the batches.
+
+#include "reading.h"
+
+#include <ks/ipc/messages.h>
+#include <ks/library/database.h>
+#include <ks/library/files.h>
+#include <ks/library/folders.h>
+#include <ks/library/scan.h>
+
+#include <catch2/catch_test_macros.hpp>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using std::chrono::seconds;
+using std::chrono::sys_seconds;
+
+const sys_seconds kStart{seconds{1'800'000'000}};
+const sys_seconds kLater{seconds{1'800'000'100}};
+
+class TempDir {
+public:
+    TempDir() {
+        std::string name = (fs::temp_directory_path() / "ks-read-XXXXXX").string();
+        if (::mkdtemp(name.data()) != nullptr) {
+            path_ = fs::canonical(name);
+        }
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    TempDir(TempDir&&) = delete;
+    TempDir& operator=(TempDir&&) = delete;
+    ~TempDir() {
+        if (!path_.empty()) {
+            std::error_code ignored;
+            fs::permissions(path_ / "music" / "locked.mp3", fs::perms::owner_all, ignored);
+            fs::remove_all(path_, ignored);
+        }
+    }
+
+    [[nodiscard]] const fs::path& path() const noexcept { return path_; }
+
+private:
+    fs::path path_;
+};
+
+/// Writes `text` to `path`, and gives it a modification time of its own, so
+/// that a rewrite is always a change.
+void write(const fs::path& path, const std::string& text) {
+    static int tick = 0;
+    fs::create_directories(path.parent_path());
+    std::ofstream{path} << text;
+    ++tick;
+    fs::last_write_time(path, fs::file_time_type{} + std::chrono::hours{tick});
+}
+
+/// The text of a file that the test's reader answers: `read <audio> <title>`,
+/// or `refuse <why>`.
+std::string read_all(int file) {
+    std::string text;
+    std::array<char, 256> buffer{};
+    off_t offset = 0;
+    for (;;) {
+        const ssize_t got = ::pread(file, buffer.data(), buffer.size(), offset);
+        if (got <= 0) {
+            return text;
+        }
+        text.append(buffer.data(), static_cast<std::size_t>(got));
+        offset += got;
+    }
+}
+
+/// Answers at once, from the file: `read <high> <low> <title>`, the hash's
+/// halves in hexadecimal, or
+/// `refuse <why>`. After `lose_after` answers, next_read() says it's lost.
+class TestReader final : public ks::library::Reader {
+public:
+    explicit TestReader(std::size_t lose_after) : lose_after_{lose_after} {}
+
+    std::expected<std::uint32_t, ks::library::ReaderFailure> start_read(int file) override {
+        std::istringstream in{read_all(file)};
+        std::string verb;
+        in >> verb;
+        ks::library::ReadAnswer answer{.request_id = next_id_++, .result = {}};
+        if (verb == "read") {
+            ks::ipc::msg::FileRead found{.hash_low = 0,
+                                         .hash_high = 0,
+                                         .hash_version = 2,
+                                         .sample_rate = 48'000,
+                                         .channels = 2,
+                                         .frames = 1'000,
+                                         .codec = "flac",
+                                         .tags = {}};
+            in >> std::hex >> found.hash_high >> found.hash_low >> std::dec >> found.tags.front();
+            answer.result = std::move(found);
+        } else {
+            std::string why;
+            std::getline(in >> std::ws, why);
+            answer.result = std::unexpected{
+                ks::ipc::msg::Error{.code = ks::ipc::ErrorCode::Refused, .text = why}};
+        }
+        ready_.push_back(std::move(answer));
+        return ready_.back().request_id;
+    }
+
+    std::expected<ks::library::ReadAnswer, ks::library::ReaderFailure>
+    next_read(std::chrono::milliseconds /*timeout*/) override {
+        if (answered_ == lose_after_) {
+            return std::unexpected{ks::library::ReaderFailure{
+                .error = ks::library::ReaderError::Lost, .message = "the reader is lost"}};
+        }
+        if (ready_.empty()) {
+            return std::unexpected{ks::library::ReaderFailure{
+                .error = ks::library::ReaderError::Other, .message = "no answer is owed"}};
+        }
+        ks::library::ReadAnswer answer = std::move(ready_.front());
+        ready_.pop_front();
+        ++answered_;
+        return answer;
+    }
+
+private:
+    std::size_t lose_after_;
+    std::uint32_t next_id_ = 1;
+    std::size_t answered_ = 0;
+    std::deque<ks::library::ReadAnswer> ready_;
+};
+
+struct Fixture {
+    TempDir dir;
+    fs::path music = dir.path() / "music";
+    std::vector<std::size_t> commits;
+    int connects = 0;
+    std::size_t lose_after = SIZE_MAX;
+
+    Fixture() { fs::create_directories(music); }
+
+    ks::library::ScanOptions options(sys_seconds start) {
+        ks::library::ScanOptions options;
+        options.start = start;
+        options.on_commit = [this](std::size_t files) { commits.push_back(files); };
+        return options;
+    }
+
+    ks::library::Connect connect() {
+        return [this]() -> std::expected<std::unique_ptr<ks::library::Reader>, std::string> {
+            ++connects;
+            return std::make_unique<TestReader>(lose_after);
+        };
+    }
+
+    ks::library::ScanReport scan(ks::library::Database& db, const ks::library::ScanOptions& given) {
+        auto report = ks::library::scan(db, given, connect());
+        REQUIRE(report.has_value());
+        return std::move(*report);
+    }
+};
+
+const ks::library::File& file_at(const ks::library::Listing& listing, const std::string& path) {
+    const auto at = std::ranges::find(listing.files, path, &ks::library::File::path);
+    REQUIRE(at != listing.files.end());
+    return *at;
+}
+
+const ks::library::Track& track_of(const ks::library::Listing& listing,
+                                   const ks::library::File& file) {
+    REQUIRE(file.track_id.has_value());
+    const auto at =
+        std::ranges::find(listing.tracks, file.track_id.value_or(-1), &ks::library::Track::id);
+    REQUIRE(at != listing.tracks.end());
+    return *at;
+}
+
+ks::library::Listing listing_of(const ks::library::Database& db) {
+    auto listing = ks::library::list_files(db);
+    REQUIRE(listing.has_value());
+    return std::move(*listing);
+}
+
+} // namespace
+
+TEST_CASE("reading: the hash is stored high half first, each big-endian", "[library]") {
+    const std::array<std::uint8_t, 16> expected{0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                                                0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8};
+    CHECK(ks::library::detail::hash_bytes(0x0102030405060708ULL, 0xF1F2F3F4F5F6F7F8ULL) ==
+          expected);
+}
+
+TEST_CASE("reading: new, changed, and refused files", "[library]") {
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    write(fx.music / "a.mp3", "read 0102030405060708 f1f2f3f4f5f6f7f8 A");
+    write(fx.music / "sub" / "b.flac", "read 0102030405060708 f1f2f3f4f5f6f7f8 B");
+    write(fx.music / "c.mp3", "refuse not music");
+
+    const ks::library::ScanReport first = fx.scan(*db, fx.options(kStart));
+    CAPTURE(first.messages);
+    CHECK(first.whole);
+    CHECK(fx.connects == 1);
+    CHECK(first.folders.front().counts == ks::library::FolderCounts{.found = 3,
+                                                                    .added = 2,
+                                                                    .moved = 0,
+                                                                    .changed = 0,
+                                                                    .unchanged = 0,
+                                                                    .refused = 1,
+                                                                    .unavailable = 0,
+                                                                    .missing = 0,
+                                                                    .skipped = 0});
+    CHECK(first.messages == std::vector<std::string>{"warning: " + (fx.music / "c.mp3").string() +
+                                                     ": refused: not music"});
+
+    ks::library::Listing listing = listing_of(*db);
+    REQUIRE(listing.files.size() == 3);
+    REQUIRE(listing.tracks.size() == 1);
+    const ks::library::File a = file_at(listing, "a.mp3");
+    const ks::library::File& b = file_at(listing, "sub/b.flac");
+    const ks::library::File& c = file_at(listing, "c.mp3");
+    CHECK(a.added_at == kStart);
+    CHECK(a.tags.front() == "A");
+    CHECK(b.tags.front() == "B");
+    CHECK(a.track_id == b.track_id);
+    CHECK(a.size == static_cast<std::int64_t>(fs::file_size(fx.music / "a.mp3")));
+    const ks::library::Track& track = track_of(listing, a);
+    CHECK(track.hash ==
+          ks::library::detail::hash_bytes(0x0102030405060708ULL, 0xF1F2F3F4F5F6F7F8ULL));
+    CHECK(track.hash_version == 2);
+    CHECK(track.codec == "flac");
+    CHECK(track.sample_rate == 48'000);
+    CHECK(track.channels == 2);
+    CHECK(track.frames == 1'000);
+    CHECK(c.refused == "not music");
+    CHECK_FALSE(c.track_id.has_value());
+    CHECK(std::ranges::all_of(c.tags, [](const std::string& tag) { return tag.empty(); }));
+
+    SECTION("read again, they keep their rows; the old track stays") {
+        write(fx.music / "a.mp3", "read 1 2 A2");
+        write(fx.music / "c.mp3", "read 0102030405060708 f1f2f3f4f5f6f7f8 C");
+        write(fx.music / "sub" / "b.flac", "refuse broken now");
+        const ks::library::ScanReport second = fx.scan(*db, fx.options(kLater));
+        CAPTURE(second.messages);
+        CHECK(second.whole);
+        CHECK(second.folders.front().counts.changed == 2);
+        CHECK(second.folders.front().counts.refused == 1);
+
+        listing = listing_of(*db);
+        REQUIRE(listing.files.size() == 3);
+        CHECK(listing.tracks.size() == 2);
+        const ks::library::File& a2 = file_at(listing, "a.mp3");
+        CHECK(a2.id == a.id);
+        CHECK(a2.added_at == kStart);
+        CHECK(a2.tags.front() == "A2");
+        CHECK(a2.track_id != a.track_id);
+        const ks::library::File& c2 = file_at(listing, "c.mp3");
+        CHECK_FALSE(c2.refused.has_value());
+        CHECK(c2.track_id == a.track_id);
+        const ks::library::File& b2 = file_at(listing, "sub/b.flac");
+        CHECK(b2.refused == "broken now");
+        CHECK_FALSE(b2.track_id.has_value());
+        CHECK(b2.tags.front().empty());
+    }
+
+    SECTION("a missing file back and changed is present once it's read") {
+        const std::string text = "read 5 6 Back";
+        fs::remove(fx.music / "a.mp3");
+        CHECK(fx.scan(*db, fx.options(kLater)).folders.front().counts.missing == 1);
+        write(fx.music / "a.mp3", text);
+        const ks::library::ScanReport back = fx.scan(*db, fx.options(kLater));
+        CHECK(back.folders.front().counts.changed == 1);
+        const ks::library::Listing after = listing_of(*db);
+        const ks::library::File& again = file_at(after, "a.mp3");
+        CHECK(again.id == a.id);
+        CHECK_FALSE(again.missing_since.has_value());
+        CHECK(again.tags.front() == "Back");
+    }
+}
+
+TEST_CASE("reading: batches", "[library]") {
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    for (int i = 0; i < 5; ++i) {
+        write(fx.music / ("f" + std::to_string(i) + ".mp3"),
+              "read " + std::to_string(i) + " 0 T" + std::to_string(i));
+    }
+
+    SECTION("at most batch_files answers in each") {
+        ks::library::ScanOptions given = fx.options(kStart);
+        given.batch_files = 2;
+        CHECK(fx.scan(*db, given).whole);
+        CHECK(fx.commits == std::vector<std::size_t>{2, 2, 1});
+    }
+
+    SECTION("committed once batch_time has passed") {
+        ks::library::ScanOptions given = fx.options(kStart);
+        given.batch_time = std::chrono::milliseconds{0};
+        CHECK(fx.scan(*db, given).whole);
+        CHECK(fx.commits == std::vector<std::size_t>{1, 1, 1, 1, 1});
+    }
+    CHECK(listing_of(*db).files.size() == 5);
+}
+
+TEST_CASE("reading: a lost reader", "[library]") {
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    for (int i = 0; i < 4; ++i) {
+        write(fx.music / ("f" + std::to_string(i) + ".mp3"),
+              "read " + std::to_string(i) + " 0 T" + std::to_string(i));
+    }
+    fx.lose_after = 1;
+    const ks::library::ScanReport report = fx.scan(*db, fx.options(kStart));
+    CAPTURE(report.messages);
+    CHECK_FALSE(report.whole);
+    CHECK(report.messages == std::vector<std::string>{"the reader is lost"});
+    CHECK(report.folders.front().counts.added == 1);
+    CHECK(report.folders.front().counts.unavailable == 3);
+    CHECK(listing_of(*db).files.size() == 1);
+    const auto folders = ks::library::music_folders(*db);
+    REQUIRE(folders.has_value());
+    CHECK_FALSE(folders->front().scanned_at.has_value());
+}
+
+TEST_CASE("reading: a file that can't be opened is unavailable", "[library]") {
+    if (::geteuid() == 0) {
+        SKIP("root can open a file of mode 000");
+    }
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    write(fx.music / "locked.mp3", "read 1 1 L");
+    write(fx.music / "open.mp3", "read 2 2 O");
+    fs::permissions(fx.music / "locked.mp3", fs::perms::none);
+
+    const ks::library::ScanReport report = fx.scan(*db, fx.options(kStart));
+    CAPTURE(report.messages);
+    CHECK_FALSE(report.whole);
+    REQUIRE(report.messages.size() == 1);
+    CHECK(report.messages.front().starts_with((fx.music / "locked.mp3").string() +
+                                              ": unavailable: "));
+    CHECK(report.folders.front().counts.unavailable == 1);
+    CHECK(report.folders.front().counts.added == 1);
+    const ks::library::Listing listing = listing_of(*db);
+    REQUIRE(listing.files.size() == 1);
+    CHECK(listing.files.front().path == "open.mp3");
+}

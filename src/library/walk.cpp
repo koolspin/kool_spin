@@ -46,6 +46,8 @@ std::int64_t nanoseconds(const struct timespec& time) noexcept {
            static_cast<std::int64_t>(time.tv_nsec);
 }
 
+} // namespace
+
 FileStatus status_of(const struct stat& info) noexcept {
 #ifdef __APPLE__
     return {.size = static_cast<std::int64_t>(info.st_size),
@@ -57,6 +59,8 @@ FileStatus status_of(const struct stat& info) noexcept {
             .ctime_ns = nanoseconds(info.st_ctim)};
 #endif
 }
+
+namespace {
 
 /// Closes a folder stream.
 struct CloseFolder {

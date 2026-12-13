@@ -6,6 +6,8 @@
 /// requirements 6 to 9 and 21). The walk reads the file system only; it
 /// opens folders, never files, and touches no database.
 
+#include <sys/stat.h>
+
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -25,6 +27,9 @@ struct FileStatus {
 
     friend bool operator==(const FileStatus&, const FileStatus&) = default;
 };
+
+/// The status in `info`, from stat() or fstat().
+[[nodiscard]] FileStatus status_of(const struct stat& info) noexcept;
 
 /// A music file the walk found.
 struct FoundFile {
