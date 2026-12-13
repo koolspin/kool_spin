@@ -16,31 +16,27 @@
 8. **`ks-library scan`, run:** `SessionReader` (`src/apps/library/scan.cpp`) wraps a `client::Session`. The quiet/pong rule moved into private `src/apps/library/answering.h`/`.cpp`, which `read` and `scan` now share. `run()` opens the writer, scans with the real limits (1 s, 5 s, 500 files, 2 s, 10 s), and prints each folder's line. Tests: "ks-library run: scan" in `tests/library_app/run_test.cpp`.
 9. **Handoff:** the full workflows, lint, and this description.
 
-## Results in the loop's sandbox (Linux, pass 9)
+## After the loop: the maintainer's review
 
-- **`debug`, `asan`, and `rtsan`, every test but the acceptance tests:** all pass: 351 in `debug`, 350 in `asan`, and 352 in `rtsan`. There are no sanitizer reports beyond the `ks_rtsan_canary` guardrail's intended ones.
-- **`tools/lint.sh`:** clean.
-- **Scanner acceptance tests:** every one that doesn't start `kool_spin` passes in `debug`, 17 in all, including "ks-library scan: usage" and "a rescan of 10,000 unchanged files" (0.9 s in `debug`). "Scanner: timing a rescan of 10,000 unchanged files" is `[hardware]` and skips itself.
-- **The complete workflows** (`cmake --workflow --preset <preset>`): these fail in the sandbox only on tests that start `kool_spin`. Each one either says `can't open the supervisor socket: Operation not permitted` or fails waiting for `supervisor.sock` to appear. That's 158 tests in each of `debug`, `asan`, and `rtsan`: the three `ks-library scan:` tests, plus every earlier suite that starts `kool_spin` (Library jobs, `ks-library read`, Logs, Journal, Restart, Hang, Supervisor socket, tracks, and crash, State locks and orphan, Relaunch, `ks-play`). None of those earlier suites changed on this branch.
+Three fixes, each with a test that fails without it:
 
-## What the maintainer needs to run
+- **A link named as music that leads nowhere is ignored** (`7445adf`). A link that pointed to itself, made a loop with another, or went through a file gave `can't list: Too many levels of symbolic links`, so `ks-library scan` exited with status 1 on every run. `ELOOP` and `ENOTDIR` from a link's `fstatat` now count as a dangling link (requirement 6). Test: "walk: links named as music that lead nowhere are ignored".
+- **TSan and SQLite's WAL index header** (`f79fc16`). Under Linux `tsan`, "Scanner: written in batches" failed 5 runs in 6 on SQLite's `walIndexWriteHdr` against `walIndexTryHdr`. That header is read without a lock by design, and SQLite treats TSan's reports of it as false positives. `src/library/tsan_suppressions.cpp` suppresses those two functions only, and only in `tsan` builds; the test then passed 10 runs in 10.
+- **The path limit** (`157fa6f`, the maintainer's change to the approved spec). A full path is skipped when it is longer than the system can open in one call: `PATH_MAX` less one, because `PATH_MAX` counts the terminating NUL. That is 4,095 bytes on Linux (it was `kMaxPathSize`, 4,096, which Linux can't open) and 1,023 on macOS. Requirement 7, its criterion, and ADR 0004 §5 say so. "Scanner: names that are skipped" now stores a file whose path is exactly the limit and skips one a byte longer.
 
-- **Outside the sandbox, on Linux and macOS:** the full workflows, in particular `ks_scanner_kool_spin_acceptance_tests`:
-  - "ks-library scan: real files";
-  - "ks-library scan: a worker crash flags its file";
-  - "ks-library scan: without kool_spin".
-- **`[hardware]`:** "Scanner: timing a rescan of 10,000 unchanged files" under `tools/hardware.sh`, on the Linux desktop and the MacBook, in `release` (under 2 s).
-- **`[manual]`:**
-  - **Real music,** on Linux and macOS: a first scan of the full library, a rescan that reads nothing, then retags (one keeping the modification time), renames and moves, and a deletion, counted `changed`, `moved`, and `missing`.
-  - **A drive that comes and goes:** unplugged, the folder is offline and its files are left; plugged back in, a scan reads nothing.
-  - **While playing,** on the Inpulse 500: a first scan of several hundred files while a deck plays, with no audible fault and no rise in `late_blocks`.
-- **Documents:** `CLAUDE.md`'s status, to record step 4 (requirement 32). ADR 0004 changed with the spec (`6999322`).
+## Results
+
+- **Outside the sandbox, Linux, at `611cbc8`:** the `debug`, `asan`, and `rtsan` workflows pass (915, 914, and 916 tests), including every scanner acceptance test and the three that start `kool_spin`. `tools/lint.sh` is clean. Under `tsan`, the library and scanner tests pass (114); CI runs the rest. In the first `rtsan` run, "Library jobs: the caps" (unchanged here) failed once, in 0.69 s, at `supervisor_test.cpp:306`, with no answer for the late client's read; it then passed 30 runs alone and the whole `rtsan` suite again, and hasn't failed in CI's last 60 runs. Worth watching.
+- **macOS (MacBook Air, M5):** the maintainer's `debug` workflow passes every test, including the 1,023-byte limit in "Scanner: names that are skipped".
+- **`[hardware]`:** a rescan of 10,000 unchanged files took 0.029 s on the Linux desktop and 0.025 s on the MacBook Air, against 2 s (`docs/hardware/linux-desktop.md`, `docs/hardware/macbook-air.md`).
+- **`[manual]`:** all three passed on 2026-12-13, as the spec records: real music (3,079 files) on Linux and macOS, a drive that comes and goes, and a scan while a deck plays on the Inpulse 500, with no audible fault and no late blocks.
+- **In the loop's sandbox (pass 9):** every test that doesn't start `kool_spin` passed, and `ks_library_args_fuzz` passed its million runs under `fuzz`.
 
 ## Deviations and choices
 
 None of these departs from the spec. Each is a reading of something the spec leaves open, and is recorded in the plan's notes:
 
-- **A file whose status can't be taken:** it gets the same `<path>: can't list: <why>` line as an unlisted subfolder. Requirement 21 says the two are "the same".
+- **A file whose status can't be taken:** it gets the same `<path>: can't list: <why>` line as an unlisted subfolder. Requirement 21 says the two are "the same". A file that has gone since it was listed (`ENOENT`), or a dangling link, gets no line.
 - **The offline message for an empty folder:** `<folder>: offline: it holds no music files, but the library has <n> files in it; to empty it, remove the music folder and add it again`.
 - **Subfolders that vanish or become links** between the listing and opening them (`ENOENT`, `ELOOP`, `ENOTDIR`) count as gone, not unlisted. A `readdir()` error partway through a folder keeps what was already listed and marks that folder unlisted.
 - **One line for many files:** a failed `connect` or a lost reader gives exactly one line, with no `unavailable:` line for each file it leaves. `NotSupported` gives one line, for the file it answered.
@@ -50,8 +46,15 @@ None of these departs from the spec. Each is a reading of something the spec lea
 - **Folders named twice:** `ks-library scan` keeps the folders as given, and `scan()` removes duplicates. `--long` with `scan` is a usage error.
 - **File size:** `src/library/scan.cpp` is 438 lines, a little over the plan's "~400"; reading went into `reading.cpp`.
 
-## Learnings worth adding to `CLAUDE.md`
+## Documents
 
-- **A deep walk must go through descriptors** (`openat`, `fdopendir`, `fstatat`), never full paths. macOS limits a path in one system call to 1,024 bytes, and a full path over 4,096 bytes fails with `ENAMETOOLONG` on Linux.
-- **A client of `next_read()` must never call it when no answer is owed.** It returns at once, with `InvalidArgument` from `client::Session`. Sleep until the next retry is due instead.
-- **Reading the sandbox's CTest output:** a failure from a sandbox-blocked test can show up as `supervisor.sock` never appearing, with no `Operation not permitted` in the output. Grep `LastTest.log` for both when sorting failures.
+- **ADR 0004** changed with the spec (`6999322`), and §5 again with the path limit (`157fa6f`).
+- **`CLAUDE.md`:** step 4 in the status (requirement 32), with the walk through descriptors and the `tsan` suppression; and, from the loop's learnings, that a sandbox-blocked test can fail waiting for `supervisor.sock` without saying `Operation not permitted`. The loop's third learning, about `next_read()`, isn't added: `session.h` already documents it.
+
+## Protected paths
+
+This PR changes protected files, and needs the `protected-paths-approved` label: `specs/scanner/spec.md`, `docs/adr/0004-library-and-analysis.md`, `CLAUDE.md`, `docs/hardware/`, `tests/acceptance/scanner/`, and `tests/acceptance/library-core/` (schema versions counted from `kSchemaVersion`, and the arguments fuzzer taught `scan`, with seed inputs for each command). Each was changed interactively or by the maintainer; none of the loop's commits (`496e785` to `f19b9ec`) touches one.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01SGcm8PDtnQ143bNxkqqz97
