@@ -38,6 +38,9 @@ enum class ReadOutcome : std::uint8_t {
     Added,
     /// Read, with a row at its path: the row was updated.
     Changed,
+    /// Read, with no row at its path: a missing file of its track took the
+    /// path (requirement 17).
+    Moved,
     /// Refused: its row was added or updated, and flagged.
     Refused,
     /// Unavailable: nothing was written.
@@ -50,6 +53,9 @@ struct ReadSink {
     std::function<void(std::string)> say;
     /// What became of the request at this index, once it's known.
     std::function<void(std::size_t, ReadOutcome)> done;
+    /// For a request that ends Moved, the id of the row that moved, called
+    /// just before done(). May be empty.
+    std::function<void(std::size_t, std::int64_t)> moved;
 };
 
 /// The 16 bytes stored for a hash (requirement 2): `high`, then `low`, each
@@ -58,7 +64,9 @@ struct ReadSink {
                                                       std::uint64_t low) noexcept;
 
 /// Reads `requests`, in order, through the reader that `connect` gives (it's
-/// called only if there's a request), and writes the answers in batches.
+/// called only if there's a request), and writes the answers in batches. A
+/// file read at a path with no row takes the row of a missing file of its
+/// track, if there's one that no request names (requirement 17).
 /// `start` is the scan's start, in seconds since the Unix epoch. Throws
 /// SQLite::Exception if the database fails; what was committed stays.
 void read_files(SQLite::Database& db, const ScanOptions& options, std::int64_t start,

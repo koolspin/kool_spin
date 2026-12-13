@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,8 +84,9 @@ constexpr int kRowParameters = 19;
 /// The statements and the transaction that the answers are written with.
 class Writer {
 public:
-    Writer(SQLite::Database& db, const ScanOptions& options, std::int64_t start)
-        : db_{&db}, options_{&options}, start_{start},
+    Writer(SQLite::Database& db, const ScanOptions& options, std::int64_t start,
+           std::set<std::int64_t> named)
+        : db_{&db}, options_{&options}, start_{start}, named_{std::move(named)},
           find_track_{db, "SELECT id FROM tracks WHERE hash_version = ? AND hash = ?"},
           add_track_{db, "INSERT INTO tracks (hash, hash_version, codec, sample_rate, channels, "
                          "frames) VALUES (?, ?, ?, ?, ?, ?)"},
@@ -93,17 +95,41 @@ public:
                                   kRowColumns, placeholders(kRowParameters))},
           insert_{db, std::format("INSERT INTO files ({}, folder_id, path, added_at) "
                                   "VALUES ({})",
-                                  kRowColumns, placeholders(kRowParameters + 3))} {}
+                                  kRowColumns, placeholders(kRowParameters + 3))},
+          find_missing_{db, "SELECT id, path FROM files WHERE track_id = ? AND missing_since "
+                            "IS NOT NULL ORDER BY missing_since, id"},
+          move_{db, std::format("UPDATE files SET ({}) = ({}), folder_id = ?, path = ?, "
+                                "missing_since = NULL WHERE id = ?",
+                                kRowColumns, placeholders(kRowParameters))} {}
+
+    /// What a FileRead became, and for a move, the row that moved.
+    struct Stored {
+        ReadOutcome outcome = ReadOutcome::Added;
+        std::int64_t row = 0;
+    };
 
     /// Stores a FileRead for `request`, with the status taken when it was
-    /// opened: Added or Changed.
-    ReadOutcome read(const ReadRequest& request, const FileStatus& status,
-                     const ipc::msg::FileRead& found) {
+    /// opened: Added, Changed, or Moved.
+    Stored read(const ReadRequest& request, const FileStatus& status,
+                const ipc::msg::FileRead& found) {
         begin();
         const std::int64_t track = track_of(found);
-        write(request,
-              {.status = status, .track = track, .refused = std::nullopt, .tags = &found.tags});
-        return request.row ? ReadOutcome::Changed : ReadOutcome::Added;
+        const RowValues values{
+            .status = status, .track = track, .refused = std::nullopt, .tags = &found.tags};
+        if (!request.row) {
+            if (const auto from = missing_file_of(track, request.path)) {
+                bind_row(move_, values);
+                move_.bind(kRowParameters + 1, request.folder_id);
+                move_.bind(kRowParameters + 2, request.path);
+                move_.bind(kRowParameters + 3, *from);
+                move_.exec();
+                move_.reset();
+                return {.outcome = ReadOutcome::Moved, .row = *from};
+            }
+        }
+        write(request, values);
+        return {.outcome = request.row ? ReadOutcome::Changed : ReadOutcome::Added,
+                .row = request.row.value_or(0)};
     }
 
     /// Stores a refusal for `request`.
@@ -206,6 +232,38 @@ private:
         }
     }
 
+    /// The missing file of `track` that a new file at `path` takes the place
+    /// of (requirement 17): the one with the same file name, then the one
+    /// missing longest, then the lowest `id`. A row that a request names is
+    /// back at its own path, so it's never chosen.
+    std::optional<std::int64_t> missing_file_of(std::int64_t track, std::string_view path) {
+        const std::string_view name = file_name(path);
+        std::optional<std::int64_t> first;
+        std::optional<std::int64_t> same_name;
+        find_missing_.bind(1, track);
+        while (find_missing_.executeStep()) {
+            const std::int64_t id = find_missing_.getColumn(0).getInt64();
+            if (named_.contains(id)) {
+                continue;
+            }
+            if (!first) {
+                first = id;
+            }
+            const std::string other = find_missing_.getColumn(1).getString();
+            if (file_name(other) == name) {
+                same_name = id;
+                break;
+            }
+        }
+        find_missing_.reset();
+        return same_name ? same_name : first;
+    }
+
+    static std::string_view file_name(std::string_view path) noexcept {
+        const auto slash = path.rfind('/');
+        return slash == std::string_view::npos ? path : path.substr(slash + 1);
+    }
+
     /// Updates `request`'s row, keeping its `id` and `added_at`, or adds one
     /// (requirement 16).
     void write(const ReadRequest& request, const RowValues& values) {
@@ -227,10 +285,14 @@ private:
     SQLite::Database* db_;
     const ScanOptions* options_;
     std::int64_t start_ = 0;
+    /// The rows that requests name.
+    std::set<std::int64_t> named_;
     SQLite::Statement find_track_;
     SQLite::Statement add_track_;
     SQLite::Statement update_;
     SQLite::Statement insert_;
+    SQLite::Statement find_missing_;
+    SQLite::Statement move_;
     bool open_ = false;
     std::size_t count_ = 0;
     Clock::time_point deadline_;
@@ -241,7 +303,7 @@ class Reading {
 public:
     Reading(SQLite::Database& db, const ScanOptions& options, std::int64_t start,
             std::span<const ReadRequest> requests, const ReadSink& sink)
-        : writer_{db, options, start}, requests_{requests}, sink_{&sink} {}
+        : writer_{db, options, start, named_rows(requests)}, requests_{requests}, sink_{&sink} {}
 
     void run(const Connect& connect) {
         auto made = connect ? connect()
@@ -286,6 +348,16 @@ private:
         std::size_t index = 0;
         FileStatus status;
     };
+
+    static std::set<std::int64_t> named_rows(std::span<const ReadRequest> requests) {
+        std::set<std::int64_t> rows;
+        for (const ReadRequest& request : requests) {
+            if (request.row) {
+                rows.insert(*request.row);
+            }
+        }
+        return rows;
+    }
 
     const ReadRequest& request(std::size_t index) const { return requests_[index]; }
 
@@ -343,7 +415,11 @@ private:
         waiting_.erase(at);
         const ReadRequest& file = request(asked.index);
         if (answer.result) {
-            sink_->done(asked.index, writer_.read(file, asked.status, *answer.result));
+            const Writer::Stored stored = writer_.read(file, asked.status, *answer.result);
+            if (stored.outcome == ReadOutcome::Moved && sink_->moved) {
+                sink_->moved(asked.index, stored.row);
+            }
+            sink_->done(asked.index, stored.outcome);
             return;
         }
         const ipc::msg::Error& error = answer.result.error();

@@ -22,6 +22,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -157,6 +158,9 @@ private:
         report_problems(index, folder, found);
         const Changes changes = classify(index, folder, found, rows);
         folder_report(index).counts.missing += changes.gone.size();
+        for (const std::int64_t id : changes.gone) {
+            marked_.emplace(id, index);
+        }
         whole_.at(index) = found.whole();
         if (!found.whole()) {
             report_.whole = false;
@@ -288,6 +292,9 @@ private:
                     case ReadOutcome::Changed:
                         ++counts.changed;
                         break;
+                    case ReadOutcome::Moved:
+                        ++counts.moved;
+                        break;
                     case ReadOutcome::Refused:
                         ++counts.refused;
                         break;
@@ -296,6 +303,15 @@ private:
                         whole_.at(folder) = false;
                         report_.whole = false;
                         break;
+                    }
+                },
+            // A file this scan marked missing that moved within its music
+            // folder is only moved there (requirement 26).
+            .moved =
+                [this](std::size_t index, std::int64_t row) {
+                    const auto at = marked_.find(row);
+                    if (at != marked_.end() && at->second == to_read_.at(index).folder) {
+                        --folder_report(at->second).counts.missing;
                     }
                 },
         };
@@ -334,6 +350,8 @@ private:
     std::vector<bool> whole_;
     /// In folder-path, then path, order.
     std::vector<ReadRequest> to_read_;
+    /// The rows this scan marked missing, with their folders' indices.
+    std::map<std::int64_t, std::size_t> marked_;
 };
 
 /// Every music folder, sorted by the bytes of its path.

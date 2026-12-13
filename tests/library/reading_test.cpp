@@ -299,6 +299,117 @@ TEST_CASE("reading: new, changed, and refused files", "[library]") {
     }
 }
 
+TEST_CASE("reading: moves", "[library]") {
+    Fixture fx;
+    REQUIRE(!fx.dir.path().empty());
+    auto db = ks::library::open_writer(fx.dir.path() / "library", true);
+    REQUIRE(db.has_value());
+    REQUIRE(ks::library::add_music_folder(*db, fx.music, kStart).has_value());
+    // Something stays, so that the folder is never offline.
+    write(fx.music / "keep.mp3", "read 9 9 Keep");
+    const sys_seconds later2 = kLater + seconds{100};
+    const sys_seconds later3 = kLater + seconds{200};
+
+    SECTION("renamed within the folder: moved, not missing") {
+        write(fx.music / "a.mp3", "read 1 1 A");
+        static_cast<void>(fx.scan(*db, fx.options(kStart)));
+        const ks::library::File was = file_at(listing_of(*db), "a.mp3");
+        fs::remove(fx.music / "a.mp3");
+        write(fx.music / "sub" / "b.mp3", "read 1 1 B");
+        const ks::library::ScanReport report = fx.scan(*db, fx.options(kLater));
+        CAPTURE(report.messages);
+        CHECK(report.whole);
+        CHECK(report.folders.front().counts == ks::library::FolderCounts{.found = 2,
+                                                                         .added = 0,
+                                                                         .moved = 1,
+                                                                         .changed = 0,
+                                                                         .unchanged = 1,
+                                                                         .refused = 0,
+                                                                         .unavailable = 0,
+                                                                         .missing = 0,
+                                                                         .skipped = 0});
+        const ks::library::Listing after = listing_of(*db);
+        CHECK(after.files.size() == 2);
+        const ks::library::File& now = file_at(after, "sub/b.mp3");
+        CHECK(now.id == was.id);
+        CHECK(now.added_at == kStart);
+        CHECK(now.track_id == was.track_id);
+        CHECK(now.tags.front() == "B");
+        CHECK_FALSE(now.missing_since.has_value());
+    }
+
+    SECTION("missing in an earlier scan: moved, and not this scan's missing") {
+        write(fx.music / "a.mp3", "read 1 1 A");
+        static_cast<void>(fx.scan(*db, fx.options(kStart)));
+        fs::remove(fx.music / "a.mp3");
+        CHECK(fx.scan(*db, fx.options(kLater)).folders.front().counts.missing == 1);
+        write(fx.music / "b.mp3", "read 1 1 B");
+        const ks::library::FolderCounts counts =
+            fx.scan(*db, fx.options(later2)).folders.front().counts;
+        CHECK(counts.moved == 1);
+        CHECK(counts.missing == 0);
+    }
+
+    SECTION("the same file name first, then the one missing longest") {
+        write(fx.music / "x" / "one.mp3", "read 3 3 X");
+        write(fx.music / "y" / "two.mp3", "read 3 3 Y");
+        write(fx.music / "w" / "song.mp3", "read 3 3 W");
+        static_cast<void>(fx.scan(*db, fx.options(kStart)));
+        const ks::library::Listing before = listing_of(*db);
+        fs::remove_all(fx.music / "y");
+        static_cast<void>(fx.scan(*db, fx.options(kLater)));
+        fs::remove_all(fx.music / "x");
+        fs::remove_all(fx.music / "w");
+        static_cast<void>(fx.scan(*db, fx.options(later2)));
+
+        // Three missing: w/song.mp3 has the name; y/two.mp3 went first.
+        write(fx.music / "z" / "song.mp3", "read 3 3 Z");
+        write(fx.music / "z" / "three.mp3", "read 3 3 Z3");
+        const ks::library::ScanReport report = fx.scan(*db, fx.options(later3));
+        CAPTURE(report.messages);
+        CHECK(report.folders.front().counts.moved == 2);
+        CHECK(report.folders.front().counts.added == 0);
+        const ks::library::Listing after = listing_of(*db);
+        CHECK(file_at(after, "z/song.mp3").id == file_at(before, "w/song.mp3").id);
+        CHECK(file_at(after, "z/three.mp3").id == file_at(before, "y/two.mp3").id);
+        const ks::library::File& left = file_at(after, "x/one.mp3");
+        CHECK(left.id == file_at(before, "x/one.mp3").id);
+        CHECK(left.missing_since == later2);
+    }
+
+    SECTION("a missing file back at its path isn't taken by a new one") {
+        write(fx.music / "a.mp3", "read 4 4 A");
+        static_cast<void>(fx.scan(*db, fx.options(kStart)));
+        const ks::library::File was = file_at(listing_of(*db), "a.mp3");
+        fs::remove(fx.music / "a.mp3");
+        static_cast<void>(fx.scan(*db, fx.options(kLater)));
+        // "0.mp3" is read first, while a.mp3's row is still missing.
+        write(fx.music / "0.mp3", "read 4 4 Zero");
+        write(fx.music / "a.mp3", "read 4 4 A, changed");
+        const ks::library::ScanReport report = fx.scan(*db, fx.options(later2));
+        CAPTURE(report.messages);
+        CHECK(report.folders.front().counts.added == 1);
+        CHECK(report.folders.front().counts.changed == 1);
+        CHECK(report.folders.front().counts.moved == 0);
+        const ks::library::Listing after = listing_of(*db);
+        CHECK(file_at(after, "a.mp3").id == was.id);
+        CHECK(file_at(after, "0.mp3").id != was.id);
+        CHECK(file_at(after, "0.mp3").track_id == was.track_id);
+    }
+
+    SECTION("a copy of a present file is a new row of its track") {
+        write(fx.music / "a.mp3", "read 5 5 A");
+        static_cast<void>(fx.scan(*db, fx.options(kStart)));
+        write(fx.music / "copy.mp3", "read 5 5 A");
+        const ks::library::ScanReport report = fx.scan(*db, fx.options(kLater));
+        CHECK(report.folders.front().counts.added == 1);
+        CHECK(report.folders.front().counts.moved == 0);
+        const ks::library::Listing after = listing_of(*db);
+        CHECK(file_at(after, "copy.mp3").added_at == kLater);
+        CHECK(file_at(after, "copy.mp3").track_id == file_at(after, "a.mp3").track_id);
+    }
+}
+
 TEST_CASE("reading: batches", "[library]") {
     Fixture fx;
     REQUIRE(!fx.dir.path().empty());
