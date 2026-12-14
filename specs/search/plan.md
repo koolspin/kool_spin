@@ -31,6 +31,8 @@ What exists already (commit 004cacb): `<ks/library/search.h>` with its constants
 - **The two plans' threshold** of 3,000 matches is the reference implementation's (spec, **What the reference implementation measured**). It's a tuning value, not a requirement; both plans must give the same results, which task 6's tests check, so changing it can't change behaviour.
 - **Ties in the order index:** the index orders only the first four sort keys; the statement still names the full key, so SQLite sorts the ties by folder path and path itself ("USE TEMP B-TREE FOR RIGHT PART OF ORDER BY"), and the results match requirement 10 exactly.
 - **Searchable** is `missing_since IS NULL AND track_id IS NOT NULL`; a refused file has no track.
+- **The query check is public** (maintainer's review, 2026-12-13): task 2's validation (UTF-8 and the 1,024-byte limit) is exposed in `<ks/library/search.h>`, for example as `query_problem(std::string_view)` returning why a query would be refused, or nothing. `search()` and task 5's `options.cpp` both call it. `ks::library_app` can't include `src/library/`'s private headers, and the check mustn't be copied. The spec allows additions to the header (requirement 17).
+- **Pin each plan to its index** (maintainer's review, 2026-12-13): once `files_by_order` exists (task 6), the narrow plan's `ORDER BY` matches it exactly, and SQLite may walk all of it instead of driving from the few matches, which breaks "Search: it uses the index" on its step count. Force the narrow plan off it (`NOT INDEXED` on `files`, or a unary `+` on the sort keys), and the broad plan onto it (`INDEXED BY files_by_order`, which the reference implementation needed). Check both with `EXPLAIN QUERY PLAN` in task 6's unit tests.
 
 ## Learnings
 
