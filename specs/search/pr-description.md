@@ -1,0 +1,52 @@
+# Search (Phase 2, step 5)
+
+## Summary
+
+`search()` and `ks-library search` search the library by its tags and paths. Migration 3 adds an external-content FTS5 index, `files_search`, which triggers keep in step with `files`. A query is parsed by our own code into words, quoted phrases, and field filters, tokenized with the index's own `unicode61` tokenizer, and rebuilt as a `MATCH` expression in which every token is quoted. No query text reaches FTS5 as syntax. Every term's last token is a prefix, and the terms are combined with AND. Results are present files that were read, ordered by artist and title (empty last, ASCII case ignored), then music folder and path, and capped at 200 by default and 1,000 at most. Built by the loop in passes 1 to 7 from `specs/search/spec.md` and `plan.md`.
+
+## What was built, task by task
+
+1. **Migration 3:** requirement 1's SQL verbatim (the FTS5 table, the `rebuild`, and three triggers); `kSchemaVersion` 3. Tests: `tests/library/search_index_test.cpp`.
+2. **Parsing the query into terms:** private `src/library/query.h`/`query.cpp` (`split_terms()`, the eight filter columns), and the public `query_problem()` in `<ks/library/search.h>` (UTF-8 and the 1,024-byte limit), which `search()` and `ks-library` both call. Tests: `tests/library/query_test.cpp`.
+3. **Tokens and the `MATCH` expression:** `detail::Tokenizer` (RAII over `unicode61`, found with `SELECT fts5(?1)` through the raw `sqlite3` API, because SQLiteCpp can't bind a pointer) and `detail::match_expression()` in `src/library/match.cpp`. Tests: `tests/library/match_test.cpp`.
+4. **`search()`, one plan:** `src/library/search.cpp`. It fetches `limit + 1` rows so it knows whether more matched, and sums VM steps over every statement into `steps`. Row reading moved into private `src/library/rows.h`/`.cpp` (`kFileColumns`, `read_file()`, and a thin `Statement` wrapper, since `sqlite3_stmt_status()` needs the raw handle), which `list_files()` now shares. Tests: `tests/library/search_test.cpp`.
+5. **`ks-library search`:** `search [--limit <n>] <words>...` in `src/apps/library/options.cpp` and `run.cpp`. It prints seven tab-separated fields through `one_line()` and reports a usage error with status 2. Tests: `tests/library_app/options_test.cpp`, `run_test.cpp`.
+6. **Two plans, for speed:** migration 3 ends with `files_by_order`, edited in place. A count on the index alone picks the plan: above 3,000 matches (and for the empty query), `files AS f INDEXED BY files_by_order CROSS JOIN music_folders` walks the order index; otherwise `files AS f NOT INDEXED JOIN` drives from the matches. Private `src/library/search_plans.h`. Tests: `tests/library/search_plans_test.cpp` (the plans agree on a library full of ties, and `EXPLAIN QUERY PLAN` pins each).
+7. **Finish:** the full workflows, the fuzz targets, lint, a check for macOS hazards, and this description.
+
+## Results
+
+- **In the loop's sandbox (pass 7), Linux:** in the `debug`, `asan`, and `rtsan` workflows (957, 956, and 958 tests), the only failures are the 158 tests that start `kool_spin`. They fail at the supervisor socket, as `CLAUDE.md` says, and are the same set that failed before this feature. Every search acceptance test passes (14, and the `[hardware]` timing test skips itself). Every earlier acceptance test that doesn't start `kool_spin` passes, "Scanner: schema version 2" included. `ks_search_query_fuzz` and `ks_library_args_fuzz` pass under `fuzz`. `tools/lint.sh` is clean.
+- **For the maintainer to run outside the sandbox:** the 158 tests that start `kool_spin` (none of them is a search test, and this feature doesn't touch their code).
+- **macOS hazards:** the new code's only `std::from_chars` parses an integer (`--limit`), with no `std::jthread` and no `std::min`/`std::max` that deduce from mixed types. CI on macOS is still the real check.
+
+## Left for the maintainer
+
+- `[hardware]` **Under 20 ms at p95** ("Search: timing 100000 files"), on the Linux desktop and the MacBook, through `tools/hardware.sh`.
+- `[manual]` **Real music**, on Linux and macOS: the maintainer's library, migrated to version 3 by its first search. Search for artists, titles, a word typed a letter at a time, a folder's name, a name with a diacritic typed without it, and a phrase. A search during a `scan --full` should answer at once.
+- `[auto]` **Every CI configuration**, including macOS arm64.
+- **Documents** (requirement 24): `CLAUDE.md`'s status, to record step 5. ADR 0004 changed with the spec (`d830d12`); check that §7 still matches, with `files_by_order` added to migration 3.
+
+## Deviations and choices
+
+None of these departs from the spec. Each is a reading recorded in the plan:
+
+- **A second index, `files_by_order`,** in migration 3 (requirement 1 allows it), with each plan pinned to its index by `INDEXED BY` or `NOT INDEXED`, at the maintainer's review.
+- **The plans' threshold** of 3,000 matches is a tuning value. Both plans give the same results, which the unit tests check.
+- **A filter is recognised** only when its name is the whole text before the first colon, with no `"` before it. `artist:a:b` is the text `a:b` in the artist field.
+- **A term with no tokens is dropped,** a filter's included. `artist:` doesn't restrict the search to files with an artist.
+- **Colocated tokens are skipped** when the expression is built.
+- **The tokenizer is created for each search,** not cached.
+- **`BadQuery` is decided before the database is opened,** so `ks-library` reports it as a usage error without creating anything.
+- **A word starting with `-`** is still an unknown option to `ks-library` (spec, open question 6; `--` is out of scope).
+
+## Learnings worth adding to `CLAUDE.md`
+
+- SQLiteCpp can't bind a pointer (`sqlite3_bind_pointer`) and keeps its `sqlite3_stmt` private, so `fts5_api` lookup and `sqlite3_stmt_status()` go through the raw API (`src/library/rows.h`'s `detail::Statement`).
+- A query plan that a test depends on (steps counted, an index walked) should be pinned with `INDEXED BY`/`NOT INDEXED` and checked with `EXPLAIN QUERY PLAN`, since adding an index can change SQLite's choice.
+
+## Protected paths
+
+The loop's commits (`ebd20e6` to this one) touch no protected file. The spec, its acceptance tests, the generator, the fuzz targets, ADR 0004, and the change to "Scanner: schema version 2" came interactively (`d830d12`, `004cacb`) and need the `protected-paths-approved` label.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
