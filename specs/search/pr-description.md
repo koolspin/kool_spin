@@ -17,12 +17,13 @@
 ## Results
 
 - **In the loop's sandbox (pass 7), Linux:** in the `debug`, `asan`, and `rtsan` workflows (957, 956, and 958 tests), the only failures are the 158 tests that start `kool_spin`. They fail at the supervisor socket, as `CLAUDE.md` says, and are the same set that failed before this feature. Every search acceptance test passes (14, and the `[hardware]` timing test skips itself). Every earlier acceptance test that doesn't start `kool_spin` passes, "Scanner: schema version 2" included. `ks_search_query_fuzz` and `ks_library_args_fuzz` pass under `fuzz`. `tools/lint.sh` is clean.
-- **For the maintainer to run outside the sandbox:** the 158 tests that start `kool_spin` (none of them is a search test, and this feature doesn't touch their code).
+- **Outside the sandbox, Linux (2026-12-14):** the full `debug` suite passes, 957 tests, the 158 that start `kool_spin` included; the five skips are the usual ones (health, awake, and the two `[hardware]` timing tests).
+- **Hardware tier, Linux desktop** (`tools/hardware.sh linux-desktop`, `docs/hardware/linux-desktop.md`): a search over 100,000 files takes 2.3 ms at p50, 8.8 ms at p95, and 13.2 ms at the slowest, against a limit of 20 ms. The rescan of 10,000 unchanged files still passes (0.025 s, limit 2 s).
 - **macOS hazards:** the new code's only `std::from_chars` parses an integer (`--limit`), with no `std::jthread` and no `std::min`/`std::max` that deduce from mixed types. CI on macOS is still the real check.
 
 ## Left for the maintainer
 
-- `[hardware]` **Under 20 ms at p95** ("Search: timing 100000 files"), on the Linux desktop and the MacBook, through `tools/hardware.sh`.
+- `[hardware]` **Under 20 ms at p95** ("Search: timing 100000 files"): passed on the Linux desktop (8.8 ms); still to run on the MacBook, through `tools/hardware.sh macbook-air`.
 - `[manual]` **Real music**, on Linux and macOS: the maintainer's library, migrated to version 3 by its first search. Search for artists, titles, a word typed a letter at a time, a folder's name, a name with a diacritic typed without it, and a phrase. A search during a `scan --full` should answer at once.
 - `[auto]` **Every CI configuration**, including macOS arm64.
 - **Documents** (requirement 24): `CLAUDE.md`'s status, to record step 5. ADR 0004 changed with the spec (`d830d12`); check that §7 still matches, with `files_by_order` added to migration 3.
