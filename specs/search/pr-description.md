@@ -52,6 +52,8 @@ None of these departs from the spec. Each is a reading recorded in the plan:
 
 ## Protected paths
 
-The loop's commits (`ebd20e6` to this one) touch no protected file. The spec, its acceptance tests, the generator, the fuzz targets, ADR 0004, and the change to "Scanner: schema version 2" came interactively (`d830d12`, `004cacb`) and need the `protected-paths-approved` label.
+The loop's commits (`ebd20e6` to `c1a1568`) touch no protected file. These came interactively, at the maintainer's request, and need the `protected-paths-approved` label: the spec, its acceptance tests, the generator, the fuzz targets, ADR 0004, and the change to "Scanner: schema version 2" (`d830d12`, `004cacb`); and `CLAUDE.md`'s status (`b90f1ac`).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01SGcm8PDtnQ143bNxkqqz97
