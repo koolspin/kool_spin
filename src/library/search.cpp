@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Searching the library (specs/search/spec.md requirements 3 to 13): the
 // query's terms as an FTS5 `MATCH` expression, and the searchable files it
-// matches, in artist and title order, capped.
+// matches, in artist and title order, capped; by one of two plans
+// (search_plans.h).
 
 #include <ks/library/search.h>
 
@@ -9,6 +10,7 @@
 
 #include "query.h"
 #include "rows.h"
+#include "search_plans.h"
 #include <SQLiteCpp/Database.h>
 
 #include <cstddef>
@@ -24,30 +26,50 @@
 
 namespace ks::library {
 
-namespace {
+namespace detail {
 
-/// The searchable files (requirement 9), with `?1`, the expression, if
-/// `match`; in requirement 10's order, artists and titles by NOCASE, the
-/// music folder's path and the file's by bytes; at most `?2` of them.
-std::string search_sql(bool match) {
+std::string search_sql(bool match, Plan plan) {
+    // The searchable files (requirement 9), in requirement 10's order:
+    // artists and titles by NOCASE, the music folder's path and the file's by
+    // bytes. Each plan is pinned to its index. The walk reads `files_by_order`,
+    // outermost (CROSS JOIN), so SQLite sorts only the ties on its keys. The
+    // join must not read it: its ORDER BY matches the index, and walking all
+    // of it would read every file rather than the few that match.
+    const std::string_view files = plan == Plan::Join
+                                       ? "files AS f NOT INDEXED JOIN"
+                                       : "files AS f INDEXED BY files_by_order CROSS JOIN";
     return std::format(
-        "SELECT {} FROM files AS f JOIN music_folders AS mf ON mf.id = f.folder_id "
+        "SELECT {} FROM {} music_folders AS mf ON mf.id = f.folder_id "
         "WHERE f.missing_since IS NULL AND f.track_id IS NOT NULL{} "
         "ORDER BY f.artist = '', f.artist COLLATE NOCASE, f.title = '', f.title COLLATE NOCASE, "
         "mf.path COLLATE BINARY, f.path COLLATE BINARY "
         "LIMIT ?2",
-        detail::kFileColumns,
+        kFileColumns, files,
         match ? " AND f.id IN (SELECT rowid FROM files_search WHERE files_search MATCH ?1)" : "");
 }
 
-SearchResults run(const SQLite::Database& db, std::string_view query, std::size_t limit) {
+SearchResults run_search(const SQLite::Database& db, std::string_view query, std::size_t limit,
+                         Plan plan) {
     SearchResults results;
-    const detail::Tokenizer tokenizer{db};
+    const Tokenizer tokenizer{db};
     results.steps += static_cast<std::int64_t>(tokenizer.steps());
-    const std::vector<detail::Term> terms = detail::split_terms(query);
-    const std::optional<std::string> expression = detail::match_expression(tokenizer, terms);
+    const std::vector<Term> terms = split_terms(query);
+    const std::optional<std::string> expression = match_expression(tokenizer, terms);
 
-    detail::Statement statement{db, search_sql(expression.has_value())};
+    if (plan == Plan::Chosen) {
+        plan = Plan::Walk;
+        if (expression) {
+            // The matches, counted on the index alone.
+            Statement count{db, "SELECT count(*) FROM files_search WHERE files_search MATCH ?1"};
+            count.bind(1, *expression);
+            if (count.step() && count.int64(0) <= kWalkAbove) {
+                plan = Plan::Join;
+            }
+            results.steps += count.steps();
+        }
+    }
+
+    Statement statement{db, search_sql(expression.has_value(), plan)};
     if (expression) {
         statement.bind(1, *expression);
     }
@@ -58,13 +80,13 @@ SearchResults run(const SQLite::Database& db, std::string_view query, std::size_
             results.more = true;
             break;
         }
-        results.files.push_back(detail::read_file(statement));
+        results.files.push_back(read_file(statement));
     }
     results.steps += statement.steps();
     return results;
 }
 
-} // namespace
+} // namespace detail
 
 std::expected<SearchResults, SearchFailure> search(const Database& database, std::string_view query,
                                                    std::size_t limit) {
@@ -84,7 +106,7 @@ std::expected<SearchResults, SearchFailure> search(const Database& database, std
         return SearchResults{};
     }
     try {
-        return run(*db, query, limit);
+        return detail::run_search(*db, query, limit, detail::Plan::Chosen);
     } catch (const std::exception& error) {
         return std::unexpected{
             SearchFailure{.error = SearchError::Database,

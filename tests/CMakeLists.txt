@@ -120,6 +120,7 @@ ks_add_test(ks_library_tests
         library/scan_test.cpp
         library/query_test.cpp
         library/search_index_test.cpp
+        library/search_plans_test.cpp
         library/search_test.cpp
         library/walk_test.cpp
     LIBRARIES ks::library ks::ipc)

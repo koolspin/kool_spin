@@ -85,7 +85,9 @@ constexpr std::array kMigrations{
                      ") STRICT;\n"
                      "\n"
                      "CREATE INDEX files_by_track ON files (track_id);\n"},
-    // specs/search/spec.md requirement 1, verbatim.
+    // specs/search/spec.md requirement 1, verbatim, and the index in
+    // requirement 10's order that search()'s walk reads, which requirement 1
+    // allows (specs/search/plan.md, task 6).
     Migration{
         .version = 3,
         .sql =
@@ -124,7 +126,11 @@ constexpr std::array kMigrations{
             "label, path)\n"
             "    VALUES (new.id, new.title, new.artist, new.album, new.genre, new.comment, "
             "new.remixer, new.label, new.path);\n"
-            "END;\n"},
+            "END;\n"
+            "\n"
+            "CREATE INDEX files_by_order ON files (\n"
+            "    artist = '', artist COLLATE NOCASE, title = '', title COLLATE NOCASE\n"
+            ");\n"},
 };
 
 /// Requirement 8: a writer and a reader that meet in a checkpoint wait.
