@@ -114,6 +114,7 @@ ks_add_test(ks_library_tests
         library/database_test.cpp
         library/files_test.cpp
         library/folders_test.cpp
+        library/match_test.cpp
         library/paths_test.cpp
         library/reading_test.cpp
         library/scan_test.cpp

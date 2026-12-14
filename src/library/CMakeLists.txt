@@ -7,6 +7,7 @@ add_library(ks_library STATIC
     database.cpp
     files.cpp
     folders.cpp
+    match.cpp
     open.cpp
     paths.cpp
     query.cpp
