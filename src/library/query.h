@@ -64,7 +64,7 @@ class Tokenizer {
 public:
     /// Finds and creates the tokenizer. Throws SQLite::Exception if the
     /// connection has no FTS5 or no `unicode61`.
-    explicit Tokenizer(SQLite::Database& db);
+    explicit Tokenizer(const SQLite::Database& db);
     Tokenizer(const Tokenizer&) = delete;
     Tokenizer& operator=(const Tokenizer&) = delete;
     Tokenizer(Tokenizer&&) = delete;

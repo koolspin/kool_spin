@@ -84,7 +84,7 @@ using Titles = std::vector<std::string>;
 } // namespace
 
 TEST_CASE("match: the tokenizer folds case and diacritics", "[library]") {
-    SQLite::Database db = migrated();
+    const SQLite::Database db = migrated();
     const Tokenizer tokenizer{db};
     CHECK(tokenizer.tokens("BEYONCÉ") == std::vector<std::string>{"beyonce"});
     CHECK(tokenizer.tokens("Beyoncé") == std::vector<std::string>{"beyonce"});

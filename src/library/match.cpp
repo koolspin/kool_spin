@@ -66,7 +66,7 @@ void append_quoted(std::string& out, std::string_view token) {
 
 } // namespace
 
-Tokenizer::Tokenizer(SQLite::Database& db) {
+Tokenizer::Tokenizer(const SQLite::Database& db) {
     sqlite3* const handle = db.getHandle();
     sqlite3_stmt* raw = nullptr;
     int result = ::sqlite3_prepare_v2(handle, "SELECT fts5(?1)", -1, &raw, nullptr);

@@ -12,6 +12,7 @@ add_library(ks_library STATIC
     paths.cpp
     query.cpp
     reading.cpp
+    rows.cpp
     scan.cpp
     search.cpp
     walk.cpp)
