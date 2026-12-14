@@ -6,6 +6,7 @@
 #include <ks/ipc/messages.h>
 #include <ks/library_app/run.h>
 
+#include "answering.h"
 #include "text.h"
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -32,11 +33,6 @@
 namespace ks::library_app {
 
 namespace {
-
-/// How long without an answer before kool_spin is asked whether it's still
-/// there, and how long it has to say so (requirement 21).
-constexpr std::chrono::seconds kQuietTime{10};
-constexpr std::chrono::seconds kPongTime{5};
 
 /// What each tag is called, in TagField's order.
 constexpr std::array<std::string_view, ipc::kTagFieldCount> kTagNames{
@@ -128,6 +124,7 @@ private:
     std::optional<std::string> take_answer() {
         client::Result<client::ReadAnswer> answer = session_.next_read(kQuietTime);
         if (answer) {
+            answering_.heard(Answering::Clock::now());
             const auto found = waiting_.find(answer->request_id);
             if (found != waiting_.end()) {
                 const std::size_t index = found->second;
@@ -139,16 +136,10 @@ private:
             return std::nullopt;
         }
         if (answer.error().kind != client::ErrorKind::Timeout) {
-            return "lost the connection to kool_spin: " + answer.error().text;
+            return lost_line(answer.error());
         }
-        // Its queue can take as long as it likes, but not its Pong.
-        const client::Result<void> pong = session_.ping(kPongTime);
-        if (pong) {
-            return std::nullopt;
-        }
-        return pong.error().kind == client::ErrorKind::Timeout
-                   ? std::string{"kool_spin has stopped answering"}
-                   : "lost the connection to kool_spin: " + pong.error().text;
+        // The wait was kQuietTime, so this asks for a Pong.
+        return answering_.check(session_, Answering::Clock::now());
     }
 
     /// Prints the outcomes that come next.
@@ -180,6 +171,7 @@ private:
     }
 
     client::Session session_;
+    Answering answering_{Answering::Clock::now()};
     std::span<const std::string> files_;
     /// Each file's outcome, from when it's known until it's printed.
     std::vector<std::optional<Outcome>> outcomes_;

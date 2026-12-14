@@ -30,6 +30,7 @@ using ks::library_app::Invocation;
 using ks::library_app::kExitFailed;
 using ks::library_app::kExitOk;
 using ks::library_app::kExitUsage;
+using ks::library_app::ScanFolders;
 
 /// A new, empty directory, removed with everything in it at the end. Its
 /// path is canonical.
@@ -120,6 +121,60 @@ TEST_CASE("ks-library run: adding, listing, and removing", "[library-app]") {
     const Result empty = run({.library_dir = library, .request = FolderList{}});
     CHECK(empty.status == kExitOk);
     CHECK(empty.out.empty());
+}
+
+TEST_CASE("ks-library run: scan", "[library-app]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const fs::path music = dir.path() / "music";
+    const fs::path nowhere = dir.path() / "nowhere";
+    fs::create_directory(music);
+
+    // No music folders: nothing printed, status 0, and no kool_spin needed.
+    const Result empty =
+        run({.library_dir = library, .runtime_dir = nowhere, .request = ScanFolders{}});
+    CHECK(empty.status == kExitOk);
+    CHECK(empty.out.empty());
+    CHECK(empty.err.empty());
+
+    REQUIRE(run({.library_dir = library, .request = FolderAdd{.path = music}}).status == kExitOk);
+
+    // A folder with nothing to read: its line, and status 0, without kool_spin.
+    const std::string line = music.string() +
+                             ": 0 found, 0 new, 0 moved, 0 changed, 0 unchanged, 0 refused, "
+                             "0 unavailable, 0 missing, 0 skipped\n";
+    const Result nothing =
+        run({.library_dir = library, .runtime_dir = nowhere, .request = ScanFolders{}});
+    CHECK(nothing.status == kExitOk);
+    CHECK(nothing.out == line);
+    CHECK(nothing.err.empty());
+
+    // A folder not in the library: one line, status 1, nothing scanned.
+    const Result unknown =
+        run({.library_dir = library,
+             .runtime_dir = nowhere,
+             .request = ScanFolders{.full = false, .folders = {dir.path() / "other"}}});
+    CHECK(unknown.status == kExitFailed);
+    CHECK(unknown.out.empty());
+    CHECK(lines(unknown.err) == 1);
+    CHECK(unknown.err.starts_with("ks-library: "));
+
+    // A file to read, with no kool_spin: one line saying so, the folder's line,
+    // and status 1.
+    {
+        std::ofstream file{music / "a.mp3"};
+        file << "not really music\n";
+    }
+    const Result unreached = run({.library_dir = library,
+                                  .runtime_dir = nowhere,
+                                  .request = ScanFolders{.full = false, .folders = {music}}});
+    CHECK(unreached.status == kExitFailed);
+    CHECK(unreached.out == music.string() +
+                               ": 1 found, 0 new, 0 moved, 0 changed, 0 unchanged, 0 refused, "
+                               "1 unavailable, 0 missing, 0 skipped\n");
+    CHECK(lines(unreached.err) == 1);
+    CHECK(unreached.err.starts_with("ks-library: can't reach kool_spin in " + nowhere.string()));
 }
 
 TEST_CASE("ks-library run: failures are one line", "[library-app]") {

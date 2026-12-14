@@ -381,7 +381,7 @@ inline std::vector<std::string> ending_with(const fs::path& folder, std::string_
     return names;
 }
 
-/// A new library in `library`, at version 1, opened by a writer at `time`
+/// A new library in `library`, at the program's version, opened by a writer at `time`
 /// and closed again.
 inline void create_library(const fs::path& library, std::chrono::sys_seconds time = kT0) {
     const std::expected<library::Database, library::OpenFailure> db =

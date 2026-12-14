@@ -98,7 +98,7 @@ TEST_CASE("ks-library: failures", "[library-core]") {
             SQLite::Database db{(library / "library.db").string(),
                                 SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE};
             db.exec("PRAGMA application_id = " + std::to_string(ks::library::kApplicationId));
-            db.exec("PRAGMA user_version = 2");
+            db.exec("PRAGMA user_version = " + std::to_string(ks::library::kSchemaVersion + 1));
             db.exec("CREATE TABLE later (x INTEGER)");
         }
         for (const std::vector<std::string>& args :

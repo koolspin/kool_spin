@@ -90,18 +90,21 @@ Constraints:
   - Two copies of the same audio are two files of one track.
   - Tags belong to the file, because two copies can be tagged differently. Analysis and cue points belong to the track, because they're positions in its audio.
 - **The fast path.**
-  - A scan compares each file's status with the database: size, modification time in nanoseconds, device, and inode.
+  - A scan compares each file's status with the database: size, modification time, and status-change time (`ctime`), in nanoseconds. (Amended in step 4: it was size, modification time, device, and inode. Removable drives get new device numbers when they're mounted again, and on Linux, FAT and exFAT drives get new inode numbers at every mount, so every rescan of such a drive would read every file again. The status-change time also catches a retag by a tagger that keeps the modification time.)
   - It skips an unchanged file without opening it. That's what makes a rescan of 10,000 unchanged files take seconds.
-  - A file whose status changed, and a new file, are read by a worker.
+  - A file whose status changed, and a new file, are read by a worker. `ks-library scan --full` reads every file.
 - **Moves.**
   - A file that has disappeared is marked missing, not deleted, so it keeps its place in crates and playlists if it comes back.
-  - When a new file's hash matches a missing file's track, the new path takes the missing file's place.
+  - When a new file's hash matches a missing file's track, in any library folder, the new path takes the missing file's place, and the file keeps its row; its tags are read again from the new path.
 - **Not an acoustic fingerprint.** Chromaprint matches re-encodes too, but only by similarity. Grid and cue positions can't be carried across encodes anyway, because each encode starts its audio at a different sample. A "same recording" link for finding duplicates, or for replacing an MP3 with a FLAC, can come later on top of this.
 - **The session journal** (ADR 0003 §14) is unchanged in Phase 2. It keeps a file's path, size, and modification time. Once decks load from the library, in Phase 3, it can record the track's hash.
 
 ### 5. Folders and scanning
 
 - **Library folders** are the folders the user adds to the library. `ks-library scan` rescans them incrementally (section 4), and writes in batches, each a transaction.
+- **What counts as music** is decided by the file's extension, from the formats the read job knows. Hidden files and folders are skipped, which leaves out the `._` files macOS writes on FAT drives. Symbolic links to files are followed, and those to folders aren't. A file whose path isn't valid UTF-8, or has a control character, or is too long for the system to open (over 4,095 bytes on Linux, 1,023 on macOS), is skipped and reported. (Added in step 4.)
+- **An offline folder,** one that doesn't exist, or that holds no music where the library has files, is skipped, and its files are left as they were, so that an unplugged drive doesn't mark its files missing. (Added in step 4.)
+- **`kool_spin` only when needed:** a scan connects to the supervisor when the first file needs a worker, so a rescan with nothing to read doesn't need `kool_spin` running. (Added in step 4.)
 - **No live notifications in Phase 2.** A command-line tool that exits when its command finishes can't watch anything. inotify (Linux) and FSEvents (macOS) arrive in Phase 3, in the UI process, which keeps running and has a screen to show the changes on.
 - **Never written to.** The scanner opens music files read-only, and only workers parse them.
 
@@ -112,7 +115,7 @@ Constraints:
   - The same rules as the state folder apply: never on a network file system, and never in a folder that the group or others can write.
 - **What it holds:**
   - files and their tags;
-  - tracks and their analysis;
+  - tracks and their analysis. Removing a library folder drops its files, but keeps their tracks, so that their analysis comes back if the folder is added again (added in step 4);
   - the files that failed (section 2);
   - cue points, crates, playlists, and library folders;
   - the schema version.

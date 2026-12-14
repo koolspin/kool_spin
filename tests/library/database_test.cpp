@@ -196,7 +196,7 @@ TEST_CASE("Library writer: an up-to-date database isn't migrated again", "[libra
     auto second = ks::library::open_writer(library, true);
     REQUIRE(second.has_value());
     REQUIRE(second->connection() != nullptr);
-    CHECK(second->schema_version() == 1);
+    CHECK(second->schema_version() == ks::library::kSchemaVersion);
     CHECK(second->connection()->execAndGet("SELECT count(*) FROM music_folders").getInt() == 1);
     CHECK(second->connection()->execAndGet("PRAGMA busy_timeout").getInt() == 5000);
 }

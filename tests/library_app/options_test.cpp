@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's command-line parser (specs/library-core/spec.md requirements
-// 23, 24, and 26).
+// 23, 24, and 26; specs/scanner/spec.md requirement 25).
 
 #include <ks/library_app/options.h>
 
@@ -66,6 +66,19 @@ TEST_CASE("ks-library options: usage errors", "[library_app]") {
         {"--library-dir", "/lib", "read", "a.flac"},
         {"--runtime-dir", "/run", "folder", "list"},
         {"--runtime-dir", "/run", "--help"},
+        {"scan", "--full", "--full"},
+        {"--full", "--full", "scan"},
+        {"scan", ""},
+        {"scan", "/music", ""},
+        {"scan", "--long"},
+        {"scan", "--runtime-dir"},
+        {"folder", "list", "--full"},
+        {"folder", "add", "/music", "--full"},
+        {"folder", "remove", "/music", "--full"},
+        {"read", "--full", "a.flac"},
+        {"--full"},
+        {"--full", "--help"},
+        {"--help", "scan"},
     };
     for (const std::vector<std::string_view>& args : usage_errors) {
         CAPTURE(args);
@@ -152,6 +165,58 @@ TEST_CASE("ks-library options: --help", "[library_app]") {
     CHECK(text.find("folder list") != std::string::npos);
     CHECK(text.find("--long") != std::string::npos);
     CHECK(text.find("--library-dir") != std::string::npos);
+    CHECK(text.find("scan [--full] [<folder>...]") != std::string::npos);
+}
+
+TEST_CASE("ks-library options: scan", "[library_app]") {
+    SECTION("every folder") {
+        const auto parsed = parse({"scan"});
+        REQUIRE(parsed);
+        const auto* const scan = std::get_if<app::ScanFolders>(&parsed->request);
+        REQUIRE(scan != nullptr);
+        CHECK_FALSE(scan->full);
+        CHECK(scan->folders.empty());
+        CHECK_FALSE(parsed->library_dir.has_value());
+        CHECK_FALSE(parsed->runtime_dir.has_value());
+    }
+    SECTION("folders resolved as folder remove's path, in order, duplicates kept") {
+        const auto parsed = parse({"scan", "music/../songs/", "/abs", "/abs"});
+        REQUIRE(parsed);
+        const auto* const scan = std::get_if<app::ScanFolders>(&parsed->request);
+        REQUIRE(scan != nullptr);
+        CHECK(scan->folders == std::vector<fs::path>{"/work/here/songs/", "/abs", "/abs"});
+    }
+    SECTION("--full anywhere") {
+        const std::vector<std::vector<std::string_view>> lines{
+            {"--full", "scan", "/music"},
+            {"scan", "--full", "/music"},
+            {"scan", "/music", "--full"},
+        };
+        for (const std::vector<std::string_view>& args : lines) {
+            CAPTURE(args);
+            const auto parsed = parse(args);
+            REQUIRE(parsed);
+            const auto* const scan = std::get_if<app::ScanFolders>(&parsed->request);
+            REQUIRE(scan != nullptr);
+            CHECK(scan->full);
+            CHECK(scan->folders == std::vector<fs::path>{"/music"});
+        }
+    }
+    SECTION("--library-dir and --runtime-dir") {
+        const auto parsed =
+            parse({"--library-dir", "lib", "scan", "--runtime-dir", "run", "--full"});
+        REQUIRE(parsed);
+        CHECK(parsed->library_dir == std::optional<fs::path>{"/work/here/lib"});
+        CHECK(parsed->runtime_dir == std::optional<fs::path>{"/work/here/run"});
+        CHECK(std::holds_alternative<app::ScanFolders>(parsed->request));
+    }
+    SECTION("a folder named scan is a folder") {
+        const auto parsed = parse({"scan", "scan"});
+        REQUIRE(parsed);
+        const auto* const scan = std::get_if<app::ScanFolders>(&parsed->request);
+        REQUIRE(scan != nullptr);
+        CHECK(scan->folders == std::vector<fs::path>{"/work/here/scan"});
+    }
 }
 
 TEST_CASE("ks-library options: read", "[library_app]") {

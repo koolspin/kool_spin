@@ -112,10 +112,15 @@ ks_add_test(ks_library_tests
     SOURCES
         library/backups_test.cpp
         library/database_test.cpp
+        library/files_test.cpp
         library/folders_test.cpp
         library/paths_test.cpp
+        library/reading_test.cpp
+        library/scan_test.cpp
+        library/walk_test.cpp
     LIBRARIES ks::library ks::ipc)
-# backups_test.cpp tests ks::library's private backups.h.
+# backups_test.cpp, reading_test.cpp, scan_test.cpp, and walk_test.cpp test
+# ks::library's private backups.h, reading.h, and walk.h.
 target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/library)
 
 ks_add_test(ks_library_app_tests

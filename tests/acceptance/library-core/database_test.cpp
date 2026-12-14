@@ -51,14 +51,17 @@ std::vector<std::string> columns(SQLite::Database& db, const std::string& table)
 /// Checks a database that open_writer() has just created.
 void check_new(Opened& db, const fs::path& library) {
     REQUIRE(db.has_value());
-    CHECK(db->schema_version() == 1);
+    CHECK(db->schema_version() == kProgram);
     CHECK(!db->read_only());
     CHECK(pragma(*db, "application_id") == ks::library::kApplicationId);
-    CHECK(pragma(*db, "user_version") == 1);
+    CHECK(pragma(*db, "user_version") == kProgram);
     CHECK(db->connection()->execAndGet("PRAGMA journal_mode").getString() == "wal");
     CHECK(pragma(*db, "synchronous") == 2);
     CHECK(pragma(*db, "foreign_keys") == 1);
-    CHECK(columns(*db->connection(), "music_folders") ==
+    // Later versions add columns after these (specs/scanner/spec.md).
+    const std::vector<std::string> folder_columns = columns(*db->connection(), "music_folders");
+    REQUIRE(folder_columns.size() >= 3);
+    CHECK(std::vector<std::string>(folder_columns.begin(), folder_columns.begin() + 3) ==
           std::vector<std::string>{"id", "path", "added_at"});
     CHECK(db->connection()->execAndGet("SELECT count(*) FROM music_folders").getInt() == 0);
     CHECK(db->backup() == ks::library::BackupOutcome::None);
@@ -144,30 +147,30 @@ TEST_CASE("Library database: not ours", "[library-core]") {
 TEST_CASE("Library database: newer than the program", "[library-core]") {
     const TempDir dir;
     const fs::path library = dir.path() / "library";
-    foreign_database(library, ks::library::kApplicationId, 2, true);
+    foreign_database(library, ks::library::kApplicationId, kNext, true);
     check_refused(library, OpenError::Newer);
 
     const Opened writer = open_writer(library, true, at(kT0));
     REQUIRE(!writer.has_value());
-    CHECK(writer.error().version == 2);
-    CHECK(writer.error().message.find('2') != std::string::npos);
-    CHECK(writer.error().message.find('1') != std::string::npos);
+    CHECK(writer.error().version == kNext);
+    CHECK(writer.error().message.find(std::to_string(kNext)) != std::string::npos);
+    CHECK(writer.error().message.find(std::to_string(kProgram)) != std::string::npos);
     const Opened reader = open_reader(library, true, at(kT0));
     REQUIRE(!reader.has_value());
-    CHECK(reader.error().version == 2);
+    CHECK(reader.error().version == kNext);
 }
 
 TEST_CASE("Library database: migrations", "[library-core]") {
     const TempDir dir;
 
-    SECTION("from version 1 to 3") {
+    SECTION("from the program's version to two more") {
         const fs::path library = dir.path() / "three";
         create_library(library);
         const std::vector<ks::library::Migration> list = with_three();
         Opened db = open_writer(library, true, at(kT0 + 60s), list);
         REQUIRE(db.has_value());
-        CHECK(db->schema_version() == 3);
-        CHECK(pragma(*db, "user_version") == 3);
+        CHECK(db->schema_version() == kAfterNext);
+        CHECK(pragma(*db, "user_version") == kAfterNext);
         CHECK(has_table(*db->connection(), "t2"));
         CHECK(has_table(*db->connection(), "t3"));
         CHECK(has_table(*db->connection(), "music_folders"));
@@ -180,10 +183,10 @@ TEST_CASE("Library database: migrations", "[library-core]") {
         const Opened db = open_writer(library, true, at(kT0 + 60s), list);
         REQUIRE(!db.has_value());
         CHECK(db.error().error == OpenError::Migration);
-        CHECK(db.error().version == 3);
-        CHECK(db.error().message.find('3') != std::string::npos);
-        // Migration 2 ran, in a transaction of its own; none of 3 did.
-        CHECK(query_int(library / "library.db", "PRAGMA user_version") == 2);
+        CHECK(db.error().version == kAfterNext);
+        CHECK(db.error().message.find(std::to_string(kAfterNext)) != std::string::npos);
+        // The first ran, in a transaction of its own; none of the second did.
+        CHECK(query_int(library / "library.db", "PRAGMA user_version") == kNext);
         const SQLite::Database direct{(library / "library.db").string(), SQLite::OPEN_READONLY};
         CHECK(has_table(direct, "t2"));
         CHECK(!has_table(direct, "t3"));
@@ -201,7 +204,7 @@ TEST_CASE("Library database: migrations", "[library-core]") {
         Opened db = open_reader(library, true, at(kT0));
         REQUIRE(db.has_value());
         CHECK(db->read_only());
-        CHECK(db->schema_version() == 1);
+        CHECK(db->schema_version() == kProgram);
         CHECK(pragma(*db, "application_id") == ks::library::kApplicationId);
         CHECK(has_table(*db->connection(), "music_folders"));
     }
@@ -219,13 +222,13 @@ TEST_CASE("Library database: a reader and an older version", "[library-core]") {
         Opened db = open_reader(library, true, at(kT0 + 60s), list);
         REQUIRE(db.has_value());
         CHECK(db->read_only());
-        CHECK(db->schema_version() == 2);
+        CHECK(db->schema_version() == kNext);
         CHECK(has_table(*db->connection(), "t2"));
         // Backed up before migrating.
         CHECK(db->backup() == ks::library::BackupOutcome::Made);
         REQUIRE(backups(library).size() == 1);
         CHECK(query_int(library / "backups" / backups(library).front(), "PRAGMA user_version") ==
-              1);
+              kProgram);
     }
 
     SECTION("with the lock held elsewhere, it says who holds it") {
@@ -235,7 +238,7 @@ TEST_CASE("Library database: a reader and an older version", "[library-core]") {
         REQUIRE(!db.has_value());
         CHECK(db.error().error == OpenError::NeedsUpgrade);
         CHECK(db.error().holder == holder.pid());
-        CHECK(query_int(library / "library.db", "PRAGMA user_version") == 1);
+        CHECK(query_int(library / "library.db", "PRAGMA user_version") == kProgram);
     }
 }
 
