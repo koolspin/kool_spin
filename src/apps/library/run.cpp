@@ -6,10 +6,12 @@
 
 #include <ks/library_app/run.h>
 
+#include <ks/ipc/messages.h>
 #include <ks/ipc/runtime_dir.h>
 #include <ks/library/database.h>
 #include <ks/library/folders.h>
 #include <ks/library/paths.h>
+#include <ks/library/search.h>
 
 #include "read.h"
 #include "scan.h"
@@ -170,6 +172,36 @@ int scan(const Folder& folder, const Invocation& invocation, const ScanFolders& 
     return scan_folders(*database, dir, request, out, err);
 }
 
+/// `search` (specs/search/spec.md requirements 14 to 16): a reader, so a
+/// library that doesn't exist yet is empty and isn't created.
+int search(const Folder& folder, const SearchFiles& request, std::ostream& out, std::ostream& err) {
+    const std::expected<library::Database, library::OpenFailure> database =
+        library::open_reader(folder.path, folder.named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    const std::expected<library::SearchResults, library::SearchFailure> found =
+        library::search(*database, request.query, request.limit);
+    if (!found) {
+        return fail(err, found.error().message);
+    }
+    for (const library::File& file : found->files) {
+        const auto tag = [&file](ipc::TagField field) {
+            return one_line(std::span{file.tags}[static_cast<std::size_t>(field)]);
+        };
+        out << tag(ipc::TagField::Artist) << '\t' << tag(ipc::TagField::Title) << '\t'
+            << tag(ipc::TagField::Album) << '\t' << tag(ipc::TagField::Genre) << '\t'
+            << tag(ipc::TagField::Bpm) << '\t' << tag(ipc::TagField::Key) << '\t'
+            << one_line(file.folder) << '/' << one_line(file.path) << '\n';
+    }
+    if (found->more) {
+        err << std::format("ks-library: more than {0} files match; showing the first {0}\n",
+                           request.limit);
+    }
+    return finish(out, err);
+}
+
 } // namespace
 
 int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
@@ -201,6 +233,9 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
     }
     if (const auto* list = std::get_if<FolderList>(&invocation.request); list != nullptr) {
         return folder_list(*folder, *list, out, err);
+    }
+    if (const auto* found = std::get_if<SearchFiles>(&invocation.request); found != nullptr) {
+        return search(*folder, *found, out, err);
     }
     return fail(err, "no command");
 }

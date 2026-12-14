@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's command line (specs/library-core/spec.md requirements 23, 24,
 // and 26; specs/library-jobs/spec.md requirement 17; specs/scanner/spec.md
-// requirement 25). Reads nothing but its
+// requirement 25; specs/search/spec.md requirement 14). Reads nothing but its
 // arguments and the working directory given.
 
 #include <ks/library_app/options.h>
@@ -9,14 +9,17 @@
 #include "text.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -84,12 +87,51 @@ std::expected<Request, std::string> scan_command(std::span<const std::string_vie
     return scan;
 }
 
+/// `search`, with `words`, the words after it (specs/search/spec.md
+/// requirement 14): joined with one space each, and refused as
+/// library::search() would refuse them.
+std::expected<Request, std::string> search_command(std::span<const std::string_view> words,
+                                                   bool long_format, bool full,
+                                                   std::optional<std::size_t> limit) {
+    if (long_format) {
+        return fail("--long goes only with folder list");
+    }
+    if (full) {
+        return fail("--full goes only with scan");
+    }
+    SearchFiles search{.query = {}, .limit = limit.value_or(library::kDefaultSearchLimit)};
+    bool first = true;
+    for (const std::string_view word : words) {
+        // A query longer than the limit is refused below, so copying stops
+        // once it's past it.
+        if (search.query.size() > library::kMaxSearchQuerySize) {
+            break;
+        }
+        if (!first) {
+            search.query += ' ';
+        }
+        first = false;
+        search.query += word;
+    }
+    if (const std::optional<std::string> problem = library::query_problem(search.query); problem) {
+        return fail(std::format("bad query: {}", *problem));
+    }
+    return search;
+}
+
 /// The request named by `words`, the arguments that aren't options.
 std::expected<Request, std::string> parse_command(std::span<const std::string_view> words,
                                                   bool long_format, bool full,
+                                                  std::optional<std::size_t> limit,
                                                   const std::filesystem::path& cwd) {
     if (words.empty()) {
         return fail("no command");
+    }
+    if (words.front() == "search") {
+        return search_command(words.subspan(1), long_format, full, limit);
+    }
+    if (limit) {
+        return fail("--limit goes only with search");
     }
     if (words.front() == "scan") {
         return scan_command(words.subspan(1), long_format, full, cwd);
@@ -141,8 +183,33 @@ struct Split {
     bool help = false;
     bool long_format = false;
     bool full = false;
+    std::optional<std::size_t> limit;
     std::vector<std::string_view> words;
 };
+
+/// Takes `--limit`'s value at args[at], moving `at` to it: a decimal number
+/// from 1 to library::kMaxSearchLimit, digits only.
+std::expected<void, std::string> take_limit(std::span<const std::string_view> args, std::size_t& at,
+                                            std::optional<std::size_t>& limit) {
+    if (limit) {
+        return fail("--limit given twice");
+    }
+    if (at + 1 >= args.size()) {
+        return fail("--limit needs a number");
+    }
+    ++at;
+    const std::string_view value = args[at];
+    std::size_t number = 0;
+    const char* const last = std::to_address(value.end());
+    const auto [end, error] = std::from_chars(std::to_address(value.begin()), last, number);
+    if (value.empty() || error != std::errc{} || end != last || number < 1 ||
+        number > library::kMaxSearchLimit) {
+        return fail(std::format("--limit needs a number from 1 to {}, not '{}'",
+                                library::kMaxSearchLimit, one_line(value)));
+    }
+    limit = number;
+    return {};
+}
 
 /// Takes the value of the folder option at args[at], moving `at` to it.
 std::expected<void, std::string> take_folder(std::span<const std::string_view> args,
@@ -163,37 +230,39 @@ std::expected<void, std::string> take_folder(std::span<const std::string_view> a
     return {};
 }
 
+/// Sets the flag `option` names, which may be given once.
+std::expected<void, std::string> take_flag(std::string_view option, bool& flag) {
+    if (flag) {
+        return fail(std::format("{} given twice", option));
+    }
+    flag = true;
+    return {};
+}
+
 std::expected<Split, std::string> split(std::span<const std::string_view> args,
                                         const std::filesystem::path& cwd) {
     Split out;
-    auto& [library_dir, runtime_dir, help, long_format, full, words] = out;
+    auto& [library_dir, runtime_dir, help, long_format, full, limit, words] = out;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
+        std::expected<void, std::string> taken;
         if (arg == "--library-dir" || arg == "--runtime-dir") {
-            if (auto taken =
-                    take_folder(args, i, cwd, arg == "--library-dir" ? library_dir : runtime_dir);
-                !taken) {
-                return std::unexpected{std::move(taken.error())};
-            }
+            taken = take_folder(args, i, cwd, arg == "--library-dir" ? library_dir : runtime_dir);
+        } else if (arg == "--limit") {
+            taken = take_limit(args, i, limit);
         } else if (arg == "--long") {
-            if (long_format) {
-                return fail("--long given twice");
-            }
-            long_format = true;
+            taken = take_flag(arg, long_format);
         } else if (arg == "--full") {
-            if (full) {
-                return fail("--full given twice");
-            }
-            full = true;
+            taken = take_flag(arg, full);
         } else if (arg == "--help") {
-            if (help) {
-                return fail("--help given twice");
-            }
-            help = true;
+            taken = take_flag(arg, help);
         } else if (arg.starts_with("-")) {
             return fail(std::format("unknown option '{}'", one_line(arg)));
         } else {
             words.push_back(arg);
+        }
+        if (!taken) {
+            return std::unexpected{std::move(taken.error())};
         }
     }
     return out;
@@ -214,7 +283,7 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
         return Invocation{
             .library_dir = std::nullopt, .runtime_dir = std::nullopt, .request = Help{}};
     }
-    auto request = parse_command(line->words, line->long_format, line->full, cwd);
+    auto request = parse_command(line->words, line->long_format, line->full, line->limit, cwd);
     if (!request) {
         return std::unexpected{std::move(request.error())};
     }
@@ -238,6 +307,7 @@ std::string usage() {
            "       ks-library [--runtime-dir <path>] read <file>...\n"
            "       ks-library [--library-dir <path>] [--runtime-dir <path>] scan [--full]\n"
            "                  [<folder>...]\n"
+           "       ks-library [--library-dir <path>] search [--limit <n>] [<word>...]\n"
            "       ks-library --help\n"
            "\n"
            "Manages kool_spin's music library.\n"
@@ -255,6 +325,15 @@ std::string usage() {
            "                         folders named (default: every one); files that\n"
            "                         are new or changed are read by kool_spin, which\n"
            "                         must be running; --full reads every file again\n"
+           "  search [--limit <n>] [<word>...]\n"
+           "                         list the files whose tags or path hold the words,\n"
+           "                         by artist and title, one per line: artist, title,\n"
+           "                         album, genre, BPM, key, and path, separated by\n"
+           "                         tabs; \"a phrase\" in quotes, a word's start, and\n"
+           "                         title:, artist:, album:, genre:, comment:,\n"
+           "                         remixer:, label:, or path: before a word or\n"
+           "                         phrase; --limit lists at most <n> files, from 1\n"
+           "                         to 1000 (default: 200)\n"
            "\n"
            "Options:\n"
            "  --library-dir <path>   the library folder (default: kool_spin in the\n"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's command-line parser (specs/library-core/spec.md requirements
-// 23, 24, and 26; specs/scanner/spec.md requirement 25).
+// 23, 24, and 26; specs/scanner/spec.md requirement 25; specs/search/spec.md
+// requirement 14).
 
 #include <ks/library_app/options.h>
 
@@ -87,6 +88,106 @@ TEST_CASE("ks-library options: usage errors", "[library_app]") {
         CHECK(!parsed.error().empty());
         CHECK(parsed.error().find('\n') == std::string::npos);
     }
+}
+
+TEST_CASE("ks-library options: search's usage errors", "[library_app]") {
+    const std::string too_long(1025, 'a');
+    const std::string half(512, 'a');
+    const std::vector<std::vector<std::string_view>> usage_errors{
+        {"search", "--limit", "0"},
+        {"search", "--limit", "1001"},
+        {"search", "--limit", "x"},
+        {"search", "--limit", "-1"},
+        {"search", "--limit", "+2"},
+        {"search", "--limit", "2x"},
+        {"search", "--limit", " 2"},
+        {"search", "--limit", ""},
+        {"search", "--limit", "99999999999999999999999"},
+        {"search", "a", "--limit"},
+        {"search", "--limit", "2", "--limit", "3"},
+        {"search", "--limit", "2", "--limit", "2"},
+        {"folder", "list", "--limit", "2"},
+        {"folder", "add", "/music", "--limit", "2"},
+        {"scan", "--limit", "2"},
+        {"read", "a.flac", "--limit", "2"},
+        {"--limit", "2"},
+        {"--limit", "2", "--help"},
+        {"search", "--long", "a"},
+        {"search", "--full", "a"},
+        {"--runtime-dir", "/run", "search", "a"},
+        {"search", too_long},
+        {"search", half, half},
+        {"search", "\xff"},
+        {"search", "a", "\xc0\x80"},
+        {"search", "-a"},
+    };
+    for (const std::vector<std::string_view>& args : usage_errors) {
+        CAPTURE(args);
+        const auto parsed = parse(args);
+        REQUIRE(!parsed);
+        CHECK(!parsed.error().empty());
+        CHECK(parsed.error().find('\n') == std::string::npos);
+    }
+}
+
+TEST_CASE("ks-library options: search", "[library_app]") {
+    // The request, which must be a search.
+    const auto search_of = [](const std::vector<std::string_view>& args) {
+        const auto parsed = parse(args);
+        REQUIRE(parsed.has_value());
+        const auto* const found = std::get_if<app::SearchFiles>(&parsed->request);
+        REQUIRE(found != nullptr);
+        return *found;
+    };
+
+    SECTION("no words: every file, the default limit") {
+        const app::SearchFiles found = search_of({"search"});
+        CHECK(found.query.empty());
+        CHECK(found.limit == ks::library::kDefaultSearchLimit);
+    }
+    SECTION("the words joined with one space each, as given") {
+        const app::SearchFiles found =
+            search_of({"search", "daft", "artist:\"daft punk\"", "a\tb"});
+        CHECK(found.query == "daft artist:\"daft punk\" a\tb");
+    }
+    SECTION("empty words still count") {
+        const app::SearchFiles found = search_of({"search", "", "a", ""});
+        CHECK(found.query == " a ");
+    }
+    SECTION("--limit, anywhere") {
+        for (const std::vector<std::string_view>& args : std::vector<std::vector<std::string_view>>{
+                 {"search", "--limit", "7", "a"},
+                 {"search", "a", "--limit", "7"},
+                 {"--limit", "7", "search", "a"},
+                 {"search", "--limit", "007", "a"},
+             }) {
+            CAPTURE(args);
+            const app::SearchFiles found = search_of(args);
+            CHECK(found.limit == 7);
+            CHECK(found.query == "a");
+        }
+    }
+    SECTION("the limits") {
+        CHECK(search_of({"search", "--limit", "1"}).limit == 1);
+        CHECK(search_of({"search", "--limit", "1000"}).limit == ks::library::kMaxSearchLimit);
+    }
+    SECTION("the longest query") {
+        const std::string first(511, 'a');
+        const std::string second(512, 'b');
+        CHECK(search_of({"search", first, second}).query.size() ==
+              ks::library::kMaxSearchQuerySize);
+    }
+    SECTION("--library-dir") {
+        const auto parsed = parse({"--library-dir", "lib", "search", "a"});
+        REQUIRE(parsed);
+        CHECK(parsed->library_dir == fs::path{"/work/here/lib"});
+        CHECK(!parsed->runtime_dir);
+    }
+}
+
+TEST_CASE("ks-library options: --help shows search", "[library_app]") {
+    const std::string text = app::usage();
+    CHECK(text.find("search [--limit <n>] [<word>...]") != std::string::npos);
 }
 
 TEST_CASE("ks-library options: an unknown option's name stays on one line", "[library_app]") {

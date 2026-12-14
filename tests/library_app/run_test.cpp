@@ -4,8 +4,10 @@
 
 #include <ks/library_app/run.h>
 
+#include <ks/library/database.h>
 #include <ks/library_app/options.h>
 
+#include <SQLiteCpp/SQLiteCpp.h>
 #include <catch2/catch_test_macros.hpp>
 #include <unistd.h>
 
@@ -31,6 +33,7 @@ using ks::library_app::kExitFailed;
 using ks::library_app::kExitOk;
 using ks::library_app::kExitUsage;
 using ks::library_app::ScanFolders;
+using ks::library_app::SearchFiles;
 
 /// A new, empty directory, removed with everything in it at the end. Its
 /// path is canonical.
@@ -230,6 +233,103 @@ TEST_CASE("ks-library run: a reader creates nothing", "[library-app]") {
     CHECK(result.out.empty());
     CHECK(result.err.empty());
     CHECK(!fs::exists(library));
+}
+
+TEST_CASE("ks-library run: search", "[library-app]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+
+    // No library yet: nothing found, and nothing created.
+    const Result nothing = run({.library_dir = library, .request = SearchFiles{.query = "a"}});
+    CHECK(nothing.status == kExitOk);
+    CHECK(nothing.out.empty());
+    CHECK(nothing.err.empty());
+    CHECK(!fs::exists(library));
+
+    {
+        auto writer = ks::library::open_writer(library, true);
+        REQUIRE(writer.has_value());
+        SQLite::Database& db = *writer->connection();
+        db.exec("INSERT INTO music_folders (id, path, added_at) VALUES (1, '/m\x01', 1)");
+        db.exec("INSERT INTO tracks (id, hash, hash_version, codec, sample_rate, channels, frames) "
+                "VALUES (1, zeroblob(16), 2, 'mp3', 44100, 2, 1)");
+        for (const char* artist : {"Alpha", "Beta", "Gamma"}) {
+            SQLite::Statement insert{
+                db, "INSERT INTO files (folder_id, path, size, mtime_ns, ctime_ns, added_at, "
+                    "track_id, title, artist, album, album_artist, genre, comment, composer, "
+                    "remixer, label, grouping, year, track_number, bpm, initial_key) VALUES (1, "
+                    "?1 || '/x.mp3', 1, 2, 3, 4, 1, 'Song', ?1, 'Al\nbum', '', 'House', 'c\tc', "
+                    "'', '', '', '', '', '', '128', '8A')"};
+            insert.bind(1, artist);
+            insert.exec();
+        }
+    }
+
+    // Seven fields, tab-separated, control characters as \xNN, in order.
+    const Result found = run({.library_dir = library, .request = SearchFiles{.query = "song"}});
+    CHECK(found.status == kExitOk);
+    CHECK(found.err.empty());
+    CHECK(found.out == "Alpha\tSong\tAl\\x0Abum\tHouse\t128\t8A\t/m\\x01/Alpha/x.mp3\n"
+                       "Beta\tSong\tAl\\x0Abum\tHouse\t128\t8A\t/m\\x01/Beta/x.mp3\n"
+                       "Gamma\tSong\tAl\\x0Abum\tHouse\t128\t8A\t/m\\x01/Gamma/x.mp3\n");
+
+    // More than the limit: the first, and a line on standard error.
+    const Result capped =
+        run({.library_dir = library, .request = SearchFiles{.query = "", .limit = 2}});
+    CHECK(capped.status == kExitOk);
+    CHECK(lines(capped.out) == 2);
+    CHECK(capped.out.starts_with("Alpha\t"));
+    CHECK(capped.err == "ks-library: more than 2 files match; showing the first 2\n");
+
+    // Exactly the limit: no line on standard error.
+    const Result exact =
+        run({.library_dir = library, .request = SearchFiles{.query = "", .limit = 3}});
+    CHECK(exact.status == kExitOk);
+    CHECK(lines(exact.out) == 3);
+    CHECK(exact.err.empty());
+
+    // Nothing found.
+    const Result none = run({.library_dir = library, .request = SearchFiles{.query = "zzz"}});
+    CHECK(none.status == kExitOk);
+    CHECK(none.out.empty());
+    CHECK(none.err.empty());
+}
+
+TEST_CASE("ks-library run: search failures", "[library-app]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+
+    SECTION("a database error") {
+        {
+            auto writer = ks::library::open_writer(library, true);
+            REQUIRE(writer.has_value());
+            SQLite::Database& db = *writer->connection();
+            db.exec("DROP TRIGGER files_search_insert");
+            db.exec("DROP TRIGGER files_search_delete");
+            db.exec("DROP TRIGGER files_search_update");
+            db.exec("DROP TABLE files_search");
+        }
+        const Result result = run({.library_dir = library, .request = SearchFiles{.query = "a"}});
+        CHECK(result.status == kExitFailed);
+        CHECK(result.out.empty());
+        CHECK(result.err.starts_with("ks-library: "));
+        CHECK(lines(result.err) == 1);
+    }
+
+    SECTION("a library folder that's a file") {
+        fs::create_directory(library);
+        const fs::path file = library / "file";
+        {
+            std::ofstream{file} << "x";
+        }
+        const Result result = run({.library_dir = file, .request = SearchFiles{.query = "a"}});
+        CHECK(result.status == kExitFailed);
+        CHECK(result.out.empty());
+        CHECK(result.err.starts_with("ks-library: "));
+        CHECK(lines(result.err) == 1);
+    }
 }
 
 TEST_CASE("ks-library run: help", "[library-app]") {
