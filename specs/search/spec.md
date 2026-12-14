@@ -180,7 +180,7 @@ The synthetic library (`generator_test.cpp`):
 
 The timing (`timing_test.cpp`):
 
-- [ ] `[hardware]` **Under 20 ms at p95:** with a generated library of 100,000 files, in a `release` build, after one untimed pass over the query set (requirement 20), each query's `search()` with the default limit, timed once, takes under 20 ms at the 95th percentile, on the Linux desktop and the MacBook. The test reports p50, p95, and the slowest. (test: "Search: timing 100000 files", with no comma, which Catch2 would read as "or")
+- [x] `[hardware]` **Under 20 ms at p95:** with a generated library of 100,000 files, in a `release` build, after one untimed pass over the query set (requirement 20), each query's `search()` with the default limit, timed once, takes under 20 ms at the 95th percentile, on the Linux desktop and the MacBook. The test reports p50, p95, and the slowest. (test: "Search: timing 100000 files", with no comma, which Catch2 would read as "or")
 
 `ks-library search` (`cli_test.cpp`):
 
