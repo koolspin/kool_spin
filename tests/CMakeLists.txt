@@ -117,6 +117,7 @@ ks_add_test(ks_library_tests
         library/paths_test.cpp
         library/reading_test.cpp
         library/scan_test.cpp
+        library/search_index_test.cpp
         library/walk_test.cpp
     LIBRARIES ks::library ks::ipc)
 # backups_test.cpp, reading_test.cpp, scan_test.cpp, and walk_test.cpp test

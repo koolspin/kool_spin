@@ -85,6 +85,46 @@ constexpr std::array kMigrations{
                      ") STRICT;\n"
                      "\n"
                      "CREATE INDEX files_by_track ON files (track_id);\n"},
+    // specs/search/spec.md requirement 1, verbatim.
+    Migration{
+        .version = 3,
+        .sql =
+            "CREATE VIRTUAL TABLE files_search USING fts5 (\n"
+            "    title, artist, album, genre, comment, remixer, label, path,\n"
+            "    content = 'files',\n"
+            "    content_rowid = 'id',\n"
+            "    tokenize = 'unicode61 remove_diacritics 2',\n"
+            "    prefix = '1 2 3'\n"
+            ");\n"
+            "\n"
+            "INSERT INTO files_search (files_search) VALUES ('rebuild');\n"
+            "\n"
+            "CREATE TRIGGER files_search_insert AFTER INSERT ON files BEGIN\n"
+            "    INSERT INTO files_search (rowid, title, artist, album, genre, comment, remixer, "
+            "label, path)\n"
+            "    VALUES (new.id, new.title, new.artist, new.album, new.genre, new.comment, "
+            "new.remixer, new.label, new.path);\n"
+            "END;\n"
+            "\n"
+            "CREATE TRIGGER files_search_delete AFTER DELETE ON files BEGIN\n"
+            "    INSERT INTO files_search (files_search, rowid, title, artist, album, genre, "
+            "comment, remixer, label, path)\n"
+            "    VALUES ('delete', old.id, old.title, old.artist, old.album, old.genre, "
+            "old.comment, old.remixer, old.label, old.path);\n"
+            "END;\n"
+            "\n"
+            "CREATE TRIGGER files_search_update\n"
+            "AFTER UPDATE OF title, artist, album, genre, comment, remixer, label, path ON files "
+            "BEGIN\n"
+            "    INSERT INTO files_search (files_search, rowid, title, artist, album, genre, "
+            "comment, remixer, label, path)\n"
+            "    VALUES ('delete', old.id, old.title, old.artist, old.album, old.genre, "
+            "old.comment, old.remixer, old.label, old.path);\n"
+            "    INSERT INTO files_search (rowid, title, artist, album, genre, comment, remixer, "
+            "label, path)\n"
+            "    VALUES (new.id, new.title, new.artist, new.album, new.genre, new.comment, "
+            "new.remixer, new.label, new.path);\n"
+            "END;\n"},
 };
 
 /// Requirement 8: a writer and a reader that meet in a checkpoint wait.
