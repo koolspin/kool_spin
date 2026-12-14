@@ -192,7 +192,7 @@ Everywhere:
 
 - [ ] `[auto]` **The earlier steps' tests** all pass, unchanged, except "Scanner: schema version 2", which counts from `kSchemaVersion` (see **Context**).
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
-- [ ] `[manual]` **Real music,** on Linux and macOS: the maintainer's library, migrated to version 3 by its first search, finds what the maintainer searches for: artists, titles, a word typed a letter at a time, a folder's name, a name with a diacritic typed without it, and a phrase; and a search during a `scan --full` answers at once.
+- [x] `[manual]` **Real music,** on Linux and macOS: the maintainer's library, migrated to version 3 by its first search, finds what the maintainer searches for: artists, titles, a word typed a letter at a time, a folder's name, a name with a diacritic typed without it, and a phrase; and a search during a `scan --full` answers at once.
 
 ## Out of scope
 
