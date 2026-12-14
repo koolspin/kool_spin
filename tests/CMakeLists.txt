@@ -117,6 +117,7 @@ ks_add_test(ks_library_tests
         library/paths_test.cpp
         library/reading_test.cpp
         library/scan_test.cpp
+        library/query_test.cpp
         library/search_index_test.cpp
         library/walk_test.cpp
     LIBRARIES ks::library ks::ipc)

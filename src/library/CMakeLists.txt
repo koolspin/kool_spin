@@ -9,6 +9,7 @@ add_library(ks_library STATIC
     folders.cpp
     open.cpp
     paths.cpp
+    query.cpp
     reading.cpp
     scan.cpp
     search.cpp

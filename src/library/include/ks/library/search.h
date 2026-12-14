@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,6 +57,12 @@ struct SearchResults {
     /// count.
     std::int64_t steps = 0;
 };
+
+/// Why `query` would be refused (requirement 3): it's longer than
+/// kMaxSearchQuerySize, or isn't valid UTF-8. One line, without a prefix; or
+/// nothing if it can be searched. search() refuses such a query with
+/// SearchError::BadQuery, and `ks-library search` with a usage error.
+[[nodiscard]] std::optional<std::string> query_problem(std::string_view query);
 
 /// Searches `database` for `query`, returning at most `limit` files
 /// (requirements 3 to 13). An empty library that a reader found has no
