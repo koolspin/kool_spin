@@ -6,6 +6,9 @@
 /// 24, and 26; specs/library-jobs/spec.md requirement 17), parsed without
 /// touching the file system or the environment, so it can be fuzzed.
 
+#include <ks/library/search.h>
+
+#include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -53,10 +56,20 @@ struct ScanFolders {
     std::vector<std::filesystem::path> folders;
 };
 
+/// `search [--limit <n>] [<word>...]` (specs/search/spec.md requirement 14).
+struct SearchFiles {
+    /// The words, joined with one space each: valid UTF-8, of at most
+    /// library::kMaxSearchQuerySize bytes.
+    std::string query;
+    /// From 1 to library::kMaxSearchLimit.
+    std::size_t limit = library::kDefaultSearchLimit;
+};
+
 /// `--help`.
 struct Help {};
 
-using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders, Help>;
+using Request =
+    std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders, SearchFiles, Help>;
 
 /// A parsed command line.
 struct Invocation {

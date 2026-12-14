@@ -11,6 +11,7 @@ add_library(ks_library STATIC
     paths.cpp
     reading.cpp
     scan.cpp
+    search.cpp
     walk.cpp)
 add_library(ks::library ALIAS ks_library)
 
@@ -22,7 +23,8 @@ target_sources(ks_library PUBLIC
         include/ks/library/files.h
         include/ks/library/folders.h
         include/ks/library/paths.h
-        include/ks/library/scan.h)
+        include/ks/library/scan.h
+        include/ks/library/search.h)
 
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(SQLiteCpp CONFIG REQUIRED)

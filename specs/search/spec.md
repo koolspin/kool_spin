@@ -24,6 +24,9 @@ Find any file in the library as fast as a DJ types. `ks-library search` takes a 
   - **A term with no letters or digits empties the result:** FTS5 matches `"&"*` against nothing, so `"drum"* "&"* "bass"*` finds no files. Requirement 6 drops such terms.
   - **A cascaded delete fires `files`' delete triggers,** so triggers keep the index right when a music folder is removed.
   - **An external-content index's `integrity-check`** compares the index with `files`, and catches a row changed behind its back.
+- **What the reference implementation measured** (2026-12-13, the Linux desktop, `release`, the timing criterion's test, against the generator of requirement 19): the acceptance tests were checked against a throwaway implementation of this spec, which was then discarded, so that the build loop writes its own. All of them passed. Its timings, at p95 over the query set of requirement 20:
+  - **The obvious query,** FTS5's match joined to `files`, sorted in requirement 10's order, and limited: 21–24 ms. Fetching only the IDs in the sort, and the 200 rows after it, gave 21 ms. A query whose first letter matches 60,000 files sorts all of them to keep 200.
+  - **Two plans, chosen by the match count:** an expression index on `files (artist = '', artist COLLATE NOCASE, title = '', title COLLATE NOCASE)`, walked in order, keeping the files in the match set (`f.id IN (SELECT rowid FROM files_search WHERE files_search MATCH ?)`), for a query that matches more than 3,000 files (counted first, with `count(*)` on the index alone); and the match joined and sorted, for one that matches fewer: 8.6 ms, and 13.7 ms at the slowest. That's one way to meet the criterion, not a requirement.
 - **The maintainer's design choices** (2026-12-13):
   - results are in artist and title order, not ranked by relevance (requirement 10);
   - the syntax is words, quoted phrases, and field filters (`artist:daft`), with no exclusion;
@@ -73,6 +76,8 @@ Find any file in the library as fast as a DJ types. `ks-library search` takes a 
         VALUES (new.id, new.title, new.artist, new.album, new.genre, new.comment, new.remixer, new.label, new.path);
     END;
     ```
+
+    Migration 3 may also add indexes on `files` that searches need, such as one in requirement 10's order (see **What the reference implementation measured**); nothing else.
 
     Version 2 databases are migrated as `specs/library-core/spec.md` says, backed up first, and their files are indexed by the `rebuild`. A version 1 database gets migrations 2 and 3.
 2. **The index holds every file,** present, missing, or refused, and is changed only by the triggers, so it always agrees with `files`: FTS5's `integrity-check` with `rank` 1 passes after any change to `files`. No code writes to `files_search` but migration 3. Which files a search returns is decided when it reads (requirement 9).
@@ -175,11 +180,11 @@ The synthetic library (`generator_test.cpp`):
 
 The timing (`timing_test.cpp`):
 
-- [ ] `[hardware]` **Under 20 ms at p95:** with a generated library of 100,000 files, in a `release` build, after one untimed pass over the query set (requirement 20), each query's `search()` with the default limit, timed once, takes under 20 ms at the 95th percentile, on the Linux desktop and the MacBook. The test reports p50, p95, and the slowest. (test: "Search: timing 100,000 files")
+- [ ] `[hardware]` **Under 20 ms at p95:** with a generated library of 100,000 files, in a `release` build, after one untimed pass over the query set (requirement 20), each query's `search()` with the default limit, timed once, takes under 20 ms at the 95th percentile, on the Linux desktop and the MacBook. The test reports p50, p95, and the slowest. (test: "Search: timing 100000 files", with no comma, which Catch2 would read as "or")
 
 `ks-library search` (`cli_test.cpp`):
 
-- [ ] `[auto]` **Output:** a library with files that match prints their seven fields, tab-separated, in order, with a tab and a newline in a tag printed as `\x09` and `\x0a`; status 0. A search that finds nothing prints nothing, with status 0. More matches than `--limit 2` print 2 lines, and the line on standard error. (test: "ks-library search: output")
+- [ ] `[auto]` **Output:** a library with files that match prints their seven fields, tab-separated, in order, with a tab and a newline in a tag printed as `\x09` and `\x0A`, as `ks-library scan` prints them; status 0. A search that finds nothing prints nothing, with status 0. More matches than `--limit 2` print 2 lines, and the line on standard error. (test: "ks-library search: output")
 - [ ] `[auto]` **Usage:** each of these exits with status 2, a line starting `ks-library: `, nothing on standard output, and no library folder created: `search --limit 0`, `--limit 1001`, `--limit x`, `--limit` with no number, `--limit 2 --limit 3`, `folder list --limit 2`, `search --long`, `search --full`, `--runtime-dir` with `search`, and a query of 1,025 bytes. `--help` mentions `search`. (test: "ks-library search: usage")
 - [ ] `[auto]` **Fuzzed:** `ks_search_query_fuzz` and `ks_library_args_fuzz` run clean under the `fuzz` preset. (fuzz targets: `ks_search_query_fuzz`, `ks_library_args_fuzz`)
 
