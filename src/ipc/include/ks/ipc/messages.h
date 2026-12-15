@@ -49,6 +49,10 @@
 /// | KeepAwake  | 29    | State (8 bits): 1 or 2        | 0           | 0                   |
 /// | ReadFile   | 30    | Empty                         | 1           | Non-zero            |
 /// | FileRead   | 31    | As msg::FileRead, in its order | 0         | The ReadFile's      |
+/// | AnalyzeFile | 32   | Empty                         | 1           | Non-zero            |
+/// | Analyze    | 33    | Empty                         | 2           | Non-zero            |
+/// | Analyzed   | 34    | As msg::Analysis, in its order | 0          | The Analyze's       |
+/// | FileAnalyzed | 35  | As msg::Analysis, in its order | 1          | The AnalyzeFile's   |
 ///
 /// Types 4 to 8 come from specs/processes/spec.md requirement 6, types 9 to
 /// 14 from specs/client-rings/spec.md requirement 3, types 15 to 18 from
@@ -57,7 +61,8 @@
 /// specs/ks-play/spec.md requirement 1; types 27 and 28 from
 /// specs/engine-restart/spec.md requirement 17, and type 29 from
 /// specs/health-checks/spec.md requirement 26; types 30 and 31 from
-/// specs/read-job/spec.md requirement 13. A slot is a client slot's index,
+/// specs/read-job/spec.md requirement 13; types 32 to 35 from
+/// specs/analysis-job/spec.md requirement 14. A slot is a client slot's index,
 /// below kStateClients; a deck is a deck's index, below kStateDecks. Later
 /// steps add types with the same rules, each in its own spec.
 
@@ -109,6 +114,10 @@ enum class MessageType : std::uint8_t {
     KeepAwake = 29,       ///< The supervisor tells the engine whether sleep is blocked.
     ReadFile = 30,        ///< Asks for a file's tags and audio hash: a library job.
     FileRead = 31,        ///< Answers a ReadFile with the file's tags and audio hash.
+    AnalyzeFile = 32,     ///< A client asks for a file's analysis: a library job.
+    Analyze = 33,         ///< The supervisor asks a worker to analyze a file into a segment.
+    Analyzed = 34,        ///< A worker answers an Analyze.
+    FileAnalyzed = 35,    ///< The supervisor answers an AnalyzeFile, with the segment.
 };
 
 /// What an Error message reports. The values are part of the protocol. The
@@ -142,9 +151,10 @@ inline constexpr std::size_t kMaxErrorTextSize = 1024;
 /// one byte.
 inline constexpr std::size_t kMaxClientNameSize = 64;
 
-/// The most ReadFiles a client may have waiting for their answers: the
-/// supervisor answers one more with Error Unavailable
-/// (specs/library-jobs/spec.md requirement 1).
+/// The most library jobs, ReadFiles and AnalyzeFiles together, a client may
+/// have waiting for their answers: the supervisor answers one more with Error
+/// Unavailable (specs/library-jobs/spec.md requirement 1;
+/// specs/analysis-job/spec.md requirement 22).
 inline constexpr std::size_t kMaxClientLibraryJobs = 16;
 
 /// The longest length a FileRead reports, in frames (specs/read-job/spec.md
@@ -187,6 +197,20 @@ inline constexpr std::size_t kTagFieldCount = 14;
 [[nodiscard]] constexpr std::size_t max_tag_size(TagField field) noexcept {
     return field == TagField::Comment ? kMaxCommentSize : kMaxTagSize;
 }
+
+/// The lowest BPM a grid in an analysis may have (specs/analysis-job/spec.md
+/// requirement 15).
+inline constexpr double kMinAnalysisBpm = 10.0;
+/// The highest BPM a grid in an analysis may have.
+inline constexpr double kMaxAnalysisBpm = 1'000.0;
+/// The range of an analysis's integrated loudness, in LUFS.
+inline constexpr double kMinIntegratedLoudness = -200.0;
+inline constexpr double kMaxIntegratedLoudness = 20.0;
+/// The most an analysis's loudness range may be, in LU. The least is 0.
+inline constexpr double kMaxLoudnessRange = 200.0;
+/// The range of an analysis's true peak, in dBTP.
+inline constexpr double kMinTruePeak = -200.0;
+inline constexpr double kMaxTruePeak = 40.0;
 
 /// The bodies of the message types.
 namespace msg {
@@ -454,6 +478,82 @@ struct FileRead {
     friend bool operator==(const FileRead&, const FileRead&) = default;
 };
 
+/// Asks for a library job: analyze a file. Its one descriptor is the file,
+/// open for reading only. A client sends it to the supervisor, which answers
+/// with a FileAnalyzed or an Error once the job has ended
+/// (specs/analysis-job/spec.md requirements 14 and 22).
+struct AnalyzeFile {
+    friend bool operator==(const AnalyzeFile&, const AnalyzeFile&) = default;
+};
+
+/// The supervisor asks a worker started with --library to analyze a file. Its
+/// two descriptors are the file, open for reading only, and then the analysis
+/// segment, which the worker maps read-write (requirements 14 and 18).
+struct Analyze {
+    friend bool operator==(const Analyze&, const Analyze&) = default;
+};
+
+/// What an analysis found, apart from the beats and the waveform, which are in
+/// the analysis segment (specs/analysis-job/spec.md requirement 15). A worker
+/// sends it, and no field is trusted until decode() has checked it. A value
+/// that is absent is 0.
+struct Analysis {
+    /// The audio hash of what was analyzed, XXH3-128, as its low and high
+    /// halves, and kAudioHashVersion in ks::decode, never 0.
+    std::uint64_t hash_low = 0;
+    std::uint64_t hash_high = 0;
+    std::uint32_t hash_version = 0;
+    /// The analyzers' versions, never 0 (<ks/analysis/versions.h>).
+    std::uint32_t beats_version = 0;
+    std::uint32_t loudness_version = 0;
+    std::uint32_t waveform_version = 0;
+    /// The track's rate in Hz, from kMinTrackRate to kMaxTrackRate.
+    std::uint32_t sample_rate = 0;
+    /// The frames decoded, at most kMaxTrackFrames.
+    std::uint64_t frames = 0;
+    /// The grid, as found, not folded: a BPM from kMinAnalysisBpm to
+    /// kMaxAnalysisBpm, and the first beat's frame, from 0 to `frames`.
+    bool has_grid = false;
+    double bpm = 0.0;
+    double first_beat = 0.0;
+    /// How many beats the segment holds: at most kMaxAnalysisBeats, and at
+    /// most `frames`.
+    std::uint64_t beats = 0;
+    /// Integrated loudness in LUFS, from kMinIntegratedLoudness to
+    /// kMaxIntegratedLoudness.
+    bool has_integrated = false;
+    double integrated = 0.0;
+    /// Loudness range in LU, from 0 to kMaxLoudnessRange.
+    double range = 0.0;
+    /// True peak in dBTP, from kMinTruePeak to kMaxTruePeak.
+    bool has_true_peak = false;
+    double true_peak = 0.0;
+    /// waveform_frames_per_point(sample_rate).
+    std::uint32_t frames_per_point = 0;
+    /// How many waveform points the segment holds:
+    /// waveform_points(frames, frames_per_point).
+    std::uint64_t points = 0;
+
+    friend bool operator==(const Analysis&, const Analysis&) = default;
+};
+
+/// A worker's answer to an Analyze, once the segment holds the beats and the
+/// waveform.
+struct Analyzed {
+    Analysis analysis;
+
+    friend bool operator==(const Analyzed&, const Analyzed&) = default;
+};
+
+/// The supervisor's answer to an AnalyzeFile, sent once the worker has been
+/// reaped (requirement 13). Its one descriptor is the analysis segment, which
+/// the client maps read-only, and reads through read_analysis() in ks::client.
+struct FileAnalyzed {
+    Analysis analysis;
+
+    friend bool operator==(const FileAnalyzed&, const FileAnalyzed&) = default;
+};
+
 } // namespace msg
 
 /// A message: its request ID and its body.
@@ -465,7 +565,7 @@ struct Message {
                  msg::LoadFile, msg::FileLoaded, msg::LoadTrack, msg::TrackLoaded,
                  msg::TrackReleased, msg::UnloadDeck, msg::DeckUnloaded, msg::DecodeEnded,
                  msg::OpenRecording, msg::RecordingOpened, msg::KeepAwake, msg::ReadFile,
-                 msg::FileRead>
+                 msg::FileRead, msg::AnalyzeFile, msg::Analyze, msg::Analyzed, msg::FileAnalyzed>
         body;
 
     friend bool operator==(const Message&, const Message&) = default;

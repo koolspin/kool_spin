@@ -2,13 +2,15 @@
 // ks-library's argument parser's fuzz target (specs/library-core/spec.md
 // requirement 24; specs/library-jobs/spec.md requirement 17;
 // specs/scanner/spec.md requirement 31; specs/search/spec.md requirement
-// 21). Built only under the fuzz preset. Its seed inputs (args-seeds/) start
-// it at each command, scan's and search's included.
+// 21; specs/analysis-job/spec.md requirement 27). Built only under the fuzz
+// preset. Its seed inputs (args-seeds/) start it at each command, scan's,
+// search's, and analyze-file's included.
 //
 // The input is split into arguments at NUL bytes. The parser must never
 // crash, and every command line it accepts must have a command, with
-// absolute, non-empty paths, except read's files, which are as given. Only
-// read and scan take a runtime directory, and read takes no library folder.
+// absolute, non-empty paths, except read's and analyze-file's files, which
+// are as given. Only read, analyze-file, and scan take a runtime directory,
+// and read and analyze-file take no library folder.
 // A search's query is valid UTF-8, within its size, and its limit in range.
 
 #include <ks/library/search.h>
@@ -43,6 +45,12 @@ bool accepted_is_allowed(const app::Invocation& invocation) {
                (!invocation.runtime_dir || is_absolute_path(*invocation.runtime_dir)) &&
                !read->files.empty() &&
                std::ranges::none_of(read->files, [](const std::string& f) { return f.empty(); });
+    }
+    if (const auto* const analyze = std::get_if<app::AnalyzeFiles>(&invocation.request)) {
+        return !invocation.library_dir &&
+               (!invocation.runtime_dir || is_absolute_path(*invocation.runtime_dir)) &&
+               !analyze->files.empty() &&
+               std::ranges::none_of(analyze->files, [](const std::string& f) { return f.empty(); });
     }
     if (invocation.runtime_dir && !is_absolute_path(*invocation.runtime_dir)) {
         return false;

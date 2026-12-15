@@ -749,6 +749,20 @@ Result<ReadAnswer> Session::next_read(Milliseconds timeout) {
     return impl_->next_read(deadline);
 }
 
+// A stub until specs/analysis-job/spec.md's tests are approved.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
+Result<std::uint32_t> Session::start_analysis(int file) {
+    static_cast<void>(file);
+    return std::unexpected{make_error(ErrorKind::Protocol, "start_analysis() isn't written yet")};
+}
+
+// A stub until specs/analysis-job/spec.md's tests are approved.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
+Result<AnalysisAnswer> Session::next_analysis(Milliseconds timeout) {
+    static_cast<void>(timeout);
+    return std::unexpected{make_error(ErrorKind::Protocol, "next_analysis() isn't written yet")};
+}
+
 bool Session::connected() const noexcept {
     return impl_ && impl_->connection.has_value();
 }

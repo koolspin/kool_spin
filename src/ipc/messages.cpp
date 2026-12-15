@@ -687,8 +687,12 @@ static_assert(
     std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileRead) - 1,
                                               decltype(Message::body)>,
                    msg::FileRead>);
+static_assert(std::is_same_v<
+              std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileAnalyzed) - 1,
+                                         decltype(Message::body)>,
+              msg::FileAnalyzed>);
 static_assert(std::variant_size_v<decltype(Message::body)> ==
-              static_cast<std::size_t>(MessageType::FileRead));
+              static_cast<std::size_t>(MessageType::FileAnalyzed));
 
 std::optional<MessageType> type_of(const Message& message) noexcept {
     // The variant's alternatives are in the order of the types, which start
@@ -954,6 +958,12 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
         return empty_body<msg::ReadFile>(frame);
     case MessageType::FileRead:
         return file_read_body(frame);
+    case MessageType::AnalyzeFile:
+    case MessageType::Analyze:
+    case MessageType::Analyzed:
+    case MessageType::FileAnalyzed:
+        // Stub (specs/analysis-job/spec.md): not decoded yet.
+        return std::unexpected{MessageError::UnknownType};
     }
     return std::unexpected{MessageError::UnknownType};
 }

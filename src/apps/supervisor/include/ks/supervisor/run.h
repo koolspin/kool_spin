@@ -45,6 +45,11 @@ inline constexpr std::chrono::seconds kWorkerStopTimeout{1};
 inline constexpr std::size_t kMaxLibraryJobs = 64;
 /// How long a library job may run (requirement 9).
 inline constexpr std::chrono::minutes kLibraryJobTimeout{5};
+/// How long an analysis job may run before its worker is killed and its file
+/// refused (specs/analysis-job/spec.md requirement 24): it decodes the whole
+/// file, at nice 10, perhaps four at once. --library-job-timeout replaces it
+/// too.
+inline constexpr std::chrono::minutes kAnalysisJobTimeout{20};
 
 /// Hang detection (specs/hang-detection/spec.md): the engine is killed when
 /// its heartbeat hasn't changed for kHangTimeout, which the supervisor checks
