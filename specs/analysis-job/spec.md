@@ -1,0 +1,210 @@
+# Feature: The analysis job (step 6a)
+
+- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Roadmap:** Phase 2, step 6a (ADR 0004 §11, step 6)
+- **Built by:** interactive
+
+## Goal
+
+Teach `ks-worker` its second library job: decode a file once, and from that one pass find its beats and a constant beat grid (qm-dsp), measure its loudness (libebur128), and make a 3-band waveform summary. The small results come back in a message; the beats and the waveform, which can be larger than a message, come back in a shared-memory segment that the supervisor creates. `ks-library analyze-file <file>...` prints what a worker finds, without touching the database. Step 6b stores the results, and adds `ks-library analyze`.
+
+## Context
+
+- **ADRs that apply:**
+  - **ADR 0004 §2:** analyzing a file decodes it and produces its beat grid, loudness, and waveform summary, in `ks-worker`, one job per process. Bulk results go through a shared-memory segment that the supervisor creates and passes to the worker and to `ks-library`; small ones travel in messages. Results are untrusted: `ks-library` validates everything a worker sends, and the result parsers are fuzzed. A worker that crashes, hangs, or refuses a file ends that job only.
+  - **ADR 0004 §3:** library jobs share one queue and one pool, behind deck loads, at nice 10.
+  - **ADR 0004 §8:** one job decodes a file once and runs everything on the result. A constant beat grid is a BPM and the position of the first beat, fitted to the detected beats; the beats are kept too. The BPM is folded into a range, which is a setting chosen by the evaluation (step 7). Each analyzer has a version, stored with its result. Positions are in frames of the file's audio, at its rate.
+  - **ADR 0003 §7:** segments have no names, travel as descriptors, and start with a header (magic, version, kind); a process takes a segment's size from its own mapping, never from a header.
+  - **ADR 0002:** workers are disposable, and are allowed FFmpeg, qm-dsp, and libebur128.
+- **What exists:**
+  - **`ks::decode`** (`specs/decode-worker/spec.md`): `Decoder` gives a file's best audio stream as interleaved stereo 32-bit float at the stream's own rate, and refuses what it can't use, including a file longer than a track can be (`TooLong`, over `kMaxTrackFrames`, 2²⁸ frames).
+  - **The read job** (`specs/read-job/spec.md`) and **library jobs** (`specs/library-jobs/spec.md`): `ks-worker --library`, the supervisor's queue, pool, caps, timeout, and logs, `ks::client::Session::start_read()`, and `ks-library read`. `read_identity()` hashes a file's compressed packets, leaving out ID3v1 and APEv2 tags at its end (`kAudioHashVersion` 2).
+  - **The dependencies** (step 1): qm-dsp's onset detection and `TempoTrackV2`, vendored as `ks::qm_dsp`, and libebur128, with smoke tests in `tests/deps/`.
+  - **Segments** (`specs/segments/spec.md`): `SegmentFactory::create()` and `Region::map()`. A track segment is 2 GiB of address space, which costs nothing until it's written.
+  - **The socket protocol:** types 1 to 31 are taken. A frame carries up to 8 descriptors, and a body up to 64 KiB.
+- **The maintainer's design choices** (2026-12-14):
+  - step 6 is split in two, as step 3 was: this step, the job from the worker to `ks-library analyze-file`; and step 6b, schema version 4, the waveform cache, analyzer versions and flags in the database, and `ks-library analyze`;
+  - tracks are analyzed only by `ks-library analyze` (step 6b), never by a scan.
+- **The API exists before the code:** as in the earlier steps, the acceptance tests compile against headers whose bodies are stubs until this spec and the tests are approved.
+
+## Requirements
+
+### The analyzers
+
+1. **`ks::analysis`,** a static library in `src/analysis/`, with public headers in `<ks/analysis/...>`. It links qm-dsp and libebur128 privately, and none of its headers includes them. Only workers link it (ADR 0002). It does no I/O: it takes samples, so tests feed it signals they make.
+2. **`Analyzer`** (`<ks/analysis/analyzer.h>`) is made with a sample rate, from `kMinTrackRate` to `kMaxTrackRate`. `add(std::span<const float>)` takes interleaved stereo frames, as `Decoder::read()` gives them, any number at a time; `finish()` returns an `Analysis` (requirement 8), once. It streams: it keeps no more of the audio than one analysis window, and what it keeps grows only with the track's beats, detection function, and waveform.
+3. **Blocks don't matter:** `finish()` returns exactly the same `Analysis`, bit for bit, however the same frames were split into calls to `add()`.
+4. **Bad samples:** a sample that is NaN or infinite counts as 0 everywhere. A finite sample outside −1 to 1 is used as it is.
+5. **The beats,** from qm-dsp:
+   - the input is the mono mix, `(left + right) / 2`, in `double`;
+   - the step is `round(rate × 0.01161)` frames (512 at 44.1 kHz), and the window the smallest power of two that is at least `rate / 50` frames (1,024 at 44.1 kHz), as Mixxx's analyzer uses qm-dsp;
+   - `DetectionFunction` with `DF_COMPLEXSD`, `dbRise` 3, and no adaptive whitening, on windows that start at frames 0, step, 2 × step, and so on; the last windows, which run past the end, are filled with zeros, so that every frame is in at least one window;
+   - `TempoTrackV2::calculateBeatPeriod()` and `calculateBeats()` on the whole detection function, in `finish()`;
+   - a beat at detection-function index `i` is at frame `i × step` plus a fixed offset, which the click-track criterion settles (open question 5). Beats are whole frames, in increasing order, each below the track's length.
+6. **The grid** is fitted to the beats in `finish()`:
+   - with fewer than 4 beats, there is no grid;
+   - otherwise, the period is first estimated as the median of the intervals between beats. Each beat is numbered by how many estimated periods it lies after the first, rounded; a beat that gets the same number as the one before it is left out. A least-squares line through (number, frame) gives the period and the first beat's position;
+   - the grid's BPM is `60 × rate / period`, and its first beat is the fitted position moved by whole periods to the earliest one at or after frame 0, in frames, as a `double`;
+   - the BPM is as found, not folded (requirement 7).
+7. **Folding** is a pure function, `fold(Grid, BpmRange) → Grid` (`<ks/analysis/grid.h>`): it doubles or halves the BPM until it lies in the range, which is from `low`, inclusive, to `2 × low`, exclusive, and keeps the first beat. `kDefaultBpmRange` is 87.5 to 175 until step 7's evaluation chooses (open question 3). The worker doesn't fold; whoever shows or stores a grid does, with the user's range, so that changing the range doesn't mean analyzing again.
+8. **`Analysis`** holds:
+   - `grid`: an optional `Grid`, `{bpm, first_beat}`;
+   - `beats`: the beats, in frames;
+   - `loudness`: `integrated` (LUFS), optional; `range` (LU); `true_peak` (dBTP, the highest of the two channels), optional;
+   - `waveform`: `frames_per_point`, and three bytes for each point (requirement 10);
+   - `frames`: how many frames it was given.
+9. **Loudness,** from libebur128, with `EBUR128_MODE_I`, `EBUR128_MODE_LRA`, and `EBUR128_MODE_TRUE_PEAK`, on both channels at the track's rate. A track whose integrated loudness libebur128 reports as minus infinity (silence, or shorter than its gate) has none; one whose true peak is 0 has none. The range is 0 when libebur128 can't measure one.
+10. **The waveform:**
+    - **three bands,** split from the mono mix by fourth-order Linkwitz-Riley crossovers (each two second-order Butterworth sections, in `double`) at 250 Hz and 4 kHz: low, below 250 Hz, holds the kick and the bass; high, above 4 kHz, the hats and cymbals (open question 2);
+    - **points:** `frames_per_point` is `rate / 100`, rounded down: 441 at 44.1 kHz, about 100 points a second. The track has `ceil(frames / frames_per_point)` points, the last of them perhaps shorter;
+    - **values:** for each point and band, the largest absolute value of the band's signal over the point's frames, times 255, rounded, at most 255. Low, mid, and high, in that order, one byte each.
+
+    At about 100 points a second, a 6-minute track's waveform is 108 KB, as ADR 0004 §6 estimates.
+11. **Versions** (`<ks/analysis/versions.h>`): `kBeatsVersion`, `kLoudnessVersion`, and `kWaveformVersion`, each 1. The beats version covers the beats and the grid. Any change to what an analyzer gives for the same samples, including a new qm-dsp or libebur128, must raise its version (criterion "Golden results"). A change of FFmpeg that changes decoded samples changes the hash too, if it changes packets, and otherwise only within decoding's rounding, so it raises nothing.
+
+### The result segment
+
+12. **A new kind,** `SegmentKind::Analysis` (6), with its layout in `<ks/ipc/analysis_segment.h>`:
+    - its size is `kAnalysisSegmentSize`, fixed, like a track segment's: enough for any track, and costing nothing where it isn't written;
+    - the beats start at `kSegmentHeaderSize`: `kMaxAnalysisBeats` (2²²) 64-bit frame numbers;
+    - the waveform follows them: `kMaxWaveformPoints` (2²²) points of 3 bytes.
+
+    A track of `kMaxTrackFrames` at `kMinTrackRate` has at most 2,886,403 detection-function steps and 3,355,444 points, so both fit. How many of each the segment holds is in the message (requirement 15), not in the segment.
+13. **The supervisor creates it,** one per analysis job, and passes it to the worker with the job. It passes it on to the client with the answer only once the worker has been reaped, so that no process can still write it while the client reads it; then it closes its own descriptor. It closes it, too, on any other answer.
+
+### Messages
+
+14. **Four new types,** following `specs/socket-protocol/spec.md` requirements 20 and 21:
+
+    | Type | Number | From, to | Body | Descriptors | Request ID |
+    |---|---|---|---|---|---|
+    | `AnalyzeFile` | 32 | Client to supervisor | Empty | 1: the file, open for reading | Non-zero |
+    | `Analyze` | 33 | Supervisor to worker | Empty | 2: the file, then the analysis segment | Non-zero |
+    | `Analyzed` | 34 | Worker to supervisor | `msg::Analysis` | 0 | The `Analyze`'s |
+    | `FileAnalyzed` | 35 | Supervisor to client | `msg::Analysis` | 1: the analysis segment | The `AnalyzeFile`'s |
+
+    Four types, rather than two, so that each has a fixed number of descriptors.
+15. **`msg::Analysis`'s body,** in order:
+    - `hash_low`, `hash_high`: u64 each; `hash_version`: u32 (requirement 18);
+    - `beats_version`, `loudness_version`, `waveform_version`: u32 each;
+    - `sample_rate`: u32; `frames`: u64, the frames decoded;
+    - `has_grid`: u8, 0 or 1; `bpm`: f64; `first_beat`: f64;
+    - `beats`: u64, how many the segment holds;
+    - `has_integrated`: u8; `integrated`: f64; `range`: f64; `has_true_peak`: u8; `true_peak`: f64;
+    - `frames_per_point`: u32; `points`: u64.
+
+    An f64 is the IEEE 754 bits of a `double`, as a u64. `decode()` refuses, with `BadField`: any version of 0; a `sample_rate` outside `kMinTrackRate` to `kMaxTrackRate`; `frames` above `kMaxTrackFrames`; a flag other than 0 or 1; any f64 that isn't finite; with a grid, a `bpm` outside 10 to 1,000 or a `first_beat` outside 0 to `frames`; `beats` above `kMaxAnalysisBeats` or above `frames`; with integrated loudness, `integrated` outside −200 to 20; `range` outside 0 to 200; with a true peak, `true_peak` outside −200 to 40; a `frames_per_point` other than `sample_rate / 100`; and `points` other than `ceil(frames / frames_per_point)`. A value that is absent must be 0. Each range is written `x >= lo && x <= hi`, so NaN fails it.
+16. **What the client checks in the segment:** `ks::client` reads it through `read_analysis(segment, const msg::Analysis&)` (`<ks/client/analysis.h>`), which maps it read-only, checks its header and that its own mapping is `kAnalysisSegmentSize` or more, copies the beats and the waveform into private memory, and only then checks the copies: the beats increase strictly, and each is below `frames`. It returns the whole `Analysis`, or an error saying what was wrong. Every value is read from the segment once.
+
+### The worker
+
+17. **Which job:** a worker with `--library` takes `ReadFile` or `Analyze`, one job per process, and answers `Probe` and `Decode` with `Error` `NotSupported`, as now; one without it answers `Analyze` with `Error` `NotSupported`. Either way, the job carries on. A second job after the first can't arrive: the worker exits when it has replied.
+18. **The analysis job:**
+    1. It maps the segment read-write and checks its header, kind, and that its own mapping is big enough. If not, it replies `Error` `Unavailable`: the segment is the supervisor's, not the file's fault.
+    2. It opens the file as `Decoder::open()` does, refusing what that refuses, `TooLong` included. It reads the file as `read_identity()` does, as if it ended before its ID3v1 and APEv2 tags, and hashes each packet it decodes as `read_identity()` hashes it, so that the hash it reports is the file's audio hash (open question 1). The decoder's samples don't change.
+    3. It decodes the whole stream once, giving every frame to an `Analyzer`, and writes the beats and the waveform into the segment.
+    4. It replies `Analyzed`, and exits with status 0.
+
+    A refusal, or decoding that fails partway, is `Error` `Refused`, with its text. Reading the file itself failing is `Error` `Unavailable`, as for a read (`specs/library-jobs/spec.md` requirement 12). The job's work, from its `Source` and segment to its `Analyzed` or `Error`, is a function of its own in `<ks/worker_app/analyze.h>`, so that a test can give it sources that fail.
+19. **Memory:** the worker holds at most one `read()`'s worth of decoded audio at a time, besides what `Analyzer` keeps (requirement 2).
+20. **Stopping:** as for a read (`specs/read-job/spec.md` requirement 18): a stop signal, or the supervisor's socket closing, ends the job within 100 ms, without replying, with status 0. It checks at least every 10 ms while it decodes.
+21. **Its lines,** as for a read: **info:** the result: `analyzed `, the BPM as found to two decimals or `no grid`, the beats, the integrated loudness or `no loudness`, the points, and how long the job took; **warning:** a refusal, with `refused: `; a stop; a job its options don't allow.
+
+### The supervisor
+
+22. **`AnalyzeFile` from a client** is taken, checked, and queued as `ReadFile` is (`specs/library-jobs/spec.md` requirement 1): the same answers while stopping and for a descriptor that isn't read-only, and the same caps, counting both kinds of job together. Both kinds share the one queue, oldest first, and the one pool.
+23. **Running it,** as a read is run (requirement 8 there), except that the supervisor first creates the segment, and sends `Analyze` with both descriptors. If the segment can't be created, the answer is `Error` `Unavailable`. How the job ends follows requirement 9 there, with `Analyzed` in place of `FileRead`: a valid `Analyzed` becomes `FileAnalyzed`, with the segment, once the worker has been reaped (requirement 13).
+24. **Time:** an analysis job may run for `kAnalysisJobTimeout`, 20 minutes, against a read's 5: it decodes the whole file, at nice 10, perhaps four at once. `--library-job-timeout <ms>` replaces both, for tests.
+25. **Logs:** the summary line of `specs/library-jobs/spec.md` requirement 13 counts analyses apart: `library jobs: <r> read, <a> analyzed, <f> refused, <u> unavailable`.
+
+### `ks-library analyze-file`
+
+26. **`ks::client::Session`** gets `start_analysis(int file)`, which sends `AnalyzeFile` as `start_read()` sends `ReadFile`. `next_read()` becomes `next_job()`, and returns either kind's answer: the request ID, and the `FileRead`, the `FileAnalyzed` with its segment, or the `Error`.
+27. **`ks-library [--runtime-dir <dir>] analyze-file [--beats] [--waveform] <file>...`** takes files as `read` does (`specs/library-jobs/spec.md` requirements 17, 18, 20, and 21), and reads each result with `read_analysis()`. An invalid segment is a failure of its file, `ks-library: <path>: invalid analysis: <why>`.
+28. **Output,** for each file, in the order given:
+
+    ```
+    /music/Artist - Title.flac
+      hash: 0f3c9a…
+      audio: 44100 Hz, 13230000 frames (5:00.000)
+      grid: 124.00 BPM, first beat at frame 1234 (0:00.028); as found 62.00 BPM
+      beats: 620
+      loudness: -8.4 LUFS, range 5.2 LU, true peak 0.3 dBTP
+      waveform: 30000 points of 441 frames
+    ```
+
+    The grid is folded into `kDefaultBpmRange`, and `as found` is added only when folding changed it. `grid: none` and `loudness: none` say what's absent, and a missing true peak leaves its part out. BPM has two decimals, loudness one. With `--beats`, a line `  beat <n>: <frame>` follows for each beat; with `--waveform`, a line `  point <n>: <low> <mid> <high>` for each point. `--beats` or `--waveform` twice is a usage error.
+
+### Fuzzing
+
+29. **The messages:** the socket-protocol fuzz target decodes the new types, and checks their round trip.
+30. **The segment:** `ks_analysis_segment_fuzz` gives `read_analysis()` a segment whose contents, and a `msg::Analysis` whose counts, come from the input. It must never crash or trip a sanitizer, and what it accepts must satisfy requirement 16.
+31. **The analyzer:** `ks_analyzer_fuzz` takes a rate and the samples, as float bits (NaN, infinities, and subnormals included), from its input, and splits them into `add()` calls of sizes from the input. `finish()` must give values that `decode()` would accept, with beats that `read_analysis()` would. Each runs 1,000,000 inputs under the `fuzz` preset.
+
+### The documents
+
+32. **ADR 0004:** §11 splits step 6 into 6a and 6b; §2 says that an analysis job reports the audio hash of what it analyzed; §8 records the waveform's bands and resolution.
+33. **`CLAUDE.md`'s status** records step 6a.
+
+## Acceptance criteria
+
+The tests are in `tests/acceptance/analysis-job/`. Signals are made by the tests (click tracks as in `tests/deps/qm_dsp_test.cpp`, sines, and silence), written as WAV files where a file is needed. `make.sh` there makes the one fixture that needs an encoder: a 30-second FLAC of a drum pattern at 126 BPM, committed.
+
+The analyzers (`analyzer_test.cpp`):
+
+- [ ] `[auto]` **Click tracks:** for 60-second click tracks at 90, 120, 126, 140, and 174 BPM, at 44.1 and 48 kHz, with the first click at 0.25 s, the folded grid's BPM is within 0.05 of the true tempo, its first beat within 10 ms of a click, and at least 95% of the beats within 20 ms of one. (test: "Analysis: click tracks")
+- [ ] `[auto]` **Blocks don't matter:** the same click track and the FLAC fixture's samples, given in one `add()`, in 1-frame, 37-frame, and 4,096-frame calls, and in calls of random sizes, give identical `Analysis` values, bit for bit. (test: "Analysis: the result doesn't depend on block sizes")
+- [ ] `[auto]` **Loudness:** EBU Tech 3341's test 1 (a 1 kHz sine at −23 dBFS, 20 s, 48 kHz) measures −23.0 LUFS within 0.1; EBU Tech 3342's test 1 (−20 then −30 LUFS, 20 s each) has a range of 10 LU within 1; a 997 Hz sine at −6 dBFS has a true peak of −6 dBTP within 0.2. 10 s of silence has no integrated loudness and no true peak. (test: "Analysis: loudness")
+- [ ] `[auto]` **The waveform:** at 44.1 kHz, a sine at −6 dBFS gives, in every point after the first 0.1 s, 128 within 8 in its own band and at most 16 in the others: 60 Hz in low, 1 kHz in mid, and 10 kHz in high. 10 s has 1,000 points of 441 frames; 10 s at 48 kHz, 1,000 of 480; 10 s and one frame at 44.1 kHz, 1,001. Full-scale noise never gives more than 255. (test: "Analysis: the waveform")
+- [ ] `[auto]` **Little or nothing:** 0 frames, 1 frame, and 10 s of silence give no grid, no loudness, and the right number of points, all 0, without failing. A click track with 3 clicks gives no grid. (test: "Analysis: silence and short tracks")
+- [ ] `[auto]` **Bad samples:** a click track with NaN, infinity, and minus infinity in 1% of its samples gives the same `Analysis` as the same track with zeros there. (test: "Analysis: bad samples count as silence")
+- [ ] `[auto]` **Folding:** with the default range, 60 → 120, 87.5 → 87.5, 174.9 → 174.9, 175 → 87.5, 350 → 175 → 87.5, 43.7 → 174.8; the first beat never changes. (test: "Analysis: folding a grid")
+- [ ] `[auto]` **Golden results:** the FLAC fixture's grid, beat count, first and last beats, loudness, and waveform match values recorded in the test: BPM within 0.001, beats exactly, loudness within 0.01, and each waveform byte within 1. A new qm-dsp, libebur128, or FFmpeg that changes them fails this test, and needs a version raised. (test: "Analysis: golden results")
+
+The job (`worker_test.cpp`), with the test as the supervisor:
+
+- [ ] `[auto]` **An analysis:** given a click-track WAV, a worker with `--library` replies `Analyzed` with what `Analyzer` gives in the test's own process, and the hash `read_identity()` gives; the segment holds the same beats and waveform; the worker exits with status 0, and its log has `analyzed `. (test: "Worker: analyzing a file")
+- [ ] `[auto]` **The hash matches the read job's:** for every fixture of `tests/acceptance/read-job/data/`, and its copies with ID3v1 and APEv2 tags at the end, the analysis job's hash is `read_identity()`'s. (test: "Worker: an analysis reports the audio hash")
+- [ ] `[auto]` **Refusals:** a text file gets `Refused`; a sparse WAV longer than a track can be gets `Refused` with `TooLong`'s text; a source that fails with `EIO` halfway gets `Unavailable`; a segment of the wrong kind, and one too small, get `Unavailable`; an `Analyze` frame with one descriptor gets `BadMessage`. Each worker exits with status 0. (test: "Worker: refusing to analyze a file")
+- [ ] `[auto]` **The wrong job:** without `--library`, `Analyze` gets `NotSupported`, and a `Probe` after it is still probed; with it, `Probe` gets `NotSupported`, and an `Analyze` after it is still analyzed. (test: "Worker: analysis only with --library")
+- [ ] `[auto]` **Stopping:** while analyzing a 10-minute WAV, `SIGTERM`, and closing the socket, each end the worker with status 0, without replying, as in "Worker: stopping a read". (test: "Worker: stopping an analysis")
+- [ ] `[auto]` **Memory:** analyzing a 60-minute WAV of 44.1 kHz stereo (sparse, so mostly silence, with clicks written every 0.5 s) leaves the worker's peak resident memory (`ru_maxrss`) under 128 MiB, where holding the decoded track would take 1.2 GiB. (test: "Worker: analysis streams")
+
+Messages and the segment (`messages_test.cpp`):
+
+- [ ] `[auto]` **The new types:** each of the four, with every field at its limits, encodes and decodes back to itself, with its descriptor count and request ID; `decode()` refuses each value requirement 15 names, NaN and infinities included, with `BadField`. (test: "Messages: analyzing a file")
+- [ ] `[auto]` **The segment's checks:** `read_analysis()` refuses a segment of another kind, one smaller than `kAnalysisSegmentSize`, beats that don't increase, and a beat at or after `frames`, and accepts what a real job wrote. (test: "Analysis segment: what the client accepts")
+- [ ] `[auto]` **Fuzzed:** the socket-protocol fuzz target, `ks_analysis_segment_fuzz`, and `ks_analyzer_fuzz` each run 1,000,000 inputs clean under the `fuzz` preset. (fuzz targets)
+
+The supervisor and `ks-library` (`supervisor_test.cpp`, `analyze_file_test.cpp`), with the fake library worker of `specs/library-jobs/spec.md`, which learns to answer `Analyze`:
+
+- [ ] `[auto]` **An analysis through the supervisor:** with the real worker, `AnalyzeFile` of a click-track WAV is answered with `FileAnalyzed` and a segment that `read_analysis()` accepts, equal to what `Analyzer` gives in the test's own process. (test: "Library jobs: analyzing a file")
+- [ ] `[auto]` **One queue, one pool, one cap:** with held jobs, 8 reads and 8 analyses from one client are taken, and the 17th job of either kind gets `Unavailable`; with `--library-workers 2`, they start two at a time in the order they were asked for. (test: "Library jobs: reads and analyses share the queue")
+- [ ] `[auto]` **The segment comes after the worker:** on Linux, a fake worker that answers `Analyzed` and then holds on, alive, until the test lets it go: the client gets no answer while it lives, and gets `FileAnalyzed` once it has exited. (test: "Library jobs: an analysis is passed on once its worker has gone")
+- [ ] `[auto]` **Failures:** a worker that crashes after its `Pong` gets `Refused`; one that sends an `Analyzed` with a NaN BPM gets `Refused` and is killed; with `--library-job-timeout 3000`, one that hangs gets `Refused`. In each case the supervisor holds no analysis segment afterwards (its descriptor count is back to where it was), and the job behind it runs. (test: "Library jobs: an analysis that fails")
+- [ ] `[auto]` **The command:** `ks-library analyze-file` on the FLAC fixture and a click track prints requirement 28's lines, with the values `Analyzer` gives; with `--beats` and `--waveform`, every beat and point; a text file among them has its line on standard error, the others are printed, and the status is 1. (test: "ks-library analyze-file")
+- [ ] `[auto]` **An invalid result:** a fake worker whose segment has beats that go backwards makes `analyze-file` print `invalid analysis: ` for that file, with status 1. (test: "ks-library analyze-file: an invalid result")
+- [ ] `[auto]` **The command line:** `--beats` twice, `--waveform` twice, no file, and `--library-dir` are usage errors, with status 2. (test: "ks-library analyze-file: the command line")
+
+Everywhere:
+
+- [ ] `[auto]` **The earlier steps' tests** all pass, changed only where this spec says: `next_read()` becomes `next_job()`, and the summary line has `<a> analyzed`.
+- [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
+- [ ] `[manual]` **Real music:** the maintainer runs `ks-library analyze-file` over about 20 tracks of known tempo, from several genres, on Linux and macOS, and checks the folded BPM against another DJ program's, and the first beat, with `--beats`, against the first kick in an audio editor. Disagreements are recorded for step 7, not fixed here.
+
+## Out of scope
+
+- **The database,** schema version 4, the waveform cache folder, flags for files that analysis refuses, re-analysis when a version is raised, and `ks-library analyze`: step 6b.
+- **The BPM evaluation,** the synthetic set and GiantSteps, the default range's final value, and tuning: step 7.
+- **Variable grids,** downbeats and bars, key detection, and replay gain tags: later.
+- **Showing a waveform:** Phase 3.
+- **Speed:** how long an analysis takes is measured at full load in step 8's check. CI checks only that a job ends within its timeout.
+
+## Open questions
+
+1. **The analysis job reports the audio hash** (requirement 18). Decoding reads every packet anyway, so hashing them costs little, and it lets step 6b store an analysis against the track whose audio was actually analyzed, even if the file changed after the scan. The alternative is to trust the scan's hash and accept a wrong analysis when a file changes between scan and analysis. Recommended: report it.
+2. **The waveform's bands** (requirement 10): Linkwitz-Riley crossovers at 250 Hz and 4 kHz, the peak of each band per point, one byte each, linear, at `rate / 100` frames a point. Mixxx splits at 600 Hz and 4 kHz; 250 Hz keeps the kick and bass apart from the low mids, which is what a DJ looks for in the low band. A linear byte leaves the display's curve (gamma, decibels) to Phase 3, but gives nothing below about −48 dBFS. Recommended: as written.
+3. **The provisional BPM range** (requirement 7): 87.5 to 175, which keeps house, techno, trance, and drum and bass at their usual tempos, and doubles hip-hop at 85 to 170. It's only `analyze-file`'s display until step 6b stores grids, and step 7 chooses the default. Recommended: as written.
+4. **The analysis timeout** (requirement 24): 20 minutes, against a read's 5. Recommended: as written.
+5. **The beats' offset** (requirement 5): qm-dsp's detection function peaks for the window that contains an onset, which starts before it. The offset that puts the beats on the clicks (likely 0 or half a window) is measured with the click tracks while writing the tests, and written into requirement 5 before approval.
+6. **The command's name:** `analyze-file`, since step 6b's `analyze` works on the library. Recommended: as written.
