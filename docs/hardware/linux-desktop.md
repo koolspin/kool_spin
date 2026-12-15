@@ -10,3 +10,15 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | Measurement | Value | Limit |
 |---|---|---|
 | rescan of 10,000 unchanged files | 0.0290486 s | 2 s |
+
+## 2026-12-14T20:24:20Z, c1a1568
+
+- **Machine:** Linux 6.8.0-147-generic x86_64; AMD Ryzen 7 7840HS w/ Radeon 780M Graphics; on mains (no battery); load 0.60 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| rescan of 10,000 unchanged files | 0.0253915 s | 2 s |
+| search p50 over 100,000 files | 2.28169 ms | 20 ms |
+| search p95 over 100,000 files | 8.84541 ms | 20 ms |
+| search slowest over 100,000 files | 13.1978 ms | 20 ms |

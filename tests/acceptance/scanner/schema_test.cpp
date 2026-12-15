@@ -88,10 +88,12 @@ TEST_CASE("Scanner: schema version 2", "[scanner]") {
         std::expected<ks::library::Database, ks::library::OpenFailure> db =
             ks::library::open_writer(library, true, at(kT0));
         REQUIRE(db.has_value());
-        CHECK(ks::library::kSchemaVersion == 2);
-        CHECK(db->schema_version() == 2);
+        // Version 2's tables, in a library at the program's version, which
+        // later steps raise (specs/search/spec.md).
+        CHECK(ks::library::kSchemaVersion >= 2);
+        CHECK(db->schema_version() == ks::library::kSchemaVersion);
         SQLite::Database& connection = *db->connection();
-        CHECK(connection.execAndGet("PRAGMA user_version").getInt() == 2);
+        CHECK(connection.execAndGet("PRAGMA user_version").getInt() == ks::library::kSchemaVersion);
         CHECK(columns(connection, "music_folders") ==
               std::vector<std::string>{"id", "path", "added_at", "scanned_at"});
         CHECK(columns(connection, "tracks") ==
@@ -122,7 +124,7 @@ TEST_CASE("Scanner: schema version 2", "[scanner]") {
             std::expected<ks::library::Database, ks::library::OpenFailure> db =
                 ks::library::open_writer(library, true, at(kT0 + 60s));
             REQUIRE(db.has_value());
-            CHECK(db->schema_version() == 2);
+            CHECK(db->schema_version() == ks::library::kSchemaVersion);
             CHECK(db->backup() == ks::library::BackupOutcome::Made);
             const std::expected<std::vector<ks::library::MusicFolder>, ks::library::FolderFailure>
                 folders = ks::library::music_folders(*db);

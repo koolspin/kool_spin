@@ -134,9 +134,10 @@ Constraints:
 
 ### 7. Search
 
-- **An FTS5 index** over each file's title, artist, album, genre, comment, and file name, using the `unicode61` tokenizer with diacritics removed, and prefix indexes, so that typing a word's start finds it.
-- **Words are combined with AND.** Results are ranked and capped, so a search never returns 100,000 rows. The query syntax, the ranking, and the cap are the step's spec.
-- **Measured** on a synthetic library of 100,000 tracks, made by a generator in the repo: under 20 ms at p95.
+- **An FTS5 index** over each file's title, artist, album, genre, comment, remixer, label, and path relative to its music folder, using the `unicode61` tokenizer with diacritics removed, and prefix indexes of one, two, and three characters, so that typing a word's start finds it. (Amended in step 5: it was the file name, not the path, which leaves out the folders DJs sort music into; remixer and label were added, since DJs search by them.) It is an external-content table over `files`, which triggers on `files` keep in step with it, whatever writes the files.
+- **The query** is parsed by our own code, never passed to FTS5 as its syntax: words, quoted phrases, and field filters (`artist:daft`), split into tokens by the index's own tokenizer. Every term's last token matches as a prefix, and terms are combined with AND. A term with no letters or digits is dropped, since FTS5 would match it against nothing.
+- **Results are ordered by artist and title, not ranked, and capped:** 200 by default, and at most 1,000, so a search never returns 100,000 rows. Only files that are present and were read are returned. (Amended in step 5: they were to be ranked. FTS5's bm25 scores every match before the cap applies, and a prototype measured it at 72–98 ms at p95 for queries typed a letter at a time, against about 14 ms for artist and title order.)
+- **Measured** on a synthetic library of 100,000 tracks, made by a generator in the repo: under 20 ms at p95, in the hardware tier, on the reference machines. CI checks instead that a search uses the index.
 
 ### 8. Analysis
 
@@ -215,7 +216,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
    - `ks-library search`;
    - the synthetic library generator.
 
-   Built by a loop. Closes: search in under 20 ms at p95. It needs only step 2, so it can run in parallel with steps 3 and 4.
+   Built by a loop. Closes: search in under 20 ms at p95. It needs only step 2, so it can run in parallel with steps 3 and 4. (Amended in step 5: the generator is written interactively, with the acceptance tests, and protected, since it decides what the criterion is measured against, as section 9's synthetic set does.)
 6. **Analysis:** the analysis job, storage and the cache, analyzer versions, and `ks-library analyze`. Spec interactively, then a loop.
 7. **BPM evaluation:**
    - the synthetic set and GiantSteps;

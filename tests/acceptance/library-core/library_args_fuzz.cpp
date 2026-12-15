@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's argument parser's fuzz target (specs/library-core/spec.md
 // requirement 24; specs/library-jobs/spec.md requirement 17;
-// specs/scanner/spec.md requirement 31). Built only under the fuzz preset.
-// Its seed inputs (args-seeds/) start it at each command, scan's included.
+// specs/scanner/spec.md requirement 31; specs/search/spec.md requirement
+// 21). Built only under the fuzz preset. Its seed inputs (args-seeds/) start
+// it at each command, scan's and search's included.
 //
 // The input is split into arguments at NUL bytes. The parser must never
 // crash, and every command line it accepts must have a command, with
 // absolute, non-empty paths, except read's files, which are as given. Only
 // read and scan take a runtime directory, and read takes no library folder.
+// A search's query is valid UTF-8, within its size, and its limit in range.
 
+#include <ks/library/search.h>
 #include <ks/library_app/options.h>
+
+#include "query_check.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -47,6 +52,11 @@ bool accepted_is_allowed(const app::Invocation& invocation) {
     }
     if (invocation.runtime_dir) {
         return false;
+    }
+    if (const auto* const search = std::get_if<app::SearchFiles>(&invocation.request)) {
+        return search->limit >= 1 && search->limit <= ks::library::kMaxSearchLimit &&
+               search->query.size() <= ks::library::kMaxSearchQuerySize &&
+               ks::search::test::valid_utf8(search->query);
     }
     if (const auto* const add = std::get_if<app::FolderAdd>(&invocation.request)) {
         return is_absolute_path(add->path);

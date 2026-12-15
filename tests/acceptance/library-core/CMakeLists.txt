@@ -33,3 +33,7 @@ ks_add_fuzz_target(ks_library_args_fuzz
     RUNS 1000000
     LIBRARIES ks::library_app
     SEED_INPUTS ${args_seeds})
+# The search tests' check of a query's text (specs/search/spec.md).
+if(TARGET ks_library_args_fuzz)
+    target_include_directories(ks_library_args_fuzz PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../search)
+endif()
