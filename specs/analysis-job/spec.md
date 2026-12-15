@@ -1,6 +1,6 @@
 # Feature: The analysis job (step 6a)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-14. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 6a (ADR 0004 §11, step 6)
 - **Built by:** interactive
 
@@ -46,7 +46,7 @@ Teach `ks-worker` its second library job: decode a file once, and from that one 
    - otherwise, the period is first estimated as the median of the intervals between beats. Each beat is numbered by how many estimated periods it lies after the first, rounded; a beat that gets the same number as the one before it is left out. A least-squares line through (number, frame) gives the period and the first beat's position;
    - the grid's BPM is `60 × rate / period`, and its first beat is the fitted position moved by whole periods to the earliest one at or after frame 0, in frames, as a `double`;
    - the BPM is as found, not folded (requirement 7).
-7. **Folding** is a pure function, `fold(Grid, BpmRange) → Grid` (`<ks/analysis/grid.h>`): it doubles or halves the BPM until it lies in the range, which is from `low`, inclusive, to `2 × low`, exclusive, and keeps the first beat. `kDefaultBpmRange` is 87.5 to 175 until step 7's evaluation chooses (open question 3). The worker doesn't fold; whoever shows or stores a grid does, with the user's range, so that changing the range doesn't mean analyzing again.
+7. **Folding** is a pure function, `fold(Grid, BpmRange) → Grid` (`<ks/analysis/grid.h>`). A `BpmRange` is `low` to `high`, both inclusive, with `low` above 0 and `high` at least `2 × low`, so that every tempo has a fold inside it; `valid()` says whether a range is. `fold()` doubles the BPM while it's below `low`, and halves it while it's above `high`, and keeps the first beat. A BPM already in the range isn't changed: the range is wider than an octave, so both 70 and 140 are in it, and which of them a track gets is the beat tracker's choice. `kDefaultBpmRange` is 60 to 175 until step 7's evaluation chooses. The worker doesn't fold; whoever shows or stores a grid does, with the user's range, so that changing the range doesn't mean analyzing again.
 8. **`Analysis`** holds:
    - `grid`: an optional `Grid`, `{bpm, first_beat}`;
    - `beats`: the beats, in frames;
@@ -127,7 +127,7 @@ Teach `ks-worker` its second library job: decode a file once, and from that one 
     /music/Artist - Title.flac
       hash: 0f3c9a…
       audio: 44100 Hz, 13230000 frames (5:00.000)
-      grid: 124.00 BPM, first beat at frame 1234 (0:00.028); as found 62.00 BPM
+      grid: 124.00 BPM, first beat at frame 1234 (0:00.028); as found 248.00 BPM
       beats: 620
       loudness: -8.4 LUFS, range 5.2 LU, true peak 0.3 dBTP
       waveform: 30000 points of 441 frames
@@ -148,17 +148,17 @@ Teach `ks-worker` its second library job: decode a file once, and from that one 
 
 ## Acceptance criteria
 
-The tests are in `tests/acceptance/analysis-job/`. Signals are made by the tests (click tracks as in `tests/deps/qm_dsp_test.cpp`, sines, and silence), written as WAV files where a file is needed. `make.sh` there makes the one fixture that needs an encoder: a 30-second FLAC of a drum pattern at 126 BPM, committed.
+The tests are in `tests/acceptance/analysis-job/`. As `docs/process.md` says ("Timing: CI and the hardware tier"), no test that CI runs checks a speed: a deadline in one only catches a hang, with at least ten times what the work takes on a quiet machine, and fails at once. What is about speed, a stop within 100 ms and how long an analysis takes, is a `[hardware]` test, which skips itself except under `tools/hardware.sh`. Signals are made by the tests (click tracks as in `tests/deps/qm_dsp_test.cpp`, sines, and silence), written as WAV files where a file is needed. `make.sh` there makes the one fixture that needs an encoder: a 30-second FLAC of a drum pattern at 126 BPM, committed.
 
 The analyzers (`analyzer_test.cpp`):
 
-- [ ] `[auto]` **Click tracks:** for 60-second click tracks at 90, 120, 126, 140, and 174 BPM, at 44.1 and 48 kHz, with the first click at 0.25 s, the folded grid's BPM is within 0.05 of the true tempo, its first beat within 10 ms of a click, and at least 95% of the beats within 20 ms of one. (test: "Analysis: click tracks")
+- [ ] `[auto]` **Click tracks:** for 60-second click tracks at 90, 120, 126, 140, and 174 BPM, at 44.1 and 48 kHz, with the first click at 0.25 s, the grid's BPM as found is within 0.05 of the true tempo, or of half or twice it (step 7 scores which), its first beat within 10 ms of a click, and at least 95% of the beats within 20 ms of one. (test: "Analysis: click tracks")
 - [ ] `[auto]` **Blocks don't matter:** the same click track and the FLAC fixture's samples, given in one `add()`, in 1-frame, 37-frame, and 4,096-frame calls, and in calls of random sizes, give identical `Analysis` values, bit for bit. (test: "Analysis: the result doesn't depend on block sizes")
 - [ ] `[auto]` **Loudness:** EBU Tech 3341's test 1 (a 1 kHz sine at −23 dBFS, 20 s, 48 kHz) measures −23.0 LUFS within 0.1; EBU Tech 3342's test 1 (−20 then −30 LUFS, 20 s each) has a range of 10 LU within 1; a 997 Hz sine at −6 dBFS has a true peak of −6 dBTP within 0.2. 10 s of silence has no integrated loudness and no true peak. (test: "Analysis: loudness")
 - [ ] `[auto]` **The waveform:** at 44.1 kHz, a sine at −6 dBFS gives, in every point after the first 0.1 s, 128 within 8 in its own band and at most 16 in the others: 60 Hz in low, 1 kHz in mid, and 10 kHz in high. 10 s has 1,000 points of 441 frames; 10 s at 48 kHz, 1,000 of 480; 10 s and one frame at 44.1 kHz, 1,001. Full-scale noise never gives more than 255. (test: "Analysis: the waveform")
 - [ ] `[auto]` **Little or nothing:** 0 frames, 1 frame, and 10 s of silence give no grid, no loudness, and the right number of points, all 0, without failing. A click track with 3 clicks gives no grid. (test: "Analysis: silence and short tracks")
 - [ ] `[auto]` **Bad samples:** a click track with NaN, infinity, and minus infinity in 1% of its samples gives the same `Analysis` as the same track with zeros there. (test: "Analysis: bad samples count as silence")
-- [ ] `[auto]` **Folding:** with the default range, 60 → 120, 87.5 → 87.5, 174.9 → 174.9, 175 → 87.5, 350 → 175 → 87.5, 43.7 → 174.8; the first beat never changes. (test: "Analysis: folding a grid")
+- [ ] `[auto]` **Folding:** with the default range, 60 → 60, 70 → 70, 140 → 140, 175 → 175, 59.9 → 119.8, 29 → 116, 20 → 80, 175.1 → 87.55, 400 → 100; the first beat never changes. Ranges with `low` of 0 or below, and with `high` below `2 × low`, aren't `valid()`. (test: "Analysis: folding a grid")
 - [ ] `[auto]` **Golden results:** the FLAC fixture's grid, beat count, first and last beats, loudness, and waveform match values recorded in the test: BPM within 0.001, beats exactly, loudness within 0.01, and each waveform byte within 1. A new qm-dsp, libebur128, or FFmpeg that changes them fails this test, and needs a version raised. (test: "Analysis: golden results")
 
 The job (`worker_test.cpp`), with the test as the supervisor:
@@ -167,8 +167,10 @@ The job (`worker_test.cpp`), with the test as the supervisor:
 - [ ] `[auto]` **The hash matches the read job's:** for every fixture of `tests/acceptance/read-job/data/`, and its copies with ID3v1 and APEv2 tags at the end, the analysis job's hash is `read_identity()`'s. (test: "Worker: an analysis reports the audio hash")
 - [ ] `[auto]` **Refusals:** a text file gets `Refused`; a sparse WAV longer than a track can be gets `Refused` with `TooLong`'s text; a source that fails with `EIO` halfway gets `Unavailable`; a segment of the wrong kind, and one too small, get `Unavailable`; an `Analyze` frame with one descriptor gets `BadMessage`. Each worker exits with status 0. (test: "Worker: refusing to analyze a file")
 - [ ] `[auto]` **The wrong job:** without `--library`, `Analyze` gets `NotSupported`, and a `Probe` after it is still probed; with it, `Probe` gets `NotSupported`, and an `Analyze` after it is still analyzed. (test: "Worker: analysis only with --library")
-- [ ] `[auto]` **Stopping:** while analyzing a 10-minute WAV, `SIGTERM`, and closing the socket, each end the worker with status 0, without replying, as in "Worker: stopping a read". (test: "Worker: stopping an analysis")
+- [ ] `[auto]` **Stopping:** while analyzing a 10-minute WAV, `SIGTERM`, and closing the socket, each end the worker with status 0, without replying, long before the analysis would have finished: the deadline only catches a worker that doesn't stop. (test: "Worker: stopping an analysis")
+- [ ] `[hardware]` **Stopping in time:** the same, timed from the signal, and from the close, to the worker's exit: under 100 ms on the Linux desktop and the MacBook. (test: "Worker: stopping an analysis in time")
 - [ ] `[auto]` **Memory:** analyzing a 60-minute WAV of 44.1 kHz stereo (sparse, so mostly silence, with clicks written every 0.5 s) leaves the worker's peak resident memory (`ru_maxrss`) under 128 MiB, where holding the decoded track would take 1.2 GiB. (test: "Worker: analysis streams")
+- [ ] `[hardware]` **How long one takes:** a worker with `--library`, at nice 10, analyzes a 6-minute 44.1 kHz stereo click track in WAV, from `Analyze` to `Analyzed`, in under 10 s on the Linux desktop and the MacBook. It's a baseline for step 8's check at full load, and for the 20-minute timeout. (test: "Worker: analysis time")
 
 Messages and the segment (`messages_test.cpp`):
 
@@ -198,13 +200,16 @@ Everywhere:
 - **The BPM evaluation,** the synthetic set and GiantSteps, the default range's final value, and tuning: step 7.
 - **Variable grids,** downbeats and bars, key detection, and replay gain tags: later.
 - **Showing a waveform:** Phase 3.
-- **Speed:** how long an analysis takes is measured at full load in step 8's check. CI checks only that a job ends within its timeout.
+- **Speed at full load:** one analysis on an idle reference machine is measured here, in the hardware tier; four at once while decks play is step 8's check. CI checks only that a job ends within its timeout.
 
 ## Open questions
 
-1. **The analysis job reports the audio hash** (requirement 18). Decoding reads every packet anyway, so hashing them costs little, and it lets step 6b store an analysis against the track whose audio was actually analyzed, even if the file changed after the scan. The alternative is to trust the scan's hash and accept a wrong analysis when a file changes between scan and analysis. Recommended: report it.
-2. **The waveform's bands** (requirement 10): Linkwitz-Riley crossovers at 250 Hz and 4 kHz, the peak of each band per point, one byte each, linear, at `rate / 100` frames a point. Mixxx splits at 600 Hz and 4 kHz; 250 Hz keeps the kick and bass apart from the low mids, which is what a DJ looks for in the low band. A linear byte leaves the display's curve (gamma, decibels) to Phase 3, but gives nothing below about −48 dBFS. Recommended: as written.
-3. **The provisional BPM range** (requirement 7): 87.5 to 175, which keeps house, techno, trance, and drum and bass at their usual tempos, and doubles hip-hop at 85 to 170. It's only `analyze-file`'s display until step 6b stores grids, and step 7 chooses the default. Recommended: as written.
-4. **The analysis timeout** (requirement 24): 20 minutes, against a read's 5. Recommended: as written.
-5. **The beats' offset** (requirement 5): qm-dsp's detection function peaks for the window that contains an onset, which starts before it. The offset that puts the beats on the clicks (likely 0 or half a window) is measured with the click tracks while writing the tests, and written into requirement 5 before approval.
-6. **The command's name:** `analyze-file`, since step 6b's `analyze` works on the library. Recommended: as written.
+None, apart from requirement 5's offset, which the click tracks measure while the tests are written, and which is written into requirement 5 with them. The maintainer decided these on 2026-12-14, with the spec:
+
+1. **The analysis job reports the audio hash** (requirement 18). Decoding reads every packet anyway, so hashing them costs little, and step 6b can store an analysis against the track whose audio was actually analyzed, even if the file changed after the scan.
+2. **The waveform's bands** (requirement 10): Linkwitz-Riley crossovers at 250 Hz and 4 kHz, the peak of each band per point, one byte each, linear, at `rate / 100` frames a point. Mixxx splits at 600 Hz; 250 Hz keeps the kick and bass apart from the low mids. A linear byte leaves the display's curve to Phase 3, but gives nothing below about −48 dBFS.
+3. **The provisional BPM range** (requirement 7) is 60 to 175, the maintainer's choice, rather than the octave from 87.5 to 175 first proposed. Since it's wider than an octave, folding moves only tempos outside it, and the beat tracker's choice stands inside it. Step 7 chooses the default.
+4. **The analysis timeout** (requirement 24) is 20 minutes, against a read's 5.
+5. **The beats' offset** (requirement 5): measured, as above.
+6. **The command's name** is `analyze-file`, since step 6b's `analyze` works on the library.
+7. **Timing is checked in the hardware tier,** never in CI (the maintainer, 2026-12-14): the stop within 100 ms and the time of one analysis are `[hardware]` tests.

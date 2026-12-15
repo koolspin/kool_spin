@@ -58,9 +58,9 @@ Constraints:
   - Every new message is parsed by the hand-written parser and fuzzed, like the rest of the protocol (ADR 0003 §6).
 - **Job kinds.**
   - Reading a file reads its tags with TagLib and hashes its audio (section 4).
-  - Analyzing a file decodes it and produces its beat grid, loudness, and waveform summary (section 8).
+  - Analyzing a file decodes it and produces its beat grid, loudness, and waveform summary (section 8). It also hashes the packets it decodes, as reading does, and reports that hash, so that an analysis is stored against the audio that was analyzed, even if the file changed after the scan. (Added in step 6a.)
   - The worker is still `ks-worker`, one job per process (ADR 0002).
-- **Bulk results** go through a shared-memory segment that the supervisor creates and passes to the worker and to `ks-library` (ADR 0003 §7). A waveform summary is larger than a message, which is at most 64 KiB. Small results, such as tags, a hash, a grid, or loudness, travel in messages.
+- **Bulk results** go through a shared-memory segment that the supervisor creates and passes to the worker and to `ks-library` (ADR 0003 §7). A waveform summary is larger than a message, which is at most 64 KiB. Small results, such as tags, a hash, a grid, or loudness, travel in messages. The supervisor passes the segment to `ks-library` only once the worker has been reaped, so that nothing writes it while it's read. (Added in step 6a.)
 - **Results are untrusted.** `ks-library` validates everything a worker sends (lengths, ranges, text encoding) before it writes anything, and the result parsers are fuzzed.
 - **A worker that crashes, hangs, or refuses a file** ends that job only. The supervisor tells `ks-library` that the file was refused, and `ks-library` flags it:
   - the flag records the file's status (section 4), the job's kind, and the analyzer's version;
@@ -144,11 +144,11 @@ Constraints:
 - **One job decodes a file once** and runs everything on the result:
   - qm-dsp's beat tracker, for the beats;
   - libebur128, for integrated loudness, loudness range, and true peak;
-  - a 3-band waveform summary, whose bands and resolution are the step's spec.
+  - a 3-band waveform summary. (Decided in step 6a: the bands are split at 250 Hz and 4 kHz by Linkwitz-Riley crossovers, and each point, `rate / 100` frames or about 10 ms, holds each band's peak as one linear byte.)
 - **A constant beat grid.**
   - It is a BPM and the position of the first beat, fitted to the detected beats.
   - The beats themselves are stored too, so that variable grids, for live drummers and old records, can come later without analyzing again.
-  - The BPM is folded into a range, to avoid double or half tempo. The range is a setting, and its default is chosen by the evaluation (section 9).
+  - The BPM is folded into a range, to avoid double or half tempo. The range is a setting, and its default is chosen by the evaluation (section 9). (Amended in step 6a: the worker reports the grid as found, and whoever shows or stores it folds it, so that a new range doesn't mean analyzing again. The range may be wider than an octave, at least one; a tempo inside it isn't moved. The provisional default is 60 to 175 BPM.)
 - **Versions.** Each analyzer has a version number, stored with each result. Changing an analyzer's output means raising its version. Tracks are then analyzed again by `ks-library analyze`, never by a scan on its own.
 - **Positions are in frames of the file's audio,** at its sample rate, like the engine's (ADR 0003 §9).
 
@@ -217,7 +217,9 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
    - the synthetic library generator.
 
    Built by a loop. Closes: search in under 20 ms at p95. It needs only step 2, so it can run in parallel with steps 3 and 4. (Amended in step 5: the generator is written interactively, with the acceptance tests, and protected, since it decides what the criterion is measured against, as section 9's synthetic set does.)
-6. **Analysis:** the analysis job, storage and the cache, analyzer versions, and `ks-library analyze`. Spec interactively, then a loop.
+6. **Analysis,** in two parts (amended in step 6a, as step 3 was split):
+   - **6a, the analysis job:** the analyzers, the job in the worker, its messages and result segment, the supervisor's side, and `ks-library analyze-file`, which prints a file's analysis without touching the database. Interactive.
+   - **6b, storing it:** the schema, the waveform cache, analyzer versions and flags, and `ks-library analyze`, the only command that analyzes tracks: a scan never does. Spec interactively, then a loop.
 7. **BPM evaluation:**
    - the synthetic set and GiantSteps;
    - scoring, the baseline, and the CI gates.
