@@ -40,7 +40,7 @@ Teach `ks-worker` its second library job: decode a file once, and from that one 
    - the step is `round(rate × 0.01161)` frames (512 at 44.1 kHz), and the window the smallest power of two that is at least `rate / 50` frames (1,024 at 44.1 kHz), as Mixxx's analyzer uses qm-dsp;
    - `DetectionFunction` with `DF_COMPLEXSD`, `dbRise` 3, and no adaptive whitening, on windows that start at frames 0, step, 2 × step, and so on; the last windows, which run past the end, are filled with zeros, so that every frame is in at least one window;
    - `TempoTrackV2::calculateBeatPeriod()` and `calculateBeats()` on the whole detection function, in `finish()`;
-   - a beat at detection-function index `i` is at frame `i × step` plus a fixed offset, which the click-track criterion settles (open question 5). Beats are whole frames, in increasing order, each below the track's length.
+   - a beat at detection-function index `i` is at frame `i × step`, with no offset (open question 5). Beats are whole frames, in increasing order, each below the track's length.
 6. **The grid** is fitted to the beats in `finish()`:
    - with fewer than 4 beats, there is no grid;
    - otherwise, the period is first estimated as the median of the intervals between beats. Each beat is numbered by how many estimated periods it lies after the first, rounded; a beat that gets the same number as the one before it is left out. A least-squares line through (number, frame) gives the period and the first beat's position;
@@ -204,12 +204,12 @@ Everywhere:
 
 ## Open questions
 
-None, apart from requirement 5's offset, which the click tracks measure while the tests are written, and which is written into requirement 5 with them. The maintainer decided these on 2026-12-14, with the spec:
+None. The maintainer decided these on 2026-12-14, with the spec:
 
 1. **The analysis job reports the audio hash** (requirement 18). Decoding reads every packet anyway, so hashing them costs little, and step 6b can store an analysis against the track whose audio was actually analyzed, even if the file changed after the scan.
 2. **The waveform's bands** (requirement 10): Linkwitz-Riley crossovers at 250 Hz and 4 kHz, the peak of each band per point, one byte each, linear, at `rate / 100` frames a point. Mixxx splits at 600 Hz; 250 Hz keeps the kick and bass apart from the low mids. A linear byte leaves the display's curve to Phase 3, but gives nothing below about −48 dBFS.
 3. **The provisional BPM range** (requirement 7) is 60 to 175, the maintainer's choice, rather than the octave from 87.5 to 175 first proposed. Since it's wider than an octave, folding moves only tempos outside it, and the beat tracker's choice stands inside it. Step 7 chooses the default.
 4. **The analysis timeout** (requirement 24) is 20 minutes, against a read's 5.
-5. **The beats' offset** (requirement 5): measured, as above.
+5. **The beats need no offset** (requirement 5), measured on 2026-12-14 with the click tracks of criterion "Click tracks", at 44.1, 48, and 96 kHz and 90 to 174 BPM: the median distance from a beat at `i × step` to its click was between −5.2 and +1.1 ms, inside half a step (5.8 ms), with no consistent sign. Each beat lies within about half a step of its click, since the detection function has one value a step. The same run found the 174 BPM clicks at 87.5 BPM, at every rate: half the tempo, which the range of 60 to 175 keeps. Step 7's evaluation scores that.
 6. **The command's name** is `analyze-file`, since step 6b's `analyze` works on the library.
 7. **Timing is checked in the hardware tier,** never in CI (the maintainer, 2026-12-14): the stop within 100 ms and the time of one analysis are `[hardware]` tests.
