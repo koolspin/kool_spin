@@ -28,14 +28,6 @@ namespace ks::decode {
 /// identity changes with it (requirement 3).
 inline constexpr std::uint32_t kAudioHashVersion = 2;
 
-/// An XXH3-128 hash, as xxHash's XXH128_hash_t gives its halves.
-struct AudioHash {
-    std::uint64_t low = 0;
-    std::uint64_t high = 0;
-
-    friend bool operator==(const AudioHash&, const AudioHash&) = default;
-};
-
 /// What read_identity() found (requirement 4).
 struct AudioIdentity {
     /// XXH3-128, seed 0, of the stream's packets' payloads, in order.

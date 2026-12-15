@@ -15,10 +15,12 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/mem.h>
 #include <libswresample/swresample.h>
+#include <xxhash.h>
 }
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,6 +30,20 @@ namespace ks::decode::detail {
 
 /// FFmpeg's text for `error`.
 std::string av_error_text(int error);
+
+/// `source`, ending before the ID3v1 and APEv2 tags at its end
+/// (specs/read-job/spec.md requirement 3), or the errno value of a read that
+/// failed while looking for them. A source that can't give its size, as for
+/// something that isn't a regular file, is given back as it is.
+std::expected<std::unique_ptr<Source>, int> without_end_tags(std::unique_ptr<Source> source);
+
+/// Tells the demuxer to skip every stream but the audio.
+void skip_other_streams(DecoderState& state);
+
+/// Frees xxHash's state.
+struct XxhStateDeleter {
+    void operator()(XXH3_state_t* state) const noexcept { XXH3_freeState(state); }
+};
 
 /// The system's text for errno value `error`.
 std::string errno_text(int error);
@@ -137,6 +153,10 @@ struct DecoderState {
     /// The error read() keeps returning, once there's been one.
     std::optional<DecodeError> error;
     std::uint64_t skipped = 0;
+    /// With Decoder::open_hashing(): the hash of the stream's packets so far.
+    std::unique_ptr<XXH3_state_t, XxhStateDeleter> hasher;
+    /// Hashing failed: there's no hash.
+    bool hash_failed = false;
 
     /// Opens the file through the source: FFmpeg's I/O and its demuxer.
     std::optional<Refusal> open_input();

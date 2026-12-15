@@ -171,8 +171,11 @@ TEST_CASE("Library jobs: an analysis that fails", "[supervisor][analysis-job]") 
     Session session{kFakeAnalysisWorkerPath,
                     {"--library-workers", "1", "--library-job-timeout", "3000"}};
     TrackClient client = join(session, "failing");
-    // The descriptors kool_spin holds with no job.
-    REQUIRE(ks::processes::test::pings(client.connection, client.next_request++));
+    // The descriptors kool_spin holds with no job running, once a first job
+    // has opened ks-worker.log, which it keeps open.
+    const test::FakeJob first = test::make_job(session.dir(), "first", {.end = "analyze 98"});
+    REQUIRE(test::next_outcome(client, test::send_analysis(client, first.file)) ==
+            "analyzed: 98.00");
     const std::optional<std::size_t> baseline = descriptors_of(session);
 
     struct Case {
@@ -202,7 +205,9 @@ TEST_CASE("Library jobs: an analysis that fails", "[supervisor][analysis-job]") 
         }
         CHECK(test::eventually([&] { return !ks::processes::test::exists(*worker); }));
         if (baseline) {
-            CHECK(descriptors_of(session) == baseline);
+            const std::optional<std::size_t> after = descriptors_of(session);
+            CAPTURE(*baseline, after.value_or(0));
+            CHECK(after == baseline);
         }
     }
 }

@@ -4,6 +4,7 @@
 
 add_library(ks_client STATIC
     analysis.cpp
+    analysis_queue.h
     command.cpp
     decode_queue.h
     read_queue.h

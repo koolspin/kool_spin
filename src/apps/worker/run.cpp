@@ -2,6 +2,7 @@
 #include <ks/worker_app/run.h>
 
 #include <ks/decode/decoder.h>
+#include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/child_process.h>
 #include <ks/ipc/connection.h>
 #include <ks/ipc/fd.h>
@@ -10,6 +11,7 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/region.h>
 #include <ks/ipc/track_segment.h>
+#include <ks/worker_app/analyze.h>
 #include <ks/worker_app/options.h>
 #include <ks/worker_app/read.h>
 
@@ -93,7 +95,8 @@ PriorityReport lower_priority() {
 /// The worker: one job, from the supervisor's Probe to its Decoded reply
 /// (specs/decode-worker/spec.md requirements 17 to 20), or, with --library,
 /// from its ReadFile to its FileRead (specs/read-job/spec.md requirements 14
-/// to 19).
+/// to 19), or from its Analyze to its Analyzed (specs/analysis-job/spec.md
+/// requirements 17 to 21).
 class WorkerProcess {
 public:
     WorkerProcess(const Options& options, std::ostream& err) : options_{&options}, err_{&err} {}
@@ -166,8 +169,16 @@ private:
 
     /// The decode job, from its Probe to its Decoded.
     int decode_job();
-    /// The read job, from its ReadFile to its FileRead (requirement 17).
-    int read_job();
+    /// A library job: a read, from its ReadFile to its FileRead
+    /// (requirement 17), or an analysis, from its Analyze to its Analyzed.
+    int library_job();
+    /// Analyzes the file into the segment, replies, and returns the exit
+    /// status (specs/analysis-job/spec.md requirement 18).
+    int analyze(std::uint32_t id, std::vector<ipc::Fd>& fds);
+    /// The stop check a library job calls while it works: true once a stop
+    /// signal has come, or the supervisor's socket has closed, which sets
+    /// `closed`.
+    bool library_stopping(bool& closed);
     /// Reads the file's identity and tags, replies, and returns the exit
     /// status.
     int read(std::uint32_t id, std::vector<ipc::Fd>& fds);
@@ -234,7 +245,7 @@ std::expected<void, std::string> WorkerProcess::start() {
 }
 
 int WorkerProcess::job() {
-    return options_->library ? read_job() : decode_job();
+    return options_->library ? library_job() : decode_job();
 }
 
 void WorkerProcess::wrong_job(std::uint32_t id, std::string_view what) {
@@ -242,19 +253,24 @@ void WorkerProcess::wrong_job(std::uint32_t id, std::string_view what) {
     not_supported(id, what);
 }
 
-int WorkerProcess::read_job() {
+int WorkerProcess::library_job() {
     for (;;) {
         std::optional<Received> received = next_message();
         if (!received) {
             report(ipc::LogLevel::Warning, ended_ == Ended::Signal
-                                               ? "stopped by a signal before reading"
-                                               : "the supervisor's socket closed before reading");
+                                               ? "stopped by a signal before its job"
+                                               : "the supervisor's socket closed before its job");
             return kExitOk;
         }
         const ipc::Message& message = received->message;
         const std::uint32_t id = message.request_id;
         if (std::holds_alternative<msg::ReadFile>(message.body)) {
             const int status = read(id, received->fds);
+            finish_reply();
+            return status;
+        }
+        if (std::holds_alternative<msg::Analyze>(message.body)) {
+            const int status = analyze(id, received->fds);
             finish_reply();
             return status;
         }
@@ -279,7 +295,8 @@ int WorkerProcess::decode_job() {
         }
         const ipc::Message& message = received->message;
         const std::uint32_t id = message.request_id;
-        if (std::holds_alternative<msg::ReadFile>(message.body)) {
+        if (std::holds_alternative<msg::ReadFile>(message.body) ||
+            std::holds_alternative<msg::Analyze>(message.body)) {
             wrong_job(id, "a library job: this worker wasn't started with --library");
             continue;
         }
@@ -549,18 +566,8 @@ int WorkerProcess::read(std::uint32_t id, std::vector<ipc::Fd>& fds) {
     bool closed = false;
     std::expected<ReadResult, ReadFailure> result =
         read_file(std::make_unique<decode::FdSource>(std::move(fds.front())),
-                  std::make_unique<decode::FdSource>(std::move(for_tags)), [&] {
-                      if (ipc::take_stop_signal()) {
-                          stopped_ = true;
-                          return true;
-                      }
-                      // No one would read the reply (requirement 18).
-                      if (!supervisor_ || !read_while_decoding()) {
-                          closed = true;
-                          return true;
-                      }
-                      return false;
-                  });
+                  std::make_unique<decode::FdSource>(std::move(for_tags)),
+                  [&] { return library_stopping(closed); });
     if (stopped_) {
         report(ipc::LogLevel::Warning, "stopped by a signal while reading");
         return kExitOk;
@@ -586,6 +593,69 @@ int WorkerProcess::read(std::uint32_t id, std::vector<ipc::Fd>& fds) {
                        seconds(file.frames, file.sample_rate), result->packets, file.hash_high,
                        file.hash_low, with_values, ipc::kTagFieldCount, took));
     send(ipc::Message{.request_id = id, .body = std::move(file)});
+    return kExitOk;
+}
+
+bool WorkerProcess::library_stopping(bool& closed) {
+    if (ipc::take_stop_signal()) {
+        stopped_ = true;
+        return true;
+    }
+    // No one would read the reply (specs/read-job/spec.md requirement 18).
+    if (!supervisor_ || !read_while_decoding()) {
+        closed = true;
+        return true;
+    }
+    return false;
+}
+
+int WorkerProcess::analyze(std::uint32_t id, std::vector<ipc::Fd>& fds) {
+    // decode() checked the count; the connection delivers what it says.
+    if (fds.size() != 2) {
+        refuse(id, "an Analyze without its file and segment");
+        return kExitOk;
+    }
+    // The segment is the supervisor's, so a bad one says nothing about the
+    // file (requirement 18).
+    std::expected<ipc::Region, ipc::MapFailure> segment =
+        ipc::Region::map(fds.back().get(), ipc::SegmentKind::Analysis, ipc::kAnalysisLayoutVersion,
+                         ipc::Access::ReadWrite);
+    if (!segment) {
+        read_failed(id, ReadFailure{.code = ipc::ErrorCode::Unavailable,
+                                    .text = "the analysis segment was refused"});
+        return kExitOk;
+    }
+
+    const Clock::time_point began = Clock::now();
+    bool closed = false;
+    std::expected<AnalyzeResult, ReadFailure> result =
+        analyze_file(std::make_unique<decode::FdSource>(std::move(fds.front())), segment->bytes(),
+                     [&] { return library_stopping(closed); });
+    if (stopped_) {
+        report(ipc::LogLevel::Warning, "stopped by a signal while analyzing");
+        return kExitOk;
+    }
+    if (closed) {
+        report(ipc::LogLevel::Warning, "stopped analyzing: the supervisor's socket closed");
+        return kExitOk;
+    }
+    if (!result) {
+        read_failed(id, result.error());
+        return kExitOk;
+    }
+    const double took = std::chrono::duration<double>(Clock::now() - began).count();
+
+    // Requirement 21.
+    const msg::Analysis& found = result->analysis;
+    const std::string grid = found.has_grid ? std::format("{:.2f} BPM", found.bpm) : "no grid";
+    const std::string loudness =
+        found.has_integrated ? std::format("{:.1f} LUFS", found.integrated) : "no loudness";
+    report(ipc::LogLevel::Info,
+           std::format("analyzed {:.3f} s at {} Hz: {}, {} beats, {}, {} points, hash "
+                       "{:016x}{:016x}, in {:.3f} s",
+                       seconds(found.frames, found.sample_rate), found.sample_rate, grid,
+                       found.beats, loudness, found.points, found.hash_high, found.hash_low, took));
+    send(ipc::Message{.request_id = id, .body = msg::Analyzed{.analysis = found}});
     return kExitOk;
 }
 

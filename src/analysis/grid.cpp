@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <ks/analysis/grid.h>
 
+#include <cmath>
+
 namespace ks::analysis {
 
-// Stubs until specs/analysis-job/spec.md's tests are approved.
-
-// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a stub
 bool BpmRange::valid() const noexcept {
-    return false;
+    // Written so that NaN fails.
+    return low > 0.0 && std::isfinite(low) && std::isfinite(high) && high >= 2.0 * low;
 }
 
-Grid fold(Grid grid, BpmRange /*range*/) noexcept {
+Grid fold(Grid grid, BpmRange range) noexcept {
+    // Doubling a BPM below `low` can't take it above `high`, and halving one
+    // above `high` can't take it below `low`, since `high` >= 2 * `low`.
+    while (grid.bpm < range.low) {
+        grid.bpm *= 2.0;
+    }
+    while (grid.bpm > range.high) {
+        grid.bpm /= 2.0;
+    }
     return grid;
 }
 

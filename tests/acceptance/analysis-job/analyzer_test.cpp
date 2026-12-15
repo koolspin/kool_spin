@@ -341,26 +341,38 @@ TEST_CASE("Analysis: folding a grid", "[analysis-job][analyzer]") {
 
 TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
     // What the analyzers find in data/drums.flac, recorded when they were
-    // built (specs/analysis-job/spec.md, criterion "Golden results"). A change
-    // here means a change in an analyzer's output, and its version raised
-    // (<ks/analysis/versions.h>). NaN and 0 mark values not yet recorded:
-    // they fail.
-    constexpr double kNotRecorded = std::numeric_limits<double>::quiet_NaN();
+    // built (specs/analysis-job/spec.md, criterion "Golden results"), the
+    // same in the debug and release builds on Linux. A change here means a
+    // change in an analyzer's output, and its version raised
+    // (<ks/analysis/versions.h>).
     struct Golden {
-        double bpm = kNotRecorded;
-        double first_beat = kNotRecorded;
+        double bpm = 0.0;
+        double first_beat = 0.0;
         std::size_t beats = 0;
         std::uint64_t first = 0;
         std::uint64_t last = 0;
         std::uint64_t sum = 0;
-        double integrated = kNotRecorded;
-        double range = kNotRecorded;
-        double true_peak = kNotRecorded;
+        double integrated = 0.0;
+        double range = 0.0;
+        double true_peak = 0.0;
         std::array<std::uint64_t, 3> band_sums{};
         // The points at 1, 10, and 20 s.
         std::array<WaveformPoint, 3> points{};
     };
-    const Golden golden{};
+    // The fixture is at 126 BPM, with its first beat at 0.1 s: frame 4,410.
+    const Golden golden{.bpm = 125.991079,
+                        .first_beat = 4'419.555556,
+                        .beats = 63,
+                        .first = 4'608,
+                        .last = 1'306'624,
+                        .sum = 41'294'336,
+                        .integrated = -17.142479,
+                        .range = 0.492315,
+                        .true_peak = -1.702208,
+                        .band_sums = {142'121, 8'960, 14'963},
+                        .points = {WaveformPoint{.low = 27, .mid = 1, .high = 0},
+                                   WaveformPoint{.low = 23, .mid = 0, .high = 0},
+                                   WaveformPoint{.low = 26, .mid = 1, .high = 0}}};
 
     const Signal drums = test::decoded(test::fixture("drums.flac"));
     REQUIRE(drums.rate == 44'100);
@@ -373,7 +385,7 @@ TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
     }
     // The fixture's own tempo and first beat, for whoever records the values.
     CAPTURE(found.grid->bpm, found.grid->first_beat, test::kDrumsBpm,
-            test::kDrumsFirstBeatSeconds * 44'100);
+            test::kDrumsFirstBeatSeconds * 44100.0);
     CHECK_THAT(found.grid->bpm, WithinAbs(golden.bpm, 0.001));
     CHECK_THAT(found.grid->first_beat, WithinAbs(golden.first_beat, 0.001));
 

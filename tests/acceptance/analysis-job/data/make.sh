@@ -10,9 +10,9 @@
 # 16-bit, with no tags. The first beat is at 0.1 s. Every beat has a kick (a
 # 55 Hz sine that falls away), every second and fourth a snare (noise and a
 # 180 Hz sine), and every off-beat a hi-hat (noise that falls away fast). The
-# kick and the bass line, an 82.4 Hz sine that changes note each bar, are in
-# the waveform's low band, the snare's body in its mid band, and the hats in
-# its high band.
+# kick, the snare's body, and the bass line, an 82.4 Hz sine that changes note
+# each bar, are in the waveform's low band; the snare's and the hats' noise
+# reach its mid and high bands.
 set -euo pipefail
 cd "$(dirname "$0")"
 

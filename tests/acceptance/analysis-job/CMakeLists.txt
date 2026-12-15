@@ -93,9 +93,11 @@ foreach(target ks_analysis_worker_acceptance_tests ks_analysis_supervisor_accept
 endforeach()
 
 # The fuzz targets, run under the fuzz preset only.
+# Each input builds an analyzer, at about 220 inputs a second under the fuzz
+# preset, so it runs 50,000 (specs/analysis-job/spec.md requirement 31).
 ks_add_fuzz_target(ks_analyzer_fuzz
     SOURCES analyzer_fuzz.cpp
-    RUNS 1000000
+    RUNS 50000
     LIBRARIES ks::analysis ks::client ks::ipc)
 ks_add_fuzz_target(ks_analysis_segment_fuzz
     SOURCES analysis_segment_fuzz.cpp

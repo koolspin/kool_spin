@@ -102,7 +102,7 @@ inline constexpr std::array<std::uint32_t, 6> kFuzzRates{8'000,  22'050, 44'100,
                                                          48'000, 96'000, ipc::kMaxTrackRate};
 
 /// ks_analyzer_fuzz's checks: the input's first byte chooses a rate, its
-/// next four, eight block sizes of up to 15 frames, cycled; the rest is
+/// next four, eight block sizes of 1 to 16 frames, cycled; the rest is
 /// samples, as float bits, NaN and infinities included. The analysis must be
 /// valid_analysis().
 inline bool analyzer_checks_hold(std::span<const std::byte> input) {
@@ -112,14 +112,17 @@ inline bool analyzer_checks_hold(std::span<const std::byte> input) {
     const auto sizes = reader.next<std::uint32_t>();
     const std::span<const std::byte> rest = reader.rest();
     std::vector<float> samples((rest.size() / sizeof(float)) & ~std::size_t{1});
-    std::memcpy(samples.data(), rest.data(), samples.size() * sizeof(float));
+    if (!samples.empty()) {
+        std::memcpy(samples.data(), rest.data(), samples.size() * sizeof(float));
+    }
 
     analysis::Analyzer analyzer{rate};
     const std::span<const float> all{samples};
     std::size_t start = 0;
     unsigned which = 0;
     while (start < all.size()) {
-        const std::size_t frames = (sizes >> ((which % 8U) * 4U)) & 0xFU;
+        // From 1 to 16 frames: a block of none would never end the loop.
+        const std::size_t frames = ((sizes >> ((which % 8U) * 4U)) & 0xFU) + 1;
         const std::size_t count = std::min(frames * 2, all.size() - start);
         analyzer.add(all.subspan(start, count));
         start += count;

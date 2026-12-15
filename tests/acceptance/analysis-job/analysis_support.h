@@ -222,6 +222,10 @@ inline std::vector<std::uint64_t> beats_in(const ipc::Region& region, std::uint6
     REQUIRE(count <= ipc::kMaxAnalysisBeats);
     REQUIRE(bytes.size() >= ipc::kAnalysisSegmentSize);
     std::vector<std::uint64_t> beats(static_cast<std::size_t>(count));
+    // memcpy() takes no null pointer, even for no bytes.
+    if (beats.empty()) {
+        return beats;
+    }
     std::memcpy(beats.data(), bytes.subspan(ipc::kAnalysisBeatsOffset).data(),
                 beats.size() * sizeof(std::uint64_t));
     return beats;
@@ -233,6 +237,9 @@ inline std::vector<ipc::WaveformPoint> points_in(const ipc::Region& region, std:
     REQUIRE(count <= ipc::kMaxWaveformPoints);
     REQUIRE(bytes.size() >= ipc::kAnalysisSegmentSize);
     std::vector<ipc::WaveformPoint> points(static_cast<std::size_t>(count));
+    if (points.empty()) {
+        return points;
+    }
     std::memcpy(points.data(), bytes.subspan(ipc::kAnalysisWaveformOffset).data(),
                 points.size() * sizeof(ipc::WaveformPoint));
     return points;
@@ -246,9 +253,15 @@ inline void write_segment(const ipc::Region& region, std::span<const std::uint64
     REQUIRE(bytes.size() >= ipc::kAnalysisSegmentSize);
     REQUIRE(beats.size() <= ipc::kMaxAnalysisBeats);
     REQUIRE(points.size() <= ipc::kMaxWaveformPoints);
-    std::memcpy(bytes.subspan(ipc::kAnalysisBeatsOffset).data(), beats.data(), beats.size_bytes());
-    std::memcpy(bytes.subspan(ipc::kAnalysisWaveformOffset).data(), points.data(),
-                points.size_bytes());
+    // memcpy() takes no null pointer, even for no bytes.
+    if (!beats.empty()) {
+        std::memcpy(bytes.subspan(ipc::kAnalysisBeatsOffset).data(), beats.data(),
+                    beats.size_bytes());
+    }
+    if (!points.empty()) {
+        std::memcpy(bytes.subspan(ipc::kAnalysisWaveformOffset).data(), points.data(),
+                    points.size_bytes());
+    }
 }
 
 /// A new analysis segment, mapped read-write.

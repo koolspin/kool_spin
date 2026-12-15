@@ -208,6 +208,37 @@ std::expected<Decoder, Refusal> Decoder::open(std::unique_ptr<Source> source) {
     return Decoder{std::move(state)};
 }
 
+std::expected<Decoder, Refusal> Decoder::open_hashing(std::unique_ptr<Source> source) {
+    std::expected<std::unique_ptr<Source>, int> ended = detail::without_end_tags(std::move(source));
+    if (!ended) {
+        return std::unexpected{
+            Refusal{.reason = RefusalReason::Unreadable,
+                    .text = "can't read the file: " + detail::errno_text(ended.error())}};
+    }
+    std::expected<Decoder, Refusal> decoder = open(std::move(*ended));
+    if (!decoder) {
+        return decoder;
+    }
+    State& state = *decoder->state_;
+    detail::skip_other_streams(state);
+    state.hasher.reset(XXH3_createState());
+    if (!state.hasher || XXH3_128bits_reset(state.hasher.get()) != XXH_OK) {
+        return std::unexpected{
+            Refusal{.reason = RefusalReason::Unreadable, .text = "out of memory"}};
+    }
+    return decoder;
+}
+
+std::optional<AudioHash> Decoder::audio_hash() const {
+    const State& state = *state_;
+    if (!state.hasher || state.hash_failed || !state.finished || state.error ||
+        state.pending_offset < state.pending.size()) {
+        return std::nullopt;
+    }
+    const XXH128_hash_t hash = XXH3_128bits_digest(state.hasher.get());
+    return AudioHash{.low = hash.low64, .high = hash.high64};
+}
+
 std::optional<Refusal> detail::DecoderState::open_input() {
     if (const std::expected<std::uint64_t, int> size = input.source->size(); !size) {
         return Refusal{.reason = RefusalReason::Unreadable,
@@ -400,6 +431,11 @@ std::optional<DecodeError> detail::DecoderState::feed() {
     }
     if (read < 0) {
         return failure(read);
+    }
+    if (packet->stream_index == stream && hasher && packet->size > 0 &&
+        XXH3_128bits_update(hasher.get(), packet->data, static_cast<std::size_t>(packet->size)) !=
+            XXH_OK) {
+        hash_failed = true;
     }
     if (packet->stream_index == stream && avcodec_send_packet(codec.get(), packet.get()) < 0) {
         ++skipped;
