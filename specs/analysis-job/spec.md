@@ -198,7 +198,7 @@ Everywhere:
 
 - [ ] `[auto]` **The earlier steps' tests** all pass, changed only in two places: `specs/read-job/spec.md`'s "Messages: reading a file" takes 65,535, not 32, as a type that is never known; and `ks_library_args_fuzz` (`specs/library-core/spec.md`) accepts `analyze-file`, with a seed for it.
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
-- [ ] `[manual]` **Real music:** the maintainer runs `ks-library analyze-file` over about 20 tracks of known tempo, from several genres, on Linux and macOS, and checks the folded BPM against another DJ program's, and the first beat, with `--beats`, against the first kick in an audio editor. Disagreements are recorded for step 7, not fixed here.
+- [x] `[manual]` **Real music:** the maintainer runs `ks-library analyze-file` over about 20 tracks of known tempo, from several genres, on Linux and macOS, and checks the folded BPM against another DJ program's, and the first beat, with `--beats`, against the first kick in an audio editor. Disagreements are recorded for step 7, not fixed here.
 
 ## Out of scope
 
