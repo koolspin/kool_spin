@@ -66,6 +66,8 @@ Constraints:
   - the flag records the file's status (section 4), the job's kind, and the analyzer's version;
   - the file isn't tried again until its status or the analyzer's version changes;
   - the scan carries on.
+
+  An analysis that's refused flags its track, not its file, with the analyzer versions that refused it: two copies of one audio decode alike. The track isn't analyzed again until one of those versions changes, or `ks-library analyze --all` asks. An analysis of other audio than its track's, from a file that changed after the scan, isn't stored. (Amended in step 6b.)
 - **A drive that fails, or a worker that can't start,** says nothing about the file, so it doesn't flag it: the supervisor answers that the job is unavailable, and `ks-library` can ask again later. (Added in step 3b.)
 
 ### 3. How much library work runs at once
@@ -127,10 +129,10 @@ Constraints:
   - The writer copies the database with `VACUUM INTO` to `backups/library-<time>.db`, beside it, and keeps the last five.
   - It makes one when it opens the database, if the newest backup is more than 24 hours old, and always before a migration. A command-line tool opens it at every write command, so a backup at every start would leave five copies from minutes apart.
   - A failed backup is a warning, not an error, except before a migration, which it stops: the migration is the change a backup is for.
-- **Waveform summaries live outside the database,** in a cache folder: `$XDG_CACHE_HOME/kool_spin/` (by default `~/.cache/kool_spin/`), or `~/Library/Caches/kool_spin/`.
-  - There is one file per audio hash and analyzer version, written atomically.
+- **Waveform summaries live outside the database,** in a cache folder: `$XDG_CACHE_HOME/kool_spin/` (by default `~/.cache/kool_spin/`), or `~/Library/Caches/kool_spin/`. `--cache-dir` names another folder, and the state folder's rules apply to it. (Amended in step 6b.)
+  - There is one file per audio hash, written atomically, which holds the track's beats as well as its waveform. Its header records the analyzer versions that made it, so a new version replaces the file rather than leaving the old one behind. (Amended in step 6b: it was one file per audio hash and analyzer version, with the waveform only.)
   - At 3 bands and about 100 points a second, a 6-minute track's summary is about 108 KB, or about 10 GB for 100,000 tracks, which a backup at every start can't copy.
-  - The summaries can always be made again, so the system may clear the cache. A missing summary means analyzing the track again.
+  - The summaries can always be made again, so the system may clear the cache. A missing summary, or one that doesn't match the track's analysis in the database, means analyzing the track again.
 
 ### 7. Search
 
@@ -147,7 +149,7 @@ Constraints:
   - a 3-band waveform summary. (Decided in step 6a: the bands are split at 250 Hz and 4 kHz by Linkwitz-Riley crossovers, and each point, `rate / 100` frames or about 10 ms, holds each band's peak as one linear byte.)
 - **A constant beat grid.**
   - It is a BPM and the position of the first beat, fitted to the detected beats.
-  - The beats themselves are stored too, so that variable grids, for live drummers and old records, can come later without analyzing again.
+  - The beats themselves are stored too, so that variable grids, for live drummers and old records, can come later without analyzing again. They're stored in the track's cache file, beside its waveform, not in the database, which keeps the grid as found, the loudness, and the versions: as 64-bit frames, the beats of 100,000 tracks would be about 600 MB, copied into every backup. Losing the cache file means analyzing the track again. (Amended in step 6b.)
   - The BPM is folded into a range, to avoid double or half tempo. The range is a setting, and its default is chosen by the evaluation (section 9). (Amended in step 6a: the worker reports the grid as found, and whoever shows or stores it folds it, so that a new range doesn't mean analyzing again. The range may be wider than an octave, at least one; a tempo inside it isn't moved. The provisional default is 60 to 175 BPM.)
 - **Versions.** Each analyzer has a version number, stored with each result. Changing an analyzer's output means raising its version. Tracks are then analyzed again by `ks-library analyze`, never by a scan on its own.
 - **Positions are in frames of the file's audio,** at its sample rate, like the engine's (ADR 0003 §9).
@@ -234,7 +236,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
 - **Analysis is slower during a set:** one low-priority worker at a time.
 - **A retagged file is read again** (tags and hash), but not analyzed again. A re-encoded file is analyzed again, and its cue points don't follow it.
 - **Changes are seen at the next scan,** not as they happen, until Phase 3.
-- **Two stores:** the database, which is backed up, and the waveform cache, which can be lost and rebuilt.
+- **Two stores:** the database, which is backed up, and the cache of beats and waveforms, which can be lost and rebuilt.
 - **Live drummers and old records** get a constant grid until variable grids arrive.
 - **The nightly BPM gate depends on Beatport's preview links.** If they disappear, we need another source for the GiantSteps audio, or another dataset.
 - **CI gets heavier:** six more libraries to build on both platforms, and a nightly evaluation.

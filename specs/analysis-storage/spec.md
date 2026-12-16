@@ -1,6 +1,6 @@
 # Feature: Storing the analysis (step 6b)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-16. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 6b (ADR 0004 §11, step 6)
 - **Built by:** loop, after this spec and its acceptance tests are written interactively
 
@@ -253,11 +253,11 @@ Everywhere:
 
 ## Open questions
 
-The draft's proposals, for the maintainer:
+None. The maintainer approved these on 2026-12-16, with the spec:
 
 1. **A refusal flags the track, not the file** (requirements 2 and 16). Analysis belongs to the track, and two copies of one audio decode alike, so a second copy would be refused too. ADR 0004 §2 has the flag record the file's status, and retry when it changes; here a changed file that keeps its audio keeps its track, and its track's refusal, until a version changes or `--all`.
-2. **A file that changed since the scan isn't analyzed** (requirements 12 and 14): its status is checked when it's opened, and its hash when the answer comes. It's an error, `changed`, with status 1, since the user's next step is a scan. The alternative, storing the analysis against whichever track has the hash it reports, would store analyses of audio the library doesn't know yet.
-3. **Seeing a stored analysis:** nothing in 6b prints one (**Out of scope**), and the manual check compares through `sqlite3`. The alternatives are a column for the analyzed BPM in `search`'s output, which changes its seven fields, or a `ks-library show <file>` command.
+2. **A file that changed since the scan isn't analyzed** (requirements 12 and 14): its status is checked when it's opened, and its hash when the answer comes. It's an error, `changed`, with status 1, since the user's next step is a scan. Storing the analysis against whichever track has the hash it reports would store analyses of audio the library doesn't know yet.
+3. **Seeing a stored analysis:** nothing in 6b prints one (**Out of scope**), and the manual check compares through `sqlite3`. A column for the analyzed BPM in `search`'s output would change its seven fields, and a `ks-library show <file>` command can come when it's needed.
 4. **The cache file's name has the hash, not the versions** (requirement 6), which amends ADR 0004 §6's "one file per audio hash and analyzer version": a new version replaces the file, rather than leaving the old one behind, and its header says which versions made it. Files are spread over 256 folders by the hash's first byte. No checksum (**Out of scope**).
 5. **Answers from other versions aren't stored** (requirement 15): a `ks-worker` from another build than `ks-library`'s would otherwise store versions that the next run finds wrong, and analyze every track again at every run.
 6. **The writer's lock is held for the whole run,** which can take an hour or more for a first run over a large library; meanwhile `scan` and the folder commands are refused, and `search` works. Interrupting it with Ctrl-C is safe, and the next run carries on.
