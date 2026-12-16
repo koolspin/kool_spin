@@ -131,6 +131,37 @@ constexpr std::array kMigrations{
             "CREATE INDEX files_by_order ON files (\n"
             "    artist = '', artist COLLATE NOCASE, title = '', title COLLATE NOCASE\n"
             ");\n"},
+    Migration{.version = 4,
+              .sql =
+                  "CREATE TABLE analyses (\n"
+                  "    track_id         INTEGER PRIMARY KEY REFERENCES tracks (id) ON DELETE "
+                  "CASCADE,\n"
+                  "    beats_version    INTEGER NOT NULL CHECK (beats_version > 0),\n"
+                  "    loudness_version INTEGER NOT NULL CHECK (loudness_version > 0),\n"
+                  "    waveform_version INTEGER NOT NULL CHECK (waveform_version > 0),\n"
+                  "    analyzed_at      INTEGER NOT NULL,\n"
+                  "    refused          TEXT,\n"
+                  "    sample_rate      INTEGER,\n"
+                  "    frames           INTEGER,\n"
+                  "    bpm              REAL,\n"
+                  "    first_beat       REAL,\n"
+                  "    beats            INTEGER,\n"
+                  "    integrated       REAL,\n"
+                  "    loudness_range   REAL,\n"
+                  "    true_peak        REAL,\n"
+                  "    points           INTEGER,\n"
+                  "    CHECK ((bpm IS NULL) = (first_beat IS NULL)),\n"
+                  "    CHECK (CASE WHEN refused IS NULL\n"
+                  "                THEN sample_rate IS NOT NULL AND frames IS NOT NULL AND beats "
+                  "IS NOT NULL\n"
+                  "                     AND loudness_range IS NOT NULL AND points IS NOT NULL\n"
+                  "                ELSE sample_rate IS NULL AND frames IS NULL AND bpm IS NULL "
+                  "AND beats IS NULL\n"
+                  "                     AND integrated IS NULL AND loudness_range IS NULL AND "
+                  "true_peak IS NULL\n"
+                  "                     AND points IS NULL\n"
+                  "           END)\n"
+                  ") STRICT;\n"},
 };
 
 /// Requirement 8: a writer and a reader that meet in a checkpoint wait.
