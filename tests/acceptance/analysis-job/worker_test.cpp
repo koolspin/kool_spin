@@ -165,11 +165,28 @@ void send_analyze(Worker& worker, const fs::path& path, int segment, std::uint32
     REQUIRE(send(*worker.socket, Message{.request_id = id, .body = msg::Analyze{}}, fds));
 }
 
+/// How long a test waits for an analysis's reply. Only a hang should reach
+/// it: under a sanitizer, on a busy macOS runner, a 20-second click track
+/// takes longer than receive()'s 5 s.
+constexpr milliseconds kReplyDeadline{120'000};
+
+/// Waits up to `deadline` for the worker's reply.
+std::optional<Received> reply_of(Worker& worker, milliseconds deadline = kReplyDeadline) {
+    std::optional<Received> reply;
+    static_cast<void>(ks::processes::test::eventually(
+        [&] {
+            reply = receive(*worker.socket);
+            return reply.has_value();
+        },
+        deadline));
+    return reply;
+}
+
 /// Sends an Analyze, and returns the reply.
 std::optional<Received> analyze(Worker& worker, const fs::path& path, int segment,
                                 std::uint32_t id) {
     send_analyze(worker, path, segment, id);
-    return receive(*worker.socket);
+    return reply_of(worker);
 }
 
 /// The Analyzed's summary in `received`, or nothing if it isn't one.
@@ -632,13 +649,7 @@ TEST_CASE("Worker: analysis streams", "[analysis-job][worker]") {
     const std::unique_ptr<Worker> worker = start_worker();
     send_analyze(*worker, path, segment->fd.get(), 1);
     // The job takes a while: wait for the reply for up to 10 minutes.
-    std::optional<Received> reply;
-    static_cast<void>(ks::processes::test::eventually(
-        [&] {
-            reply = receive(*worker->socket);
-            return reply.has_value();
-        },
-        milliseconds{600'000}));
+    const std::optional<Received> reply = reply_of(*worker, milliseconds{600'000});
     CAPTURE(error_text(reply));
     REQUIRE(is<msg::Analyzed>(reply, 1));
 
@@ -668,13 +679,7 @@ TEST_CASE("Worker: analysis time", "[analysis-job][worker][hardware]") {
     REQUIRE(pings(*worker, 1));
     const Clock::time_point since = Clock::now();
     send_analyze(*worker, path, segment->fd.get(), 2);
-    std::optional<Received> reply;
-    static_cast<void>(ks::processes::test::eventually(
-        [&] {
-            reply = receive(*worker->socket);
-            return reply.has_value();
-        },
-        milliseconds{120'000}));
+    const std::optional<Received> reply = reply_of(*worker);
     const auto took = std::chrono::duration_cast<milliseconds>(Clock::now() - since);
     REQUIRE(is<msg::Analyzed>(reply, 2));
     ks::test::report_measurement("analysis of a 6-minute track", static_cast<double>(took.count()),
