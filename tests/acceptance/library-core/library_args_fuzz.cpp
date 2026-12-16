@@ -2,15 +2,17 @@
 // ks-library's argument parser's fuzz target (specs/library-core/spec.md
 // requirement 24; specs/library-jobs/spec.md requirement 17;
 // specs/scanner/spec.md requirement 31; specs/search/spec.md requirement
-// 21; specs/analysis-job/spec.md requirement 27). Built only under the fuzz
-// preset. Its seed inputs (args-seeds/) start it at each command, scan's,
-// search's, and analyze-file's included.
+// 21; specs/analysis-job/spec.md requirement 27; specs/analysis-storage/spec.md
+// requirement 32). Built only under the fuzz preset. Its seed inputs
+// (args-seeds/) start it at each command, scan's, search's, analyze-file's,
+// and analyze's included.
 //
 // The input is split into arguments at NUL bytes. The parser must never
 // crash, and every command line it accepts must have a command, with
 // absolute, non-empty paths, except read's and analyze-file's files, which
-// are as given. Only read, analyze-file, and scan take a runtime directory,
-// and read and analyze-file take no library folder.
+// are as given. Only read, analyze-file, scan, and analyze take a runtime
+// directory, only analyze takes a cache folder, and read and analyze-file
+// take no library folder.
 // A search's query is valid UTF-8, within its size, and its limit in range.
 
 #include <ks/library/search.h>
@@ -40,6 +42,10 @@ bool accepted_is_allowed(const app::Invocation& invocation) {
     if (invocation.library_dir && !is_absolute_path(*invocation.library_dir)) {
         return false;
     }
+    if (invocation.cache_dir && (!is_absolute_path(*invocation.cache_dir) ||
+                                 !std::holds_alternative<app::AnalyzeTracks>(invocation.request))) {
+        return false;
+    }
     if (const auto* const read = std::get_if<app::ReadFiles>(&invocation.request)) {
         return !invocation.library_dir &&
                (!invocation.runtime_dir || is_absolute_path(*invocation.runtime_dir)) &&
@@ -57,6 +63,9 @@ bool accepted_is_allowed(const app::Invocation& invocation) {
     }
     if (const auto* const scan = std::get_if<app::ScanFolders>(&invocation.request)) {
         return std::ranges::all_of(scan->folders, is_absolute_path);
+    }
+    if (const auto* const analyze = std::get_if<app::AnalyzeTracks>(&invocation.request)) {
+        return std::ranges::all_of(analyze->folders, is_absolute_path);
     }
     if (invocation.runtime_dir) {
         return false;

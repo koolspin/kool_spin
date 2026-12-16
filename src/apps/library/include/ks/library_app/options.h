@@ -4,7 +4,8 @@
 /// @file
 /// ks-library's command line (specs/library-core/spec.md requirements 23,
 /// 24, and 26; specs/library-jobs/spec.md requirement 17;
-/// specs/analysis-job/spec.md requirement 27), parsed without
+/// specs/analysis-job/spec.md requirement 27; specs/analysis-storage/spec.md
+/// requirement 21), parsed without
 /// touching the file system or the environment, so it can be fuzzed.
 
 #include <ks/library/search.h>
@@ -68,6 +69,15 @@ struct ScanFolders {
     std::vector<std::filesystem::path> folders;
 };
 
+/// `analyze [--all] [<folder>...]` (specs/analysis-storage/spec.md
+/// requirement 21).
+struct AnalyzeTracks {
+    bool all = false;
+    /// Absolute: each argument resolved against the working directory,
+    /// lexically, as for ScanFolders. Empty: every music folder.
+    std::vector<std::filesystem::path> folders;
+};
+
 /// `search [--limit <n>] [<word>...]` (specs/search/spec.md requirement 14).
 struct SearchFiles {
     /// The words, joined with one space each: valid UTF-8, of at most
@@ -81,7 +91,7 @@ struct SearchFiles {
 struct Help {};
 
 using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders,
-                             SearchFiles, AnalyzeFiles, Help>;
+                             SearchFiles, AnalyzeFiles, AnalyzeTracks, Help>;
 
 /// A parsed command line.
 struct Invocation {
@@ -89,9 +99,12 @@ struct Invocation {
     /// nothing for the default folder.
     std::optional<std::filesystem::path> library_dir;
     /// `--runtime-dir`'s value, made absolute against the working directory:
-    /// only with ReadFiles, AnalyzeFiles, and ScanFolders. Nothing for the default
-    /// directory.
+    /// only with ReadFiles, AnalyzeFiles, ScanFolders, and AnalyzeTracks.
+    /// Nothing for the default directory.
     std::optional<std::filesystem::path> runtime_dir = std::nullopt;
+    /// `--cache-dir`'s value, made absolute against the working directory:
+    /// only with AnalyzeTracks. Nothing for the default folder.
+    std::optional<std::filesystem::path> cache_dir = std::nullopt;
     Request request;
 };
 

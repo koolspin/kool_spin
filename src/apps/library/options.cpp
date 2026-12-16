@@ -309,8 +309,10 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
         if (args.size() != 1) {
             return fail("--help goes alone");
         }
-        return Invocation{
-            .library_dir = std::nullopt, .runtime_dir = std::nullopt, .request = Help{}};
+        return Invocation{.library_dir = std::nullopt,
+                          .runtime_dir = std::nullopt,
+                          .cache_dir = std::nullopt,
+                          .request = Help{}};
     }
     auto request = parse_command(line->words, line->long_format, line->full, line->limit,
                                  line->beats, line->waveform, cwd);
@@ -328,6 +330,7 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
     }
     return Invocation{.library_dir = std::move(line->library_dir),
                       .runtime_dir = std::move(line->runtime_dir),
+                      .cache_dir = std::nullopt,
                       .request = std::move(*request)};
 }
 
