@@ -300,23 +300,42 @@ bool nothing_sent(Worker& worker) {
     return frame.has_value() && !frame->has_value();
 }
 
-/// True if the socket closes, or fails, within 5 s, with no frame on it
-/// first: the worker didn't reply.
-bool closes_without_reply(Worker& worker) {
+/// How a stopped worker's socket ended.
+enum class AfterStop : std::uint8_t {
+    /// It closed, or failed, with no frame on it first: the worker stopped
+    /// without replying.
+    NoReply,
+    /// Its FileRead came: it had finished hashing before it was paused, and
+    /// read the tags, which nothing stops, so the stop came too late to test.
+    FinishedFirst,
+    /// Another frame came, or the socket stayed open for 5 s.
+    Wrong,
+};
+
+/// How the socket of a worker stopped while reading request `id` ends.
+AfterStop after_stop(Worker& worker, std::uint32_t id) {
     const Clock::time_point deadline = Clock::now() + milliseconds{5'000};
     while (Clock::now() < deadline) {
         const std::expected<std::optional<ks::ipc::ReceivedFrame>, ks::ipc::ConnectionFailure>
             received = worker.socket->receive();
         if (!received) {
-            return true;
+            return AfterStop::NoReply;
         }
         if (received->has_value()) {
-            return false;
+            const std::expected<Message, ks::ipc::MessageError> message =
+                ks::ipc::decode((*received)->frame);
+            return message && message->request_id == id &&
+                           std::holds_alternative<msg::FileRead>(message->body)
+                       ? AfterStop::FinishedFirst
+                       : AfterStop::Wrong;
         }
         static_cast<void>(ks::ipc::test::wait_readable(worker.socket->socket(), 100));
     }
-    return false;
+    return AfterStop::Wrong;
 }
+
+/// The request ID of pause_while_reading()'s ReadFile.
+constexpr std::uint32_t kPausedRead = 2;
 
 /// Starts a library worker reading the long WAV at `path`, and pauses it
 /// with SIGSTOP partway: after a moment's reading, before it has replied.
@@ -331,7 +350,7 @@ std::unique_ptr<Worker> pause_while_reading(const std::filesystem::path& path) {
     for (int attempt = 0; attempt < kTries; ++attempt) {
         std::unique_ptr<Worker> worker = start_worker();
         REQUIRE(pings(*worker, 1));
-        send_read(*worker, path, 2);
+        send_read(*worker, path, kPausedRead);
         // Let it read for a moment: reading the 10-minute WAV takes longer.
         std::this_thread::sleep_for(wait);
         wait = std::max(wait / 2, kShortestWait);
@@ -497,14 +516,25 @@ TEST_CASE("Worker: stopping a read", "[read-job][worker][wall-clock]") {
 
     SECTION("SIGTERM while it reads") {
         const std::vector<milliseconds::rep> times = stop_times([&] {
-            const std::unique_ptr<Worker> worker = pause_while_reading(path);
-            const pid_t pid = worker->process.pid();
-            const Clock::time_point since = Clock::now();
-            REQUIRE(::kill(pid, SIGTERM) == 0);
-            REQUIRE(::kill(pid, SIGCONT) == 0);
-            const milliseconds took = exit_time(worker->process, since);
-            CHECK(closes_without_reply(*worker));
-            return took;
+            // A pause can land after the hashing, with nothing sent yet: a
+            // worker that replies was paused too late, so it's tried again.
+            constexpr int kTries = 20;
+            for (int attempt = 0; attempt < kTries; ++attempt) {
+                const std::unique_ptr<Worker> worker = pause_while_reading(path);
+                const pid_t pid = worker->process.pid();
+                const Clock::time_point since = Clock::now();
+                REQUIRE(::kill(pid, SIGTERM) == 0);
+                REQUIRE(::kill(pid, SIGCONT) == 0);
+                const milliseconds took = exit_time(worker->process, since);
+                const AfterStop after = after_stop(*worker, kPausedRead);
+                if (after == AfterStop::FinishedFirst) {
+                    continue;
+                }
+                CHECK(after == AfterStop::NoReply);
+                return took;
+            }
+            FAIL("the worker had finished hashing when it was paused, " << kTries << " times");
+            return milliseconds{};
         });
         CAPTURE(times);
         CHECK(milliseconds{times.back()} <= kStopTime);
