@@ -40,10 +40,6 @@ constexpr std::uint64_t kPacketsPerCheck = 1'000;
 /// The longest time between two calls to stopping() (requirement 5).
 constexpr std::chrono::milliseconds kTimePerCheck{10};
 
-struct XxhStateDeleter {
-    void operator()(XXH3_state_t* state) const noexcept { XXH3_freeState(state); }
-};
-
 struct PacketDeleter {
     void operator()(AVPacket* packet) const noexcept { av_packet_free(&packet); }
 };
@@ -56,47 +52,6 @@ ReadError read_failure(const detail::DecoderState& state, int result) {
                              "reading the file failed: " + detail::errno_text(*state.input.error)};
     }
     return ReadError{.text = "reading the file failed: " + detail::av_error_text(result)};
-}
-
-/// Another source, ending at `end`: the file without the tags at its end.
-class EndedSource final : public Source {
-public:
-    EndedSource(std::unique_ptr<Source> inner, std::uint64_t end) noexcept
-        : inner_{std::move(inner)}, end_{end} {}
-
-    std::expected<std::size_t, int> read_at(std::uint64_t offset,
-                                            std::span<std::byte> buffer) override {
-        if (offset >= end_) {
-            return 0;
-        }
-        return inner_->read_at(offset, buffer.first(static_cast<std::size_t>(
-                                           std::min<std::uint64_t>(buffer.size(), end_ - offset))));
-    }
-
-    std::expected<std::uint64_t, int> size() override { return end_; }
-
-private:
-    std::unique_ptr<Source> inner_;
-    std::uint64_t end_;
-};
-
-/// `source`, ending before the tags at its end (requirement 3). A source
-/// that can't give its size, as for something that isn't a regular file,
-/// is read as it is.
-std::expected<std::unique_ptr<Source>, ReadError> without_end_tags(std::unique_ptr<Source> source) {
-    const std::expected<std::uint64_t, int> size = source->size();
-    if (!size) {
-        return source;
-    }
-    const std::expected<std::uint64_t, int> end = audio_end(*source, *size);
-    if (!end) {
-        return std::unexpected{
-            ReadError{.text = "reading the file failed: " + detail::errno_text(end.error())}};
-    }
-    if (*end == *size) {
-        return source;
-    }
-    return std::make_unique<EndedSource>(std::move(source), *end);
 }
 
 /// What hashing the stream's packets found.
@@ -118,18 +73,6 @@ std::optional<Refusal> open_for_reading(detail::DecoderState& state) {
         return refused;
     }
     return state.describe(false);
-}
-
-/// Tells the demuxer to skip every stream but the audio.
-void skip_other_streams(detail::DecoderState& state) {
-    const std::span<AVStream*> streams{state.format->streams, state.format->nb_streams};
-    std::size_t index = 0;
-    for (AVStream* const stream : streams) {
-        if (std::cmp_not_equal(index, state.stream)) {
-            stream->discard = AVDISCARD_ALL;
-        }
-        ++index;
-    }
 }
 
 /// Shows `packet`, which was hashed, to `observer`.
@@ -154,7 +97,7 @@ std::expected<Packets, ReadError> hash_packets(detail::DecoderState& state,
                                                const std::function<bool()>& stopping,
                                                const PacketObserver& observer) {
     const std::unique_ptr<AVPacket, PacketDeleter> packet{av_packet_alloc()};
-    const std::unique_ptr<XXH3_state_t, XxhStateDeleter> hasher{XXH3_createState()};
+    const std::unique_ptr<XXH3_state_t, detail::XxhStateDeleter> hasher{XXH3_createState()};
     if (!packet || !hasher || XXH3_128bits_reset(hasher.get()) != XXH_OK) {
         return std::unexpected{ReadError{.text = "out of memory"}};
     }
@@ -210,6 +153,59 @@ std::expected<Packets, ReadError> hash_packets(detail::DecoderState& state,
 
 } // namespace
 
+namespace {
+
+/// Another source, ending at `end`: the file without the tags at its end.
+class EndedSource final : public Source {
+public:
+    EndedSource(std::unique_ptr<Source> inner, std::uint64_t end) noexcept
+        : inner_{std::move(inner)}, end_{end} {}
+
+    std::expected<std::size_t, int> read_at(std::uint64_t offset,
+                                            std::span<std::byte> buffer) override {
+        if (offset >= end_) {
+            return 0;
+        }
+        return inner_->read_at(offset, buffer.first(static_cast<std::size_t>(
+                                           std::min<std::uint64_t>(buffer.size(), end_ - offset))));
+    }
+
+    std::expected<std::uint64_t, int> size() override { return end_; }
+
+private:
+    std::unique_ptr<Source> inner_;
+    std::uint64_t end_;
+};
+
+} // namespace
+
+std::expected<std::unique_ptr<Source>, int>
+detail::without_end_tags(std::unique_ptr<Source> source) {
+    const std::expected<std::uint64_t, int> size = source->size();
+    if (!size) {
+        return source;
+    }
+    const std::expected<std::uint64_t, int> end = audio_end(*source, *size);
+    if (!end) {
+        return std::unexpected{end.error()};
+    }
+    if (*end == *size) {
+        return source;
+    }
+    return std::make_unique<EndedSource>(std::move(source), *end);
+}
+
+void detail::skip_other_streams(DecoderState& state) {
+    const std::span<AVStream*> streams{state.format->streams, state.format->nb_streams};
+    std::size_t index = 0;
+    for (AVStream* const stream : streams) {
+        if (std::cmp_not_equal(index, state.stream)) {
+            stream->discard = AVDISCARD_ALL;
+        }
+        ++index;
+    }
+}
+
 std::expected<AudioIdentity, IdentityFailure> read_identity(std::unique_ptr<Source> source,
                                                             const std::function<bool()>& stopping,
                                                             const PacketObserver& observer) {
@@ -220,15 +216,16 @@ std::expected<AudioIdentity, IdentityFailure> read_identity(std::unique_ptr<Sour
     if (stopping()) {
         return std::unexpected{IdentityFailure{ReadError{.text = "stopped"}}};
     }
-    std::expected<std::unique_ptr<Source>, ReadError> ended = without_end_tags(std::move(source));
+    std::expected<std::unique_ptr<Source>, int> ended = detail::without_end_tags(std::move(source));
     if (!ended) {
-        return std::unexpected{IdentityFailure{std::move(ended.error())}};
+        return std::unexpected{IdentityFailure{
+            ReadError{.text = "reading the file failed: " + detail::errno_text(ended.error())}}};
     }
     state->input.source = std::move(*ended);
     if (std::optional<Refusal> refused = open_for_reading(*state)) {
         return std::unexpected{IdentityFailure{std::move(*refused)}};
     }
-    skip_other_streams(*state);
+    detail::skip_other_streams(*state);
     std::expected<Packets, ReadError> packets = hash_packets(*state, stopping, observer);
     if (!packets) {
         return std::unexpected{IdentityFailure{std::move(packets.error())}};

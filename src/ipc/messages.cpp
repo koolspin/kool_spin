@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <ks/ipc/messages.h>
 
+#include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/frame.h>
 #include <ks/ipc/state.h>
 #include <ks/ipc/track_segment.h>
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -56,6 +59,7 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::UnloadDeck):
     case static_cast<std::uint16_t>(MessageType::DeckUnloaded):
     case static_cast<std::uint16_t>(MessageType::FileRead):
+    case static_cast<std::uint16_t>(MessageType::Analyzed):
         return TypeRules{.descriptors = 0, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Welcome):
     case static_cast<std::uint16_t>(MessageType::RingOpened):
@@ -65,7 +69,11 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::Decode):
     case static_cast<std::uint16_t>(MessageType::LoadTrack):
     case static_cast<std::uint16_t>(MessageType::ReadFile):
+    case static_cast<std::uint16_t>(MessageType::AnalyzeFile):
+    case static_cast<std::uint16_t>(MessageType::FileAnalyzed):
         return TypeRules{.descriptors = 1, .request = RequestRule::NonZero};
+    case static_cast<std::uint16_t>(MessageType::Analyze):
+        return TypeRules{.descriptors = 2, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Error):
         return TypeRules{.descriptors = 0, .request = RequestRule::Any};
     case static_cast<std::uint16_t>(MessageType::Ready):
@@ -300,6 +308,43 @@ bool valid_file_read(const msg::FileRead& read) noexcept {
         ++index;
     }
     return true;
+}
+
+/// True if `value` is from `low` to `high`; false for NaN.
+bool in_range(double value, double low, double high) noexcept {
+    return value >= low && value <= high;
+}
+
+/// True if an analysis's fields are in range (specs/analysis-job/spec.md
+/// requirement 15). A value that is absent must be 0.
+bool valid_analysis(const msg::Analysis& analysis) noexcept {
+    const std::array<double, 5> reals{analysis.bpm, analysis.first_beat, analysis.integrated,
+                                      analysis.range, analysis.true_peak};
+    if (!std::ranges::all_of(reals, [](double value) { return std::isfinite(value); })) {
+        return false;
+    }
+    if (analysis.hash_version == 0 || analysis.beats_version == 0 ||
+        analysis.loudness_version == 0 || analysis.waveform_version == 0 ||
+        !valid_rate(analysis.sample_rate) || analysis.frames > kMaxTrackFrames) {
+        return false;
+    }
+    const auto frames = static_cast<double>(analysis.frames);
+    const bool grid = analysis.has_grid
+                          ? in_range(analysis.bpm, kMinAnalysisBpm, kMaxAnalysisBpm) &&
+                                in_range(analysis.first_beat, 0.0, frames)
+                          : analysis.bpm == 0.0 && analysis.first_beat == 0.0;
+    const bool integrated =
+        analysis.has_integrated
+            ? in_range(analysis.integrated, kMinIntegratedLoudness, kMaxIntegratedLoudness)
+            : analysis.integrated == 0.0;
+    const bool true_peak = analysis.has_true_peak
+                               ? in_range(analysis.true_peak, kMinTruePeak, kMaxTruePeak)
+                               : analysis.true_peak == 0.0;
+    const std::uint32_t per_point = waveform_frames_per_point(analysis.sample_rate);
+    return grid && integrated && true_peak && in_range(analysis.range, 0.0, kMaxLoudnessRange) &&
+           analysis.beats <= kMaxAnalysisBeats && analysis.beats <= analysis.frames &&
+           analysis.frames_per_point == per_point &&
+           analysis.points == waveform_points(analysis.frames, per_point);
 }
 
 /// True if `slot` is a client slot's index (specs/client-rings/spec.md
@@ -664,6 +709,68 @@ std::expected<Message, MessageError> file_read_body(const Frame& frame) {
     return Message{.request_id = frame.request_id, .body = std::move(read)};
 }
 
+/// An Analyzed's or a FileAnalyzed's body (specs/analysis-job/spec.md
+/// requirement 15).
+template <typename Body>
+std::expected<Message, MessageError> analysis_body(const Frame& frame) {
+    BodyReader reader{frame.body};
+    msg::Analysis analysis;
+    bool short_body = false;
+    const auto u64 = [&](std::uint64_t& field) {
+        const std::expected<std::uint64_t, MessageError> value = reader.integer64();
+        short_body = short_body || !value;
+        field = value.value_or(0);
+    };
+    const auto u32 = [&](std::uint32_t& field, std::size_t size) {
+        const std::expected<std::uint32_t, MessageError> value = reader.integer(size);
+        short_body = short_body || !value;
+        field = value.value_or(0);
+    };
+    const auto f64 = [&](double& field) {
+        std::uint64_t bits = 0;
+        u64(bits);
+        field = std::bit_cast<double>(bits);
+    };
+    std::uint32_t has_grid = 0;
+    std::uint32_t has_integrated = 0;
+    std::uint32_t has_true_peak = 0;
+    u64(analysis.hash_low);
+    u64(analysis.hash_high);
+    u32(analysis.hash_version, 4);
+    u32(analysis.beats_version, 4);
+    u32(analysis.loudness_version, 4);
+    u32(analysis.waveform_version, 4);
+    u32(analysis.sample_rate, 4);
+    u64(analysis.frames);
+    u32(has_grid, 1);
+    f64(analysis.bpm);
+    f64(analysis.first_beat);
+    u64(analysis.beats);
+    u32(has_integrated, 1);
+    f64(analysis.integrated);
+    f64(analysis.range);
+    u32(has_true_peak, 1);
+    f64(analysis.true_peak);
+    u32(analysis.frames_per_point, 4);
+    u64(analysis.points);
+    if (short_body) {
+        return std::unexpected{MessageError::ShortBody};
+    }
+    if (!reader.done()) {
+        return std::unexpected{MessageError::LongBody};
+    }
+    if (has_grid > 1 || has_integrated > 1 || has_true_peak > 1) {
+        return std::unexpected{MessageError::BadField};
+    }
+    analysis.has_grid = has_grid == 1;
+    analysis.has_integrated = has_integrated == 1;
+    analysis.has_true_peak = has_true_peak == 1;
+    if (!valid_analysis(analysis)) {
+        return std::unexpected{MessageError::BadField};
+    }
+    return Message{.request_id = frame.request_id, .body = Body{.analysis = analysis}};
+}
+
 /// The type of `message`'s body, or nothing if it has none (a variant left
 /// valueless by an exception).
 static_assert(std::is_same_v<std::variant_alternative_t<0, decltype(Message::body)>, msg::Ping>);
@@ -687,8 +794,12 @@ static_assert(
     std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileRead) - 1,
                                               decltype(Message::body)>,
                    msg::FileRead>);
+static_assert(std::is_same_v<
+              std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileAnalyzed) - 1,
+                                         decltype(Message::body)>,
+              msg::FileAnalyzed>);
 static_assert(std::variant_size_v<decltype(Message::body)> ==
-              static_cast<std::size_t>(MessageType::FileRead));
+              static_cast<std::size_t>(MessageType::FileAnalyzed));
 
 std::optional<MessageType> type_of(const Message& message) noexcept {
     // The variant's alternatives are in the order of the types, which start
@@ -826,6 +937,44 @@ bool append_fields(std::vector<std::byte>& body, const msg::UnloadDeck& unload) 
     return true;
 }
 
+/// An analysis's fields (specs/analysis-job/spec.md requirement 15).
+bool append_analysis(std::vector<std::byte>& body, const msg::Analysis& analysis) {
+    if (!valid_analysis(analysis)) {
+        return false;
+    }
+    const auto f64 = [&](double value) {
+        append_integer64(body, std::bit_cast<std::uint64_t>(value));
+    };
+    append_integer64(body, analysis.hash_low);
+    append_integer64(body, analysis.hash_high);
+    append_integer(body, analysis.hash_version, 4);
+    append_integer(body, analysis.beats_version, 4);
+    append_integer(body, analysis.loudness_version, 4);
+    append_integer(body, analysis.waveform_version, 4);
+    append_integer(body, analysis.sample_rate, 4);
+    append_integer64(body, analysis.frames);
+    append_integer(body, analysis.has_grid ? 1U : 0U, 1);
+    f64(analysis.bpm);
+    f64(analysis.first_beat);
+    append_integer64(body, analysis.beats);
+    append_integer(body, analysis.has_integrated ? 1U : 0U, 1);
+    f64(analysis.integrated);
+    f64(analysis.range);
+    append_integer(body, analysis.has_true_peak ? 1U : 0U, 1);
+    f64(analysis.true_peak);
+    append_integer(body, analysis.frames_per_point, 4);
+    append_integer64(body, analysis.points);
+    return true;
+}
+
+bool append_fields(std::vector<std::byte>& body, const msg::Analyzed& analyzed) {
+    return append_analysis(body, analyzed.analysis);
+}
+
+bool append_fields(std::vector<std::byte>& body, const msg::FileAnalyzed& analyzed) {
+    return append_analysis(body, analyzed.analysis);
+}
+
 bool append_fields(std::vector<std::byte>& body, const msg::DecodeEnded& ended) {
     if (!valid_decode_ended(ended)) {
         return false;
@@ -954,6 +1103,14 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
         return empty_body<msg::ReadFile>(frame);
     case MessageType::FileRead:
         return file_read_body(frame);
+    case MessageType::AnalyzeFile:
+        return empty_body<msg::AnalyzeFile>(frame);
+    case MessageType::Analyze:
+        return empty_body<msg::Analyze>(frame);
+    case MessageType::Analyzed:
+        return analysis_body<msg::Analyzed>(frame);
+    case MessageType::FileAnalyzed:
+        return analysis_body<msg::FileAnalyzed>(frame);
     }
     return std::unexpected{MessageError::UnknownType};
 }

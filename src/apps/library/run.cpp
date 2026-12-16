@@ -218,6 +218,15 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
         }
         return read_files(dir, *read, out, err);
     }
+    if (const auto* analyze = std::get_if<AnalyzeFiles>(&invocation.request); analyze != nullptr) {
+        // Neither the library folder nor the database is opened.
+        const std::filesystem::path dir =
+            invocation.runtime_dir.value_or(ipc::default_runtime_directory_path());
+        if (const std::optional<std::string> problem = check_absolute(dir); problem) {
+            return fail(err, *problem);
+        }
+        return analyze_files(dir, *analyze, out, err);
+    }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {
         return fail(err, folder.error());

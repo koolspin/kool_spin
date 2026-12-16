@@ -68,6 +68,23 @@ std::expected<Request, std::string> read_command(std::span<const std::string_vie
     return ReadFiles{.files = {files.begin(), files.end()}};
 }
 
+/// `analyze-file`, with `files`, the words after it (specs/analysis-job/spec.md
+/// requirement 27).
+std::expected<Request, std::string> analyze_command(std::span<const std::string_view> files,
+                                                    bool long_format, bool beats, bool waveform) {
+    if (long_format) {
+        return fail("--long goes only with folder list");
+    }
+    if (files.empty()) {
+        return fail("analyze-file needs a file");
+    }
+    if (std::ranges::any_of(files, &std::string_view::empty)) {
+        return fail("analyze-file needs paths that aren't empty");
+    }
+    return AnalyzeFiles{
+        .files = {files.begin(), files.end()}, .beats = beats, .waveform = waveform};
+}
+
 /// `scan`, with `folders`, the words after it (specs/scanner/spec.md
 /// requirement 25): each resolved as `folder remove`'s path is.
 std::expected<Request, std::string> scan_command(std::span<const std::string_view> folders,
@@ -122,10 +139,13 @@ std::expected<Request, std::string> search_command(std::span<const std::string_v
 /// The request named by `words`, the arguments that aren't options.
 std::expected<Request, std::string> parse_command(std::span<const std::string_view> words,
                                                   bool long_format, bool full,
-                                                  std::optional<std::size_t> limit,
-                                                  const std::filesystem::path& cwd) {
+                                                  std::optional<std::size_t> limit, bool beats,
+                                                  bool waveform, const std::filesystem::path& cwd) {
     if (words.empty()) {
         return fail("no command");
+    }
+    if (words.front() != "analyze-file" && (beats || waveform)) {
+        return fail("--beats and --waveform go only with analyze-file");
     }
     if (words.front() == "search") {
         return search_command(words.subspan(1), long_format, full, limit);
@@ -141,6 +161,9 @@ std::expected<Request, std::string> parse_command(std::span<const std::string_vi
     }
     if (words.front() == "read") {
         return read_command(words.subspan(1), long_format);
+    }
+    if (words.front() == "analyze-file") {
+        return analyze_command(words.subspan(1), long_format, beats, waveform);
     }
     if (words.front() != "folder") {
         return fail(std::format("unknown command '{}'", one_line(words.front())));
@@ -184,6 +207,8 @@ struct Split {
     bool long_format = false;
     bool full = false;
     std::optional<std::size_t> limit;
+    bool beats = false;
+    bool waveform = false;
     std::vector<std::string_view> words;
 };
 
@@ -242,7 +267,7 @@ std::expected<void, std::string> take_flag(std::string_view option, bool& flag) 
 std::expected<Split, std::string> split(std::span<const std::string_view> args,
                                         const std::filesystem::path& cwd) {
     Split out;
-    auto& [library_dir, runtime_dir, help, long_format, full, limit, words] = out;
+    auto& [library_dir, runtime_dir, help, long_format, full, limit, beats, waveform, words] = out;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         std::expected<void, std::string> taken;
@@ -254,6 +279,10 @@ std::expected<Split, std::string> split(std::span<const std::string_view> args,
             taken = take_flag(arg, long_format);
         } else if (arg == "--full") {
             taken = take_flag(arg, full);
+        } else if (arg == "--beats") {
+            taken = take_flag(arg, beats);
+        } else if (arg == "--waveform") {
+            taken = take_flag(arg, waveform);
         } else if (arg == "--help") {
             taken = take_flag(arg, help);
         } else if (arg.starts_with("-")) {
@@ -283,17 +312,19 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
         return Invocation{
             .library_dir = std::nullopt, .runtime_dir = std::nullopt, .request = Help{}};
     }
-    auto request = parse_command(line->words, line->long_format, line->full, line->limit, cwd);
+    auto request = parse_command(line->words, line->long_format, line->full, line->limit,
+                                 line->beats, line->waveform, cwd);
     if (!request) {
         return std::unexpected{std::move(request.error())};
     }
-    const bool reads = std::holds_alternative<ReadFiles>(*request);
+    const bool reads = std::holds_alternative<ReadFiles>(*request) ||
+                       std::holds_alternative<AnalyzeFiles>(*request);
     const bool scans = std::holds_alternative<ScanFolders>(*request);
     if (reads && line->library_dir) {
-        return fail("--library-dir doesn't go with read");
+        return fail("--library-dir doesn't go with read or analyze-file");
     }
     if (!reads && !scans && line->runtime_dir) {
-        return fail("--runtime-dir goes only with read and scan");
+        return fail("--runtime-dir goes only with read, analyze-file, and scan");
     }
     return Invocation{.library_dir = std::move(line->library_dir),
                       .runtime_dir = std::move(line->runtime_dir),
@@ -305,6 +336,8 @@ std::string usage() {
            "       ks-library [--library-dir <path>] folder remove <path>\n"
            "       ks-library [--library-dir <path>] folder list [--long]\n"
            "       ks-library [--runtime-dir <path>] read <file>...\n"
+           "       ks-library [--runtime-dir <path>] analyze-file [--beats] [--waveform]\n"
+           "                  <file>...\n"
            "       ks-library [--library-dir <path>] [--runtime-dir <path>] scan [--full]\n"
            "                  [<folder>...]\n"
            "       ks-library [--library-dir <path>] search [--limit <n>] [<word>...]\n"
@@ -320,6 +353,12 @@ std::string usage() {
            "  read <file>...         have kool_spin, which must be running, read each\n"
            "                         file, and print its tags, its audio's format, and\n"
            "                         its audio's hash; the library isn't touched\n"
+           "  analyze-file [--beats] [--waveform] <file>...\n"
+           "                         have kool_spin, which must be running, analyze\n"
+           "                         each file, and print its audio's hash, its beat\n"
+           "                         grid, its loudness, and its waveform's size;\n"
+           "                         --beats adds every beat, and --waveform every\n"
+           "                         waveform point; the library isn't touched\n"
            "  scan [--full] [<folder>...]\n"
            "                         bring the library up to date with the music\n"
            "                         folders named (default: every one); files that\n"

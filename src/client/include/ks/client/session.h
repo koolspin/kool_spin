@@ -20,6 +20,7 @@
 
 #include <ks/client/command.h>
 #include <ks/client/snapshot.h>
+#include <ks/ipc/fd.h>
 #include <ks/ipc/messages.h>
 #include <ks/ipc/state.h>
 
@@ -115,6 +116,24 @@ struct ReadAnswer {
     /// can't be read, Unavailable if nothing is known about it yet, and
     /// NotSupported if kool_spin is stopping (requirement 3).
     std::expected<ipc::msg::FileRead, ipc::msg::Error> result;
+};
+
+/// What a successful start_analysis() gets: the analysis's summary, and the
+/// analysis segment, which read_analysis() (<ks/client/analysis.h>) reads.
+struct AnalyzedFile {
+    ipc::msg::Analysis analysis;
+    ipc::Fd segment;
+};
+
+/// The answer to a start_analysis() (specs/analysis-job/spec.md requirement
+/// 26).
+struct AnalysisAnswer {
+    /// What start_analysis() returned.
+    std::uint32_t request_id = 0;
+    /// What the worker found, or the supervisor's Error, as for a read:
+    /// Refused if the file can't be analyzed, Unavailable if nothing is known
+    /// about it yet, and NotSupported if kool_spin is stopping.
+    std::expected<AnalyzedFile, ipc::msg::Error> result;
 };
 
 /// The longest name Session::connect() takes, in bytes (the same as Hello's).
@@ -220,6 +239,21 @@ public:
     /// InvalidArgument error if none is owed. Once the connection is lost,
     /// returns the answers already received, and then the error.
     [[nodiscard]] Result<ReadAnswer> next_read(Milliseconds timeout = Milliseconds{5'000});
+
+    /// Sends AnalyzeFile with a duplicate of `file`, as start_read() sends
+    /// ReadFile, and returns its request ID without waiting for the answer,
+    /// which next_analysis() returns (specs/analysis-job/spec.md requirement
+    /// 26). Reads and analyses count together towards
+    /// ipc::kMaxClientLibraryJobs.
+    [[nodiscard]] Result<std::uint32_t> start_analysis(int file);
+
+    /// The next answer to any start_analysis(), as next_read() returns reads':
+    /// in the order they arrive, with those that arrived during another call
+    /// first. Answers to reads that arrive meanwhile are kept for
+    /// next_read(), and answers to analyses that arrive during next_read() are
+    /// kept for this. A Timeout error if none comes within `timeout`, and an
+    /// InvalidArgument error if none is owed.
+    [[nodiscard]] Result<AnalysisAnswer> next_analysis(Milliseconds timeout = Milliseconds{5'000});
 
     /// False once a call has found the connection lost, or the session is
     /// over. Doesn't read the socket: it says what the last call found.

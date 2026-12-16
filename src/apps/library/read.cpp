@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "read.h"
 
+#include <ks/analysis/grid.h>
+#include <ks/analysis/results.h>
+#include <ks/client/analysis.h>
 #include <ks/client/session.h>
+#include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/fd.h>
 #include <ks/ipc/messages.h>
 #include <ks/library_app/run.h>
@@ -15,6 +19,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -66,14 +71,54 @@ std::expected<ipc::Fd, std::string> open_file(const std::string& name) {
     return file;
 }
 
+/// Reading files: start_read() and next_read(), and what `read` prints.
+struct ReadJobs {
+    static client::Result<std::uint32_t> start(client::Session& session, int file) {
+        return session.start_read(file);
+    }
+    static client::Result<client::ReadAnswer> next(client::Session& session,
+                                                   client::Milliseconds timeout) {
+        return session.next_read(timeout);
+    }
+    [[nodiscard]] static Outcome outcome(const std::string& name, const ipc::msg::FileRead& read) {
+        return describe(name, read);
+    }
+};
+
+/// Analyzing files: start_analysis() and next_analysis(), and what
+/// `analyze-file` prints (specs/analysis-job/spec.md requirements 27 and 28).
+struct AnalysisJobs {
+    bool beats = false;
+    bool waveform = false;
+
+    static client::Result<std::uint32_t> start(client::Session& session, int file) {
+        return session.start_analysis(file);
+    }
+    static client::Result<client::AnalysisAnswer> next(client::Session& session,
+                                                       client::Milliseconds timeout) {
+        return session.next_analysis(timeout);
+    }
+    [[nodiscard]] Outcome outcome(const std::string& name,
+                                  const client::AnalyzedFile& analyzed) const {
+        const std::expected<analysis::Analysis, std::string> found =
+            client::read_analysis(analyzed.segment.get(), analyzed.analysis);
+        if (!found) {
+            return std::unexpected{"invalid analysis: " + found.error()};
+        }
+        return describe_analysis(name, analyzed.analysis, *found, beats, waveform);
+    }
+};
+
 /// One run: asks for the files in order, at most ipc::kMaxClientLibraryJobs at
-/// once, and prints their outcomes in the same order.
+/// once, and prints their outcomes in the same order. `Jobs` says how to ask,
+/// and what to print.
+template <typename Jobs>
 class Reader {
 public:
-    Reader(client::Session session, const std::vector<std::string>& files, std::ostream& out,
-           std::ostream& err)
-        : session_{std::move(session)}, files_{files}, outcomes_(files.size()), out_{&out},
-          err_{&err} {}
+    Reader(client::Session session, const std::vector<std::string>& files, Jobs jobs,
+           std::ostream& out, std::ostream& err)
+        : session_{std::move(session)}, files_{files}, jobs_{jobs}, outcomes_(files.size()),
+          out_{&out}, err_{&err} {}
 
     int run() {
         while (printed_ < files_.size()) {
@@ -110,7 +155,7 @@ private:
                 outcomes_[index] = std::unexpected{file.error()};
                 continue;
             }
-            const client::Result<std::uint32_t> id = session_.start_read(file->get());
+            const client::Result<std::uint32_t> id = Jobs::start(session_, file->get());
             if (id) {
                 waiting_.emplace(*id, index);
             } else if (session_.connected()) {
@@ -122,7 +167,7 @@ private:
     /// Waits for the next answer. Returns why there won't be one, if
     /// kool_spin has gone or doesn't answer.
     std::optional<std::string> take_answer() {
-        client::Result<client::ReadAnswer> answer = session_.next_read(kQuietTime);
+        auto answer = Jobs::next(session_, kQuietTime);
         if (answer) {
             answering_.heard(Answering::Clock::now());
             const auto found = waiting_.find(answer->request_id);
@@ -130,7 +175,7 @@ private:
                 const std::size_t index = found->second;
                 waiting_.erase(found);
                 outcomes_[index] =
-                    answer->result ? Outcome{describe(files_[index], *answer->result)}
+                    answer->result ? jobs_.outcome(files_[index], *answer->result)
                                    : Outcome{std::unexpect, std::move(answer->result.error().text)};
             }
             return std::nullopt;
@@ -173,6 +218,7 @@ private:
     client::Session session_;
     Answering answering_{Answering::Clock::now()};
     std::span<const std::string> files_;
+    Jobs jobs_;
     /// Each file's outcome, from when it's known until it's printed.
     std::vector<std::optional<Outcome>> outcomes_;
     /// The files asked for and not yet answered, by request ID.
@@ -216,7 +262,83 @@ int read_files(const std::filesystem::path& runtime_dir, const ReadFiles& reques
             << '\n';
         return kExitFailed;
     }
-    return Reader{std::move(*session), request.files, out, err}.run();
+    return Reader<ReadJobs>{std::move(*session), request.files, ReadJobs{}, out, err}.run();
+}
+
+namespace {
+
+/// `ms` milliseconds as minutes, seconds, and milliseconds, as 5:00.000.
+std::string duration(std::uint64_t ms) {
+    return std::format("{}:{:02}.{:03}", ms / 60'000, ms / 1'000 % 60, ms % 1'000);
+}
+
+} // namespace
+
+std::string describe_analysis(const std::string& name, const ipc::msg::Analysis& summary,
+                              const analysis::Analysis& found, bool beats, bool waveform) {
+    // decode() checked the ranges: the rate isn't 0, and the frames times
+    // 1,000 fit.
+    const std::uint32_t rate = std::max(summary.sample_rate, 1U);
+    std::string text =
+        std::format("{}\n  hash: {:016x}{:016x}\n  audio: {} Hz, {} frames ({})\n", one_line(name),
+                    summary.hash_high, summary.hash_low, summary.sample_rate, summary.frames,
+                    duration(((summary.frames * 1'000) + (rate / 2)) / rate));
+    if (found.grid) {
+        const analysis::Grid folded = analysis::fold(*found.grid, analysis::kDefaultBpmRange);
+        const auto frame = static_cast<std::uint64_t>(std::llround(folded.first_beat));
+        const auto ms =
+            static_cast<std::uint64_t>(std::llround(folded.first_beat * 1'000.0 / rate));
+        text += std::format("  grid: {:.2f} BPM, first beat at frame {} ({})", folded.bpm, frame,
+                            duration(ms));
+        if (folded.bpm != found.grid->bpm) {
+            text += std::format("; as found {:.2f} BPM", found.grid->bpm);
+        }
+        text += "\n";
+    } else {
+        text += "  grid: none\n";
+    }
+    text += std::format("  beats: {}\n  loudness: ", found.beats.size());
+    std::string loudness;
+    if (found.loudness.integrated) {
+        loudness = std::format("{:.1f} LUFS, range {:.1f} LU", *found.loudness.integrated,
+                               found.loudness.range);
+    }
+    if (found.loudness.true_peak) {
+        loudness += std::format("{}true peak {:.1f} dBTP", loudness.empty() ? "" : ", ",
+                                *found.loudness.true_peak);
+    }
+    text += loudness.empty() ? std::string{"none"} : loudness;
+    text += std::format("\n  waveform: {} points of {} frames\n", found.waveform.points.size(),
+                        found.waveform.frames_per_point);
+    if (beats) {
+        std::size_t n = 1;
+        for (const std::uint64_t beat : found.beats) {
+            text += std::format("  beat {}: {}\n", n++, beat);
+        }
+    }
+    if (waveform) {
+        std::size_t n = 1;
+        for (const ipc::WaveformPoint& point : found.waveform.points) {
+            text += std::format("  point {}: {} {} {}\n", n++, point.low, point.mid, point.high);
+        }
+    }
+    return text;
+}
+
+int analyze_files(const std::filesystem::path& runtime_dir, const AnalyzeFiles& request,
+                  std::ostream& out, std::ostream& err) {
+    client::Result<client::Session> session = client::Session::connect("ks-library", runtime_dir);
+    if (!session) {
+        err << "ks-library: "
+            << one_line(std::format("can't reach kool_spin in {}: {}", runtime_dir.string(),
+                                    session.error().text))
+            << '\n';
+        return kExitFailed;
+    }
+    return Reader<AnalysisJobs>{std::move(*session), request.files,
+                                AnalysisJobs{.beats = request.beats, .waveform = request.waveform},
+                                out, err}
+        .run();
 }
 
 } // namespace ks::library_app

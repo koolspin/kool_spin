@@ -24,6 +24,7 @@ target_sources(ks_ipc PUBLIC
     FILE_SET HEADERS
     BASE_DIRS include
     FILES
+        include/ks/ipc/analysis_segment.h
         include/ks/ipc/child_process.h
         include/ks/ipc/command.h
         include/ks/ipc/connection.h

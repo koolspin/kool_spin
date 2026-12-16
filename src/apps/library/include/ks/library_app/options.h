@@ -3,7 +3,8 @@
 
 /// @file
 /// ks-library's command line (specs/library-core/spec.md requirements 23,
-/// 24, and 26; specs/library-jobs/spec.md requirement 17), parsed without
+/// 24, and 26; specs/library-jobs/spec.md requirement 17;
+/// specs/analysis-job/spec.md requirement 27), parsed without
 /// touching the file system or the environment, so it can be fuzzed.
 
 #include <ks/library/search.h>
@@ -48,6 +49,17 @@ struct ReadFiles {
     std::vector<std::string> files;
 };
 
+/// `analyze-file [--beats] [--waveform] <file>...`
+/// (specs/analysis-job/spec.md requirement 27).
+struct AnalyzeFiles {
+    /// As for ReadFiles: as given, at least one, none of them empty.
+    std::vector<std::string> files;
+    /// `--beats`: print every beat.
+    bool beats = false;
+    /// `--waveform`: print every waveform point.
+    bool waveform = false;
+};
+
 /// `scan [--full] [<folder>...]` (specs/scanner/spec.md requirement 25).
 struct ScanFolders {
     bool full = false;
@@ -68,8 +80,8 @@ struct SearchFiles {
 /// `--help`.
 struct Help {};
 
-using Request =
-    std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders, SearchFiles, Help>;
+using Request = std::variant<FolderAdd, FolderRemove, FolderList, ReadFiles, ScanFolders,
+                             SearchFiles, AnalyzeFiles, Help>;
 
 /// A parsed command line.
 struct Invocation {
@@ -77,7 +89,7 @@ struct Invocation {
     /// nothing for the default folder.
     std::optional<std::filesystem::path> library_dir;
     /// `--runtime-dir`'s value, made absolute against the working directory:
-    /// only with ReadFiles and ScanFolders. Nothing for the default
+    /// only with ReadFiles, AnalyzeFiles, and ScanFolders. Nothing for the default
     /// directory.
     std::optional<std::filesystem::path> runtime_dir = std::nullopt;
     Request request;

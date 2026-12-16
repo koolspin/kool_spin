@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <ks/supervisor/run.h>
 
+#include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/command.h>
 #include <ks/ipc/connection.h>
 #include <ks/ipc/fd.h>
@@ -502,10 +503,10 @@ constexpr std::string_view kInhibitorName = "systemd-inhibit";
 constexpr std::uint32_t kProbeRequest = 1;
 constexpr std::uint32_t kDecodeRequest = 2;
 
-/// And those of a library worker's Ping and ReadFile
+/// And those of a library worker's Ping, and its ReadFile or Analyze
 /// (specs/library-jobs/spec.md requirement 8).
 constexpr std::uint32_t kLibraryPingRequest = 1;
-constexpr std::uint32_t kReadRequest = 2;
+constexpr std::uint32_t kJobRequest = 2;
 
 /// What a worker's line says once its log ring can't be read.
 constexpr std::string_view kCorruptWorkerLog =
@@ -577,13 +578,23 @@ struct Load : WorkerProcess {
     }
 };
 
-/// One ReadFile from a client, from when it's queued until its worker has been
-/// reaped (specs/library-jobs/spec.md).
+/// One ReadFile or AnalyzeFile from a client, from when it's queued until its
+/// worker has been reaped (specs/library-jobs/spec.md,
+/// specs/analysis-job/spec.md).
 struct LibraryJob : WorkerProcess {
+    /// An analysis, not a read.
+    bool analysis = false;
+    /// An analysis's segment, from when its worker is started until the job
+    /// is over.
+    ipc::Fd segment;
+    /// An analysis's valid Analyzed, kept until its worker has been reaped,
+    /// so that nothing writes the segment while the client reads it
+    /// (specs/analysis-job/spec.md requirement 13).
+    std::optional<ipc::msg::Analysis> analyzed;
     /// Its number, from 1, for reports.
     std::uint64_t number = 0;
     /// The client that asked (Client::id), its name for reports, and its
-    /// ReadFile's request ID.
+    /// request's ID.
     std::uint64_t client = 0;
     std::string client_name;
     std::uint32_t client_request = 0;
@@ -981,13 +992,18 @@ private:
 
     // ---- Library jobs (specs/library-jobs/spec.md) ----
 
-    [[nodiscard]] Clock::duration library_job_timeout() const {
-        return options_->library_job_timeout_ms
-                   ? Clock::duration{std::chrono::milliseconds{*options_->library_job_timeout_ms}}
-                   : Clock::duration{kLibraryJobTimeout};
+    /// How long `job` may run (specs/library-jobs/spec.md requirement 9;
+    /// specs/analysis-job/spec.md requirement 24).
+    [[nodiscard]] Clock::duration library_job_timeout(const LibraryJob& job) const {
+        if (options_->library_job_timeout_ms) {
+            return Clock::duration{std::chrono::milliseconds{*options_->library_job_timeout_ms}};
+        }
+        return job.analysis ? Clock::duration{kAnalysisJobTimeout}
+                            : Clock::duration{kLibraryJobTimeout};
     }
-    /// Handles a client's ReadFile (requirement 1).
-    void read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds);
+    /// Handles a client's ReadFile, or AnalyzeFile if `analysis`
+    /// (requirement 1; specs/analysis-job/spec.md requirement 22).
+    void read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds, bool analysis);
     /// Once a step: times the running jobs, starts queued ones, and reports
     /// once none is left (requirements 6, 9, and 13).
     void run_library_jobs();
@@ -1241,6 +1257,7 @@ private:
         JobLogLimit log_limit;
         /// The answers since the last summary line.
         std::uint64_t read = 0;
+        std::uint64_t analyzed = 0;
         std::uint64_t refused = 0;
         std::uint64_t unavailable = 0;
     };
@@ -2632,7 +2649,9 @@ void Supervisor::handle_client_message(Client& client, const ipc::Message& messa
     } else if (const auto* const unload = std::get_if<ipc::msg::UnloadDeck>(&message.body)) {
         unload_deck(client, id, *unload);
     } else if (std::holds_alternative<ipc::msg::ReadFile>(message.body)) {
-        read_file(client, id, fds);
+        read_file(client, id, fds, false);
+    } else if (std::holds_alternative<ipc::msg::AnalyzeFile>(message.body)) {
+        read_file(client, id, fds, true);
     } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
         warning(std::format("client '{}' reported an error: {}", client.name, error->text));
     } else {
@@ -4242,7 +4261,8 @@ std::size_t Supervisor::running_library_workers() const {
 
 // ---- Library jobs (specs/library-jobs/spec.md) ---------------------------------------
 
-void Supervisor::read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds) {
+void Supervisor::read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd>& fds,
+                           bool analysis) {
     const auto refuse = [&](ipc::ErrorCode code, std::string why) {
         send_to_client(client, error_message(id, code, std::move(why)));
     };
@@ -4271,6 +4291,7 @@ void Supervisor::read_file(Client& client, std::uint32_t id, std::vector<ipc::Fd
     job->client = client.id;
     job->client_name = client.name;
     job->client_request = id;
+    job->analysis = analysis;
     job->file = std::move(fds.front());
     library_.queue.push_back(std::move(job));
 }
@@ -4300,10 +4321,10 @@ void Supervisor::time_library_jobs() {
         job->ran += passed;
         // A worker that has answered, or whose client has gone, and doesn't
         // exit holds its place in the pool no longer than any other.
-        if (job->worker_pid > 0 && !job->killed && job->ran >= library_job_timeout()) {
-            kill_library_job(
-                *job, std::format("ks-worker didn't finish within {} s",
-                                  std::chrono::duration<double>(library_job_timeout()).count()));
+        const Clock::duration timeout = library_job_timeout(*job);
+        if (job->worker_pid > 0 && !job->killed && job->ran >= timeout) {
+            kill_library_job(*job, std::format("ks-worker didn't finish within {} s",
+                                               std::chrono::duration<double>(timeout).count()));
         }
     }
 }
@@ -4322,6 +4343,18 @@ std::size_t Supervisor::library_limit() const {
 
 bool Supervisor::start_library_job(LibraryJob& job) {
     job.path = path_of(job.file.get());
+    if (job.analysis) {
+        // Its own segment, for the beats and the waveform
+        // (specs/analysis-job/spec.md requirement 13).
+        std::expected<ipc::Fd, std::error_code> segment = factory_->create(
+            ipc::SegmentKind::Analysis, ipc::kAnalysisLayoutVersion, ipc::kAnalysisSegmentSize);
+        if (!segment) {
+            fail_library_job(job, ipc::ErrorCode::Unavailable,
+                             "can't create the analysis segment: " + segment.error().message());
+            return false;
+        }
+        job.segment = std::move(*segment);
+    }
     open_worker_log();
     if (const std::expected<void, std::string> started = start_worker(job, true); !started) {
         fail_library_job(job, ipc::ErrorCode::Unavailable,
@@ -4332,9 +4365,15 @@ bool Supervisor::start_library_job(LibraryJob& job) {
     // (library_worker_ended()).
     send_to_library_worker(
         job, ipc::Message{.request_id = kLibraryPingRequest, .body = ipc::msg::Ping{}});
-    const std::array<int, 1> fds{job.file.get()};
-    send_to_library_worker(
-        job, ipc::Message{.request_id = kReadRequest, .body = ipc::msg::ReadFile{}}, fds);
+    if (job.analysis) {
+        const std::array<int, 2> fds{job.file.get(), job.segment.get()};
+        send_to_library_worker(
+            job, ipc::Message{.request_id = kJobRequest, .body = ipc::msg::Analyze{}}, fds);
+    } else {
+        const std::array<int, 1> fds{job.file.get()};
+        send_to_library_worker(
+            job, ipc::Message{.request_id = kJobRequest, .body = ipc::msg::ReadFile{}}, fds);
+    }
     // The worker, or its connection's queue, has a copy of its own now.
     job.file.reset();
     return true;
@@ -4398,12 +4437,21 @@ void Supervisor::handle_library_message(LibraryJob& job, const ipc::Message& mes
     } else if (std::holds_alternative<ipc::msg::Ping>(message.body)) {
         send_to_library_worker(job, ipc::Message{.request_id = id, .body = ipc::msg::Pong{}});
     } else if (const auto* const read = std::get_if<ipc::msg::FileRead>(&message.body);
-               read != nullptr && id == kReadRequest) {
+               read != nullptr && id == kJobRequest && !job.analysis) {
         answer_library_job(job, *read);
+    } else if (const auto* const analyzed = std::get_if<ipc::msg::Analyzed>(&message.body);
+               analyzed != nullptr && id == kJobRequest && job.analysis) {
+        // Passed on once the worker has been reaped (library_worker_ended()).
+        // The connection stays open meanwhile: closing it would tell the
+        // worker that no one wants its answer.
+        if (!job.analyzed) {
+            job.analyzed = analyzed->analysis;
+        }
     } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
         // The worker's own refusal is the client's to report.
-        if (id == kReadRequest && (error->code == ipc::ErrorCode::Refused ||
-                                   error->code == ipc::ErrorCode::Unavailable)) {
+        if (id == kJobRequest && !job.analyzed &&
+            (error->code == ipc::ErrorCode::Refused ||
+             error->code == ipc::ErrorCode::Unavailable)) {
             answer_library_job(job, *error);
         } else {
             kill_library_job(job, "ks-worker sent an unexpected error: " + error->text);
@@ -4449,20 +4497,29 @@ void Supervisor::library_worker_ended(LibraryJob& job, int status) {
     if (job.answered) {
         return;
     }
+    if (job.analyzed) {
+        // Nothing can write the segment now (specs/analysis-job/spec.md
+        // requirement 13).
+        answer_library_job(job, ipc::msg::FileAnalyzed{.analysis = *job.analyzed});
+        return;
+    }
     const std::string how = how_it_ended(status);
+    const std::string_view work = job.analysis ? "analyzed" : "read";
     // Without an answer, it exits with status 0 only when it's told to stop, as
     // when the user logs out, or loses its connection.
     const bool told_to_stop = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     if (told_to_stop) {
         fail_library_job(job, ipc::ErrorCode::Unavailable,
-                         "ks-worker was stopped before it had read the file");
+                         std::format("ks-worker was stopped before it had {} the file", work));
     } else if (job.ponged) {
         fail_library_job(job, ipc::ErrorCode::Refused,
-                         std::format("ks-worker {} while it read the file", how));
+                         std::format("ks-worker {} while it {} the file", how,
+                                     job.analysis ? "analyzed" : "read"));
     } else {
         // It never got as far as the file, which may be fine.
         fail_library_job(job, ipc::ErrorCode::Unavailable,
-                         std::format("ks-worker {} before it read the file", how));
+                         std::format("ks-worker {} before it {} the file", how,
+                                     job.analysis ? "analyzed" : "read"));
     }
 }
 
@@ -4473,16 +4530,26 @@ void Supervisor::answer_library_job(LibraryJob& job, Body body) {
         return;
     }
     job.answered = true;
+    // The segment goes to the client with a FileAnalyzed, and nowhere with
+    // anything else.
+    const ipc::Fd segment = std::move(job.segment);
     if constexpr (std::is_same_v<Body, ipc::msg::FileRead>) {
         ++library_.read;
+    } else if constexpr (std::is_same_v<Body, ipc::msg::FileAnalyzed>) {
+        ++library_.analyzed;
     } else if (body.code == ipc::ErrorCode::Refused) {
         ++library_.refused;
     } else if (body.code == ipc::ErrorCode::Unavailable) {
         ++library_.unavailable;
     }
     if (Client* const client = find_client(job.client)) {
-        send_to_client(*client,
-                       ipc::Message{.request_id = job.client_request, .body = std::move(body)});
+        const ipc::Message message{.request_id = job.client_request, .body = std::move(body)};
+        if constexpr (std::is_same_v<Body, ipc::msg::FileAnalyzed>) {
+            const std::array<int, 1> fds{segment.get()};
+            send_to_client(*client, message, fds);
+        } else {
+            send_to_client(*client, message);
+        }
     }
 }
 
@@ -4540,13 +4607,18 @@ std::size_t Supervisor::unanswered_library_jobs(std::optional<std::uint64_t> cli
 }
 
 void Supervisor::summarize_library_jobs() {
-    if (library_.read + library_.refused + library_.unavailable == 0 ||
+    if (library_.read + library_.analyzed + library_.refused + library_.unavailable == 0 ||
         unanswered_library_jobs() > 0) {
         return;
     }
-    info(std::format("library jobs: {} read, {} refused, {} unavailable", library_.read,
-                     library_.refused, library_.unavailable));
+    // Analyses are counted only when there were some
+    // (specs/analysis-job/spec.md requirement 25).
+    info(std::format("library jobs: {} read, {} refused, {} unavailable{}", library_.read,
+                     library_.refused, library_.unavailable,
+                     library_.analyzed > 0 ? std::format(", {} analyzed", library_.analyzed)
+                                           : std::string{}));
     library_.read = 0;
+    library_.analyzed = 0;
     library_.refused = 0;
     library_.unavailable = 0;
 }

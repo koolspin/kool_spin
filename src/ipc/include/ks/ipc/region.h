@@ -23,6 +23,7 @@ enum class SegmentKind : std::uint8_t {
     Track = 3,
     Log = 4,
     Recording = 5,
+    Analysis = 6, ///< An analysis job's beats and waveform (specs/analysis-job/spec.md).
 };
 
 /// "KOOLSPIN" in memory, on little-endian machines.

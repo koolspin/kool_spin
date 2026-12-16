@@ -15,10 +15,20 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
 namespace ks::decode {
+
+/// An XXH3-128 hash, as xxHash's XXH128_hash_t gives its halves: a file's
+/// audio hash (<ks/decode/identity.h>).
+struct AudioHash {
+    std::uint64_t low = 0;
+    std::uint64_t high = 0;
+
+    friend bool operator==(const AudioHash&, const AudioHash&) = default;
+};
 
 namespace detail {
 struct DecoderState;
@@ -105,6 +115,15 @@ public:
     /// decoder, or says why it won't.
     [[nodiscard]] static std::expected<Decoder, Refusal> open(std::unique_ptr<Source> source);
 
+    /// Opens as open() does, but reads the file as read_identity() does: as
+    /// if it ended before its ID3v1 and APEv2 tags, with every other stream
+    /// discarded. It hashes each packet of the stream as it reads it, as
+    /// read_identity() hashes them, so that one pass gives both the samples
+    /// and the audio hash (specs/analysis-job/spec.md requirement 18). The
+    /// decoded samples are the same as open()'s.
+    [[nodiscard]] static std::expected<Decoder, Refusal>
+    open_hashing(std::unique_ptr<Source> source);
+
     Decoder(const Decoder&) = delete;
     Decoder& operator=(const Decoder&) = delete;
     Decoder(Decoder&& other) noexcept;
@@ -121,6 +140,11 @@ public:
 
     /// The packets skipped because they didn't decode.
     [[nodiscard]] std::uint64_t skipped_packets() const noexcept;
+
+    /// For a decoder from open_hashing(), once read() has returned 0: the
+    /// hash of every packet of the stream, which is read_identity()'s.
+    /// Nothing before that, after an error, or for one from open().
+    [[nodiscard]] std::optional<AudioHash> audio_hash() const;
 
 private:
     using State = detail::DecoderState;

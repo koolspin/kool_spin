@@ -11,6 +11,7 @@
 #include <ks/ipc/seqlock.h>
 #include <ks/ipc/spsc_ring.h>
 
+#include "analysis_queue.h"
 #include "decode_queue.h"
 #include "read_queue.h"
 #include <fcntl.h>
@@ -137,6 +138,8 @@ struct Session::Impl {
     DecodeQueue pending;
     /// The ReadFiles sent, and their answers not yet taken.
     ReadQueue reads;
+    /// The AnalyzeFiles sent, and their answers not yet taken.
+    AnalysisQueue analyses;
     /// The command-ring segment, mapped read-write, once open_ring() has
     /// succeeded.
     std::optional<ipc::Region> ring_region;
@@ -194,7 +197,9 @@ struct Session::Impl {
             }
             if (std::expected<ipc::Message, ipc::MessageError> message =
                     ipc::decode((*received)->frame)) {
-                keep(*message);
+                Incoming incoming{.message = std::move(*message),
+                                  .fds = std::move((*received)->fds)};
+                keep(incoming);
             }
         }
         return fail(make_error(ErrorKind::Closed, "connection failed: " + error.message()));
@@ -327,11 +332,11 @@ struct Session::Impl {
         }
     }
 
-    /// Keeps `message` if a later call returns it: a notification, or an
-    /// answer to a ReadFile. Anything else is ignored.
-    void keep(ipc::Message& message) {
-        if (!reads.offer(message)) {
-            pending.offer(message);
+    /// Keeps `incoming` if a later call returns it: a notification, or an
+    /// answer to a ReadFile or an AnalyzeFile. Anything else is ignored.
+    void keep(Incoming& incoming) {
+        if (!reads.offer(incoming.message) && !analyses.offer(incoming.message, incoming.fds)) {
+            pending.offer(incoming.message);
         }
     }
 
@@ -436,7 +441,7 @@ struct Session::Impl {
             }
             ipc::Message& got = (*incoming)->message;
             if (got.request_id != id) {
-                keep(got);
+                keep(**incoming);
                 continue;
             }
             if (auto* const error = std::get_if<ipc::msg::Error>(&got.body)) {
@@ -466,13 +471,15 @@ struct Session::Impl {
             if (!*incoming) {
                 return std::unexpected{make_error(ErrorKind::Timeout, "no DecodeEnded in time")};
             }
-            keep((*incoming)->message);
+            keep(**incoming);
         }
     }
 
-    /// Queues a ReadFile with a duplicate of `file`, and writes what the
-    /// socket takes: receive_until() writes the rest.
-    std::expected<std::uint32_t, Error> start_read(int file) {
+    /// Queues a library job, a ReadFile or an AnalyzeFile, with a duplicate
+    /// of `file`, and writes what the socket takes: receive_until() writes
+    /// the rest.
+    template <typename Body, typename Queue>
+    std::expected<std::uint32_t, Error> start_job(int file, Queue& queue) {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): fcntl() is variadic
         if (::fcntl(file, F_GETFD) == -1) {
             return std::unexpected{make_error(ErrorKind::InvalidArgument, "the file isn't open")};
@@ -482,7 +489,7 @@ struct Session::Impl {
         }
         const std::uint32_t id = next_request_id++;
         const std::expected<ipc::Frame, ipc::MessageError> frame =
-            ipc::encode(ipc::Message{.request_id = id, .body = ipc::msg::ReadFile{}});
+            ipc::encode(ipc::Message{.request_id = id, .body = Body{}});
         if (!frame) {
             return std::unexpected{
                 make_error(ErrorKind::InvalidArgument, "can't encode the message")};
@@ -496,25 +503,27 @@ struct Session::Impl {
                     ? "can't duplicate the file's descriptor: " + queued.error().system.message()
                     : std::string{"too many files are waiting to be sent"})};
         }
-        reads.sent(id);
+        queue.sent(id);
         if (const auto flushed = connection->flush(); !flushed) {
             return std::unexpected{lost_writing(flushed.error())};
         }
         return id;
     }
 
-    /// The first answer kept, or the next to arrive by `deadline`.
-    std::expected<ReadAnswer, Error> next_read(Clock::time_point deadline) {
+    /// The first answer `queue` kept, or the next to arrive by `deadline`.
+    /// `none` says that no job of its kind is owed.
+    template <typename Answer, typename Queue>
+    std::expected<Answer, Error> next_answer(Queue& queue, Clock::time_point deadline,
+                                             const char* none) {
         while (true) {
-            if (std::optional<ReadAnswer> first = reads.take()) {
+            if (std::optional<Answer> first = queue.take()) {
                 return std::move(*first);
             }
             if (!connection) {
                 return std::unexpected{no_connection()};
             }
-            if (!reads.owed()) {
-                return std::unexpected{
-                    make_error(ErrorKind::InvalidArgument, "no file is being read")};
+            if (!queue.owed()) {
+                return std::unexpected{make_error(ErrorKind::InvalidArgument, none)};
             }
             auto incoming = receive_until(deadline);
             if (!incoming) {
@@ -523,7 +532,7 @@ struct Session::Impl {
             if (!*incoming) {
                 return std::unexpected{make_error(ErrorKind::Timeout, "no answer in time")};
             }
-            keep((*incoming)->message);
+            keep(**incoming);
         }
     }
 
@@ -738,7 +747,7 @@ Result<std::uint32_t> Session::start_read(int file) {
     if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
         return std::unexpected{std::move(*error)};
     }
-    return impl_->start_read(file);
+    return impl_->start_job<ipc::msg::ReadFile>(file, impl_->reads);
 }
 
 Result<ReadAnswer> Session::next_read(Milliseconds timeout) {
@@ -746,7 +755,23 @@ Result<ReadAnswer> Session::next_read(Milliseconds timeout) {
     if (!impl_) {
         return std::unexpected{closed_error()};
     }
-    return impl_->next_read(deadline);
+    return impl_->next_answer<ReadAnswer>(impl_->reads, deadline, "no file is being read");
+}
+
+Result<std::uint32_t> Session::start_analysis(int file) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->start_job<ipc::msg::AnalyzeFile>(file, impl_->analyses);
+}
+
+Result<AnalysisAnswer> Session::next_analysis(Milliseconds timeout) {
+    const Clock::time_point deadline = Clock::now() + timeout;
+    if (!impl_) {
+        return std::unexpected{closed_error()};
+    }
+    return impl_->next_answer<AnalysisAnswer>(impl_->analyses, deadline,
+                                              "no file is being analyzed");
 }
 
 bool Session::connected() const noexcept {
@@ -757,6 +782,7 @@ void Session::close() noexcept {
     if (impl_) {
         impl_->drop();
         impl_->reads.clear();
+        impl_->analyses.clear();
         // Kept short, so the copy fits the string's own buffer and can't
         // throw.
         impl_->failed =

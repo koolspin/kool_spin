@@ -25,7 +25,7 @@ target_sources(ks_library_app PUBLIC
 
 target_link_libraries(ks_library_app
     PUBLIC ks::library
-    PRIVATE ks::client ks::ipc ks::warnings)
+    PRIVATE ks::analysis_results ks::client ks::ipc ks::warnings)
 
 add_executable(ks-library main.cpp)
 target_link_libraries(ks-library PRIVATE ks::library_app ks::warnings)

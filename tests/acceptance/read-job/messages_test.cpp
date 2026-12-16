@@ -135,10 +135,12 @@ TEST_CASE("Messages: reading a file", "[read-job][messages]") {
         CHECK(static_cast<int>(TagField::Title) == 0);
         CHECK(static_cast<int>(TagField::Comment) == 5);
         CHECK(static_cast<int>(TagField::Key) == 13);
-        // The next type is unknown.
+        // A type that is never a MessageType is unknown: later steps take the
+        // numbers after the last type, starting with
+        // specs/analysis-job/spec.md's 32.
         CHECK(decode(frame(MessageType::ReadFile, 1, {}, 1)).has_value());
         Frame next = frame(MessageType::ReadFile, 1, {}, 0);
-        next.type = 32;
+        next.type = 65'535;
         CHECK(decode(next).error() == MessageError::UnknownType);
     }
 

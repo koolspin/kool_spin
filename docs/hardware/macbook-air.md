@@ -22,3 +22,18 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | search p50 over 100,000 files | 1.42721 ms | 20 ms |
 | search p95 over 100,000 files | 5.60125 ms | 20 ms |
 | search slowest over 100,000 files | 7.70521 ms | 20 ms |
+
+## 2026-12-16T00:45:02Z, caeef60
+
+- **Machine:** macOS 26.6 arm64; Apple M5; on mains; load 5.20 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1358 ms | 10000 ms |
+| analysis stop by signal | 12 ms | 100 ms |
+| analysis stop by closing the socket | 12 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.027874 s | 2 s |
+| search p50 over 100,000 files | 1.42633 ms | 20 ms |
+| search p95 over 100,000 files | 5.58792 ms | 20 ms |
+| search slowest over 100,000 files | 7.69842 ms | 20 ms |

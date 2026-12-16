@@ -79,8 +79,9 @@ struct Options {
     /// while no deck plays, 1 to kMaxLibraryWorkers (specs/library-jobs/spec.md
     /// requirement 5).
     std::optional<std::uint32_t> library_workers;
-    /// `--library-job-timeout <ms>`: replaces kLibraryJobTimeout, for tests
-    /// (requirement 9). 1 to 3,600,000.
+    /// `--library-job-timeout <ms>`: replaces kLibraryJobTimeout and
+    /// kAnalysisJobTimeout, for tests (requirement 9;
+    /// specs/analysis-job/spec.md requirement 24). 1 to 3,600,000.
     std::optional<std::uint64_t> library_job_timeout_ms;
     /// Everything after "--", for ks-engine, unchecked.
     std::vector<std::string> engine_args;

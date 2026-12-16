@@ -6,6 +6,8 @@
 #include <ks/ipc/messages.h>
 #include <ks/tags/tags.h>
 
+#include "watched_source.h"
+
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -22,36 +24,6 @@
 namespace ks::worker_app {
 
 namespace {
-
-/// Passes another source's answers on, and keeps the first error that isn't
-/// the file's own fault: FFmpeg and TagLib can make do without what they
-/// couldn't read, and give a result that's wrong.
-class WatchedSource final : public decode::Source {
-public:
-    /// `failed` outlives this.
-    WatchedSource(std::unique_ptr<decode::Source> inner, std::optional<int>& failed) noexcept
-        : inner_{std::move(inner)}, failed_{&failed} {}
-
-    std::expected<std::size_t, int> read_at(std::uint64_t offset,
-                                            std::span<std::byte> buffer) override {
-        return watched(inner_->read_at(offset, buffer));
-    }
-
-    std::expected<std::uint64_t, int> size() override { return watched(inner_->size()); }
-
-private:
-    template <typename T>
-    std::expected<T, int> watched(std::expected<T, int> result) {
-        // EINVAL is FdSource's for something that isn't a regular file.
-        if (!result && result.error() != EINVAL && !*failed_) {
-            *failed_ = result.error();
-        }
-        return result;
-    }
-
-    std::unique_ptr<decode::Source> inner_;
-    std::optional<int>* failed_;
-};
 
 /// The text of a read_identity() failure.
 std::string text_of(const decode::IdentityFailure& failure) {
