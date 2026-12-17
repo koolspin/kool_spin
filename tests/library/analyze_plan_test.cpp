@@ -436,9 +436,14 @@ TEST_CASE("choose_file: the first candidate that's open, regular, and unchanged"
 
         const AnalysisCandidate gone{.full_path = (dir.path() / "gone.mp3").string(),
                                      .status = good.status};
+        // The line names the file that changed, not the last one tried.
         auto changed = choose_file(with({old, gone}));
         REQUIRE(!changed);
         CHECK(changed.error().reason == NotChosenReason::Changed);
-        CHECK(changed.error().path == gone.full_path);
+        CHECK(changed.error().path == old.full_path);
+        auto last = choose_file(with({gone, old}));
+        REQUIRE(!last);
+        CHECK(last.error().reason == NotChosenReason::Changed);
+        CHECK(last.error().path == old.full_path);
     }
 }

@@ -99,7 +99,8 @@ enum class NotChosenReason : std::uint8_t {
 /// No file was chosen (requirement 12).
 struct NotChosen {
     NotChosenReason reason = NotChosenReason::Unavailable;
-    /// The last candidate's full path.
+    /// For Changed, the full path of the first candidate that changed; for
+    /// Unavailable, the last candidate's.
     std::string path;
     /// For Unavailable, the last candidate's reason; empty for Changed.
     std::string why;

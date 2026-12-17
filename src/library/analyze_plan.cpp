@@ -248,7 +248,8 @@ std::expected<AnalysisPlan, AnalyzeFailure> plan_analysis(SQLite::Database& db,
 }
 
 std::expected<ChosenFile, NotChosen> choose_file(const PlannedTrack& track) {
-    bool changed = false;
+    // The first candidate that changed, if one did.
+    std::optional<std::string> changed;
     std::string why = "it has no files";
     std::string last;
     for (const AnalysisCandidate& candidate : track.candidates) {
@@ -276,14 +277,16 @@ std::expected<ChosenFile, NotChosen> choose_file(const PlannedTrack& track) {
             continue;
         }
         if (status_of(info) != candidate.status) {
-            changed = true;
+            if (!changed) {
+                changed = last;
+            }
             continue;
         }
         return ChosenFile{.file = std::move(file), .path = last};
     }
     if (changed) {
         return std::unexpected{
-            NotChosen{.reason = NotChosenReason::Changed, .path = std::move(last), .why = {}}};
+            NotChosen{.reason = NotChosenReason::Changed, .path = std::move(*changed), .why = {}}};
     }
     return std::unexpected{NotChosen{
         .reason = NotChosenReason::Unavailable, .path = std::move(last), .why = std::move(why)}};
