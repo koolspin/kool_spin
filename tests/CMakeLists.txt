@@ -112,6 +112,7 @@ ks_add_test(ks_library_tests
     SOURCES
         library/analyses_test.cpp
         library/analysis_cache_test.cpp
+        library/analyze_plan_test.cpp
         library/backups_test.cpp
         library/database_test.cpp
         library/files_test.cpp

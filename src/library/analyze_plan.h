@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// Private to ks::library: working out what an analyze() run covers, and
+/// which tracks need analyzing (specs/analysis-storage/spec.md requirements
+/// 10, 11, and 24). Reads the database and the cache files' headers, and
+/// opens the music folders to see whether they're online; never a music
+/// file.
+
+#include <ks/library/analysis_cache.h>
+#include <ks/library/analyze.h>
+
+#include "walk.h"
+#include <SQLiteCpp/Database.h>
+
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ks::library::detail {
+
+/// A music folder that the run covers.
+struct CoveredFolder {
+    std::int64_t id = 0;
+    std::string path;
+    /// Why it's offline (requirement 10), if it is: the error's text.
+    std::optional<std::string> offline;
+};
+
+/// One of a track's candidates: a present file in a covered, online folder.
+struct AnalysisCandidate {
+    /// The music folder's path and the file's, joined.
+    std::string full_path;
+    /// The status in its row, as the scan stored it.
+    FileStatus status;
+};
+
+/// What a track already has in `analyses`.
+struct KnownAnalysis {
+    AnalyzerVersions versions;
+    /// A result's cache-file header, as check_cache_file() expects it; nothing
+    /// for a refusal.
+    std::optional<CacheHeader> result;
+};
+
+/// A track with candidates.
+struct PlannedTrack {
+    std::int64_t id = 0;
+    std::array<std::uint8_t, 16> hash{};
+    std::uint32_t hash_version = 0;
+    /// In the order of their music folders' paths, then their own, by bytes.
+    std::vector<AnalysisCandidate> candidates;
+    std::optional<KnownAnalysis> analysis;
+    /// Requirement 11.
+    bool needs_analyzing = false;
+};
+
+/// What a run covers.
+struct AnalysisPlan {
+    /// Sorted by path, each once.
+    std::vector<CoveredFolder> folders;
+    /// Every track with candidates, in the order of their first candidates.
+    std::vector<PlannedTrack> tracks;
+};
+
+/// Works out what a run covers: the music folders `named` names (all, if
+/// it's empty; each once), whether each is online, and each track with
+/// candidates in the online ones, with whether it needs analyzing, given
+/// `all` (`--all`), the cache folder, and the run's versions. NotFound for a
+/// named folder that isn't in the library. Throws SQLite's exceptions.
+[[nodiscard]] std::expected<AnalysisPlan, AnalyzeFailure>
+plan_analysis(SQLite::Database& db, const std::vector<std::filesystem::path>& named,
+              const std::filesystem::path& cache_folder, bool all,
+              const AnalyzerVersions& versions);
+
+} // namespace ks::library::detail

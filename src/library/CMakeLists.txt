@@ -6,6 +6,7 @@ add_library(ks_library STATIC
     analyses.cpp
     analysis_cache.cpp
     analyze.cpp
+    analyze_plan.cpp
     backups.cpp
     database.cpp
     files.cpp
