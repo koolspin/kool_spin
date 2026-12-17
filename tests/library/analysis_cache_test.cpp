@@ -8,9 +8,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -52,6 +57,47 @@ unsigned mode_of(const fs::path& path) {
     struct stat status{};
     REQUIRE(::lstat(path.c_str(), &status) == 0);
     return static_cast<unsigned>(status.st_mode) & 07777U;
+}
+
+/// Every byte of the file at `path`.
+std::string bytes_of(const fs::path& path) {
+    std::ifstream in{path, std::ios::binary};
+    return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+/// Appends the `size` low bytes of `value`, little-endian.
+void put(std::string& out, std::uint64_t value, std::size_t size) {
+    for (std::size_t i = 0; i < size; ++i) {
+        out += static_cast<char>((value >> (8U * i)) & 0xFFU);
+    }
+}
+
+/// The files under `folder` whose names end in `.tmp`.
+int temporary_files(const fs::path& folder) {
+    int count = 0;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator{folder}) {
+        if (entry.path().filename().string().ends_with(".tmp")) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+constexpr std::array<std::uint8_t, 16> kHash{0x0F, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70,
+                                             0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0, 0xE0, 0xFF};
+
+/// A track at 48 kHz of 900 frames: 2 points of 480, and 2 beats.
+ks::library::CacheContents tiny() {
+    return ks::library::CacheContents{
+        .hash = kHash,
+        .hash_version = 7,
+        .beats_version = 1,
+        .waveform_version = 2,
+        .sample_rate = 48'000,
+        .frames = 900,
+        .beats = {0, 0x0102030405060708ULL},
+        .points = {{.low = 1, .mid = 2, .high = 3}, {.low = 255, .mid = 0, .high = 128}},
+    };
 }
 
 std::optional<fs::path> path_for(std::optional<std::string_view> home,
@@ -156,5 +202,117 @@ TEST_CASE("prepare_cache_folder: a parent that can't be written fails cleanly", 
     REQUIRE(!made.has_value());
     CHECK(made.error().starts_with("the cache folder "));
     CHECK(!fs::exists(locked / "cache"));
+    fs::permissions(locked, fs::perms::owner_all);
+}
+
+TEST_CASE("cache_file_path: the hash's digits in order, sharded by the first two", "[library]") {
+    const fs::path folder{"/c"};
+    CHECK(ks::library::cache_file_path(folder, kHash, 7) ==
+          fs::path{"/c/analysis/0f/0f102030405060708090a0b0c0d0e0ff-7.ksan"});
+    CHECK(ks::library::cache_file_path(folder, {}, 4'294'967'295U) ==
+          fs::path{"/c/analysis/00/00000000000000000000000000000000-4294967295.ksan"});
+}
+
+TEST_CASE("header_of: the contents' values, and their counts", "[library]") {
+    const ks::library::CacheHeader header = ks::library::header_of(tiny());
+    CHECK(header == ks::library::CacheHeader{.hash = kHash,
+                                             .hash_version = 7,
+                                             .beats_version = 1,
+                                             .waveform_version = 2,
+                                             .sample_rate = 48'000,
+                                             .frames = 900,
+                                             .beats = 2,
+                                             .points = 2});
+}
+
+TEST_CASE("write_cache_file: the layout, the modes, and no temporary file", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+
+    const std::expected<void, std::string> written = ks::library::write_cache_file(cache, tiny());
+    INFO((written ? std::string{} : written.error()));
+    REQUIRE(written.has_value());
+    const fs::path path = ks::library::cache_file_path(cache, kHash, 7);
+    CHECK(mode_of(path) == 0600U);
+    CHECK(mode_of(cache / "analysis") == 0700U);
+    CHECK(mode_of(cache / "analysis" / "0f") == 0700U);
+    CHECK(temporary_files(cache) == 0);
+
+    std::string expected{"KSAN"};
+    put(expected, 1, 4);
+    for (const std::uint8_t byte : kHash) {
+        expected += static_cast<char>(byte);
+    }
+    put(expected, 7, 4);
+    put(expected, 1, 4);
+    put(expected, 2, 4);
+    put(expected, 48'000, 4);
+    put(expected, 900, 8);
+    put(expected, 2, 8);
+    put(expected, 2, 8);
+    put(expected, 480, 4);
+    put(expected, 0, 4);
+    REQUIRE(expected.size() == ks::library::kCacheHeaderSize);
+    put(expected, 0, 8);
+    expected += "\x08\x07\x06\x05\x04\x03\x02\x01";
+    expected += "\x01\x02\x03\xFF";
+    expected += '\0';
+    expected += "\x80";
+    CHECK(expected.size() == 72U + 16U + 6U);
+    CHECK(bytes_of(path) == expected);
+}
+
+TEST_CASE("write_cache_file: replaces the file whole", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+    REQUIRE(ks::library::write_cache_file(cache, tiny()).has_value());
+    const fs::path path = ks::library::cache_file_path(cache, kHash, 7);
+    const std::uintmax_t before = fs::file_size(path);
+
+    // A stale temporary file, as a killed run leaves one, is replaced too.
+    std::ofstream{fs::path{path.string() + ".tmp"}} << "left by a killed run";
+    ks::library::CacheContents again = tiny();
+    again.beats = {5};
+    again.points.clear();
+    REQUIRE(ks::library::write_cache_file(cache, again).has_value());
+    CHECK(fs::file_size(path) == ks::library::kCacheHeaderSize + 8U);
+    CHECK(fs::file_size(path) != before);
+    CHECK(temporary_files(cache) == 0);
+    CHECK(mode_of(path) == 0600U);
+}
+
+TEST_CASE("write_cache_file: a folder that can't be written fails cleanly", "[library]") {
+    if (::geteuid() == 0) {
+        SKIP("root can write any folder");
+    }
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+    REQUIRE(ks::library::write_cache_file(cache, tiny()).has_value());
+    const fs::path shard = cache / "analysis" / "0f";
+    fs::permissions(shard, fs::perms::owner_read | fs::perms::owner_exec);
+
+    ks::library::CacheContents other = tiny();
+    other.hash_version = 8;
+    const std::expected<void, std::string> written = ks::library::write_cache_file(cache, other);
+    REQUIRE(!written.has_value());
+    CHECK(!written.error().empty());
+    CHECK(!written.error().contains('\n'));
+    CHECK(!fs::exists(ks::library::cache_file_path(cache, kHash, 8)));
+    CHECK(fs::exists(ks::library::cache_file_path(cache, kHash, 7)));
+    fs::permissions(shard, fs::perms::owner_all);
+    CHECK(temporary_files(cache) == 0);
+
+    // The cache folder itself, so that analysis/ can't be made.
+    const fs::path locked = dir.path() / "locked";
+    REQUIRE(ks::library::prepare_cache_folder(locked, false).has_value());
+    fs::permissions(locked, fs::perms::owner_read | fs::perms::owner_exec);
+    CHECK(!ks::library::write_cache_file(locked, tiny()).has_value());
+    CHECK(!fs::exists(locked / "analysis"));
     fs::permissions(locked, fs::perms::owner_all);
 }
