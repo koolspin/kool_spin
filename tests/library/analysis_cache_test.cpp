@@ -316,3 +316,134 @@ TEST_CASE("write_cache_file: a folder that can't be written fails cleanly", "[li
     CHECK(!fs::exists(locked / "analysis"));
     fs::permissions(locked, fs::perms::owner_all);
 }
+
+namespace {
+
+/// tiny() with beats that a reader accepts.
+ks::library::CacheContents readable() {
+    ks::library::CacheContents contents = tiny();
+    contents.beats = {0, 899};
+    return contents;
+}
+
+/// Replaces the file at `path` with `bytes`.
+void overwrite(const fs::path& path, const std::string& bytes) {
+    fs::remove(path);
+    std::ofstream out{path, std::ios::binary};
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    REQUIRE(out);
+}
+
+/// Whether check_cache_file() and read_cache_file() both refuse `expected`'s
+/// file, each with a message naming it.
+bool both_refuse(const fs::path& cache, const ks::library::CacheHeader& expected) {
+    const std::string name =
+        ks::library::cache_file_path(cache, expected.hash, expected.hash_version).string();
+    const std::expected<void, std::string> checked = ks::library::check_cache_file(cache, expected);
+    const std::expected<ks::library::CacheContents, std::string> read =
+        ks::library::read_cache_file(cache, expected);
+    return !checked && !read && checked.error().starts_with(name) &&
+           read.error().starts_with(name) && !checked.error().contains('\n');
+}
+
+} // namespace
+
+TEST_CASE("read_cache_file: gives back what was written", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+    REQUIRE(ks::library::write_cache_file(cache, readable()).has_value());
+    const ks::library::CacheHeader header = ks::library::header_of(readable());
+
+    CHECK(ks::library::check_cache_file(cache, header).has_value());
+    const std::expected<ks::library::CacheContents, std::string> read =
+        ks::library::read_cache_file(cache, header);
+    INFO((read ? std::string{} : read.error()));
+    REQUIRE(read.has_value());
+    CHECK(*read == readable());
+
+    // No beats and no points: a track too short for either.
+    ks::library::CacheContents empty = readable();
+    empty.frames = 0;
+    empty.beats.clear();
+    empty.points.clear();
+    REQUIRE(ks::library::write_cache_file(cache, empty).has_value());
+    const ks::library::CacheHeader empty_header = ks::library::header_of(empty);
+    CHECK(ks::library::check_cache_file(cache, empty_header).has_value());
+    const std::expected<ks::library::CacheContents, std::string> reread =
+        ks::library::read_cache_file(cache, empty_header);
+    REQUIRE(reread.has_value());
+    CHECK(*reread == empty);
+}
+
+TEST_CASE("check_cache_file: what isn't a matching file is refused", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+    const ks::library::CacheHeader header = ks::library::header_of(readable());
+    const fs::path path = ks::library::cache_file_path(cache, kHash, 7);
+
+    SECTION("missing") {
+        CHECK(both_refuse(cache, header));
+    }
+    SECTION("a link to a matching file") {
+        REQUIRE(ks::library::write_cache_file(cache, readable()).has_value());
+        fs::rename(path, dir.path() / "target");
+        fs::create_symlink(dir.path() / "target", path);
+        CHECK(both_refuse(cache, header));
+    }
+    REQUIRE(ks::library::write_cache_file(cache, readable()).has_value());
+    const std::string good = bytes_of(path);
+    SECTION("shorter than a header") {
+        overwrite(path, good.substr(0, ks::library::kCacheHeaderSize - 1));
+        CHECK(both_refuse(cache, header));
+    }
+    SECTION("a zero field that isn't") {
+        std::string bytes = good;
+        bytes[68] = '\x01';
+        overwrite(path, bytes);
+        CHECK(both_refuse(cache, header));
+    }
+    SECTION("a rate with no frames per point") {
+        ks::library::CacheContents slow = readable();
+        slow.sample_rate = 99;
+        slow.frames = 2;
+        slow.beats = {1};
+        slow.points = {{}, {}};
+        REQUIRE(ks::library::write_cache_file(cache, slow).has_value());
+        CHECK(both_refuse(cache, ks::library::header_of(slow)));
+    }
+    SECTION("points that aren't the frames'") {
+        ks::library::CacheContents extra = readable();
+        extra.points.emplace_back();
+        REQUIRE(ks::library::write_cache_file(cache, extra).has_value());
+        CHECK(both_refuse(cache, ks::library::header_of(extra)));
+    }
+    SECTION("counts too big for the file, and wrapping") {
+        ks::library::CacheHeader big = header;
+        big.beats = (std::uint64_t{1} << 61U) + 2;
+        CHECK(both_refuse(cache, big));
+        ks::library::CacheHeader huge = header;
+        huge.points = ~std::uint64_t{0};
+        CHECK(both_refuse(cache, huge));
+    }
+}
+
+TEST_CASE("read_cache_file: beats must increase and stay below the frames", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path cache = dir.path() / "cache";
+    REQUIRE(ks::library::prepare_cache_folder(cache, false).has_value());
+    for (const std::array<std::uint64_t, 2> beats :
+         {std::array<std::uint64_t, 2>{5, 5}, std::array<std::uint64_t, 2>{6, 5},
+          std::array<std::uint64_t, 2>{5, 900}}) {
+        ks::library::CacheContents contents = readable();
+        contents.beats.assign(beats.begin(), beats.end());
+        REQUIRE(ks::library::write_cache_file(cache, contents).has_value());
+        const ks::library::CacheHeader header = ks::library::header_of(contents);
+        CHECK(ks::library::check_cache_file(cache, header).has_value());
+        CHECK(!ks::library::read_cache_file(cache, header).has_value());
+    }
+}
