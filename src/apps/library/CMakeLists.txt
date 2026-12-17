@@ -4,6 +4,8 @@
 
 # The library holds everything except argument passing, so tests can use it.
 add_library(ks_library_app STATIC
+    analyze.cpp
+    analyze.h
     answering.cpp
     answering.h
     options.cpp
