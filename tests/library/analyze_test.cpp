@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -25,6 +26,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -138,6 +141,59 @@ private:
     std::uint32_t next_id_ = 1;
 };
 
+/// An analyst that knows which track each file is (by its inode), answers
+/// each ask with the next of that track's answers, at once, and records when
+/// each track was asked for. After `lose_after` answers, it's lost.
+class TrackedAnalyst final : public Analyst {
+public:
+    using Answer = std::expected<AnalyzedFile, ks::ipc::msg::Error>;
+    struct Ask {
+        std::uint64_t track = 0;
+        std::chrono::steady_clock::time_point when;
+    };
+    struct Script {
+        std::map<ino_t, std::uint64_t> tracks;
+        std::map<std::uint64_t, std::deque<Answer>> answers;
+        std::vector<Ask> asks;
+        std::size_t lose_after = std::numeric_limits<std::size_t>::max();
+    };
+
+    explicit TrackedAnalyst(Script& script) : script_{&script} {}
+
+    std::expected<std::uint32_t, ReaderFailure> start_analysis(int file) override {
+        struct stat info{};
+        REQUIRE(::fstat(file, &info) == 0);
+        const auto track = script_->tracks.find(info.st_ino);
+        REQUIRE(track != script_->tracks.end());
+        script_->asks.push_back(Ask{.track = track->second, .when = Clock::now()});
+        std::deque<Answer>& answers = script_->answers[track->second];
+        REQUIRE(!answers.empty());
+        ready_.push_back(
+            AnalysisAnswer{.request_id = next_id_, .result = std::move(answers.front())});
+        answers.pop_front();
+        return next_id_++;
+    }
+
+    std::expected<AnalysisAnswer, ReaderFailure>
+    next_analysis(std::chrono::milliseconds /*timeout*/) override {
+        if (ready_.empty() || given_ >= script_->lose_after) {
+            return std::unexpected{
+                ReaderFailure{.error = ReaderError::Lost, .message = "kool_spin is gone"}};
+        }
+        ++given_;
+        AnalysisAnswer answer = std::move(ready_.front());
+        ready_.pop_front();
+        return answer;
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    Script* script_;
+    std::deque<AnalysisAnswer> ready_;
+    std::uint32_t next_id_ = 1;
+    std::size_t given_ = 0;
+};
+
 /// A library with one music folder, `<dir>/music`, and a cache folder.
 class Library {
 public:
@@ -187,6 +243,14 @@ public:
         file.exec();
     }
 
+    /// Adds track `id` as track() does, and tells `script` its file's inode.
+    void track(std::uint64_t id, TrackedAnalyst::Script& script) {
+        track(id);
+        struct stat info{};
+        REQUIRE(::stat((music() / (std::to_string(id) + ".mp3")).c_str(), &info) == 0);
+        script.tracks.insert_or_assign(info.st_ino, id);
+    }
+
 private:
     TempDir dir_;
     std::unique_ptr<ks::library::Database> database_;
@@ -209,10 +273,15 @@ TEST_CASE("analyze: storing each kind of answer", "[library][analyze]") {
     answers.emplace_back(std::unexpected{error(ks::ipc::ErrorCode::Refused, "can't decode")});
     answers.emplace_back(found_for(9, versions));
     answers.emplace_back(found_for(4, AnalyzerVersions{.beats = 1, .loudness = 4, .waveform = 5}));
-    answers.emplace_back(std::unexpected{error(ks::ipc::ErrorCode::Unavailable, "busy")});
+    // Asked three times.
+    for (int i = 0; i < 3; ++i) {
+        answers.emplace_back(std::unexpected{error(ks::ipc::ErrorCode::Unavailable, "busy")});
+    }
 
     AnalyzeOptions options;
     options.versions = versions;
+    options.first_retry = std::chrono::milliseconds{1};
+    options.second_retry = std::chrono::milliseconds{1};
     options.start = std::chrono::sys_seconds{std::chrono::seconds{1'700'000'000}} +
                     std::chrono::milliseconds{700};
     options.progress_every = std::chrono::milliseconds{0};
@@ -337,4 +406,196 @@ TEST_CASE("analyze: a read-only library is refused", "[library][analyze]") {
     auto report = ks::library::analyze(*reader, library.cache(), AnalyzeOptions{}, {});
     REQUIRE_FALSE(report.has_value());
     CHECK(report.error().error == ks::library::AnalyzeError::ReadOnly);
+}
+
+namespace {
+
+/// Connects to a TrackedAnalyst playing `script`.
+ks::library::ConnectAnalyst connect_to(TrackedAnalyst::Script& script) {
+    return [&script]() -> std::expected<std::unique_ptr<Analyst>, std::string> {
+        return std::make_unique<TrackedAnalyst>(script);
+    };
+}
+
+/// Options with the given waits before asking again, no progress lines, and
+/// the default versions.
+AnalyzeOptions quick_options(std::chrono::milliseconds first, std::chrono::milliseconds second) {
+    AnalyzeOptions options;
+    options.first_retry = first;
+    options.second_retry = second;
+    options.progress_every = std::chrono::milliseconds{0};
+    return options;
+}
+
+/// When `track` was asked for, in order.
+std::vector<std::chrono::steady_clock::time_point>
+asked_at(const std::vector<TrackedAnalyst::Ask>& asks, std::uint64_t track) {
+    std::vector<std::chrono::steady_clock::time_point> times;
+    for (const TrackedAnalyst::Ask& ask : asks) {
+        if (ask.track == track) {
+            times.push_back(ask.when);
+        }
+    }
+    return times;
+}
+
+TrackedAnalyst::Answer busy() {
+    return std::unexpected{error(ks::ipc::ErrorCode::Unavailable, "busy")};
+}
+
+} // namespace
+
+TEST_CASE("analyze: Unavailable is asked for again, twice", "[library][analyze]") {
+    Library library;
+    TrackedAnalyst::Script script;
+    library.track(1, script);
+    library.track(2, script);
+    library.track(3, script);
+    const AnalyzerVersions versions;
+    // Track 1: busy once, then found. Track 2: busy three times. Track 3:
+    // busy twice, then refused.
+    script.answers[1] = {busy(), found_for(1, versions)};
+    script.answers[2] = {busy(), busy(), busy()};
+    script.answers[3] = {busy(), busy(),
+                         std::unexpected{error(ks::ipc::ErrorCode::Refused, "can't decode")}};
+    const AnalyzeOptions options =
+        quick_options(std::chrono::milliseconds{50}, std::chrono::milliseconds{120});
+
+    auto report =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(report.has_value());
+    CAPTURE(report->messages);
+    CHECK(ks::library::describe(report->counts) ==
+          "3 tracks: 1 analyzed, 1 refused, 1 unavailable, 0 changed, 0 unchanged");
+    CHECK_FALSE(report->whole);
+    const std::string music = library.music().string();
+    CHECK(report->messages == std::vector<std::string>{
+                                  music + "/2.mp3: unavailable: busy",
+                                  "warning: " + music + "/3.mp3: refused: can't decode",
+                              });
+
+    CHECK(asked_at(script.asks, 1).size() == 2);
+    const auto two = asked_at(script.asks, 2);
+    REQUIRE(two.size() == 3);
+    CHECK(two[1] - two[0] >= options.first_retry);
+    CHECK(two[2] - two[1] >= options.second_retry);
+    CHECK(asked_at(script.asks, 3).size() == 3);
+
+    const auto stored = ks::library::list_analyses(library.database());
+    REQUIRE(stored.has_value());
+    REQUIRE(stored->size() == 2);
+    CHECK(stored->at(0).track_id == 1);
+    CHECK(stored->at(1).track_id == 3);
+    CHECK(stored->at(1).refused == "can't decode");
+}
+
+TEST_CASE("analyze: a track that stays unavailable keeps its result", "[library][analyze]") {
+    Library library;
+    TrackedAnalyst::Script script;
+    library.track(1, script);
+    const AnalyzerVersions versions;
+    script.answers[1] = {found_for(1, versions)};
+    AnalyzeOptions options =
+        quick_options(std::chrono::milliseconds{1}, std::chrono::milliseconds{1});
+    auto first =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(first.has_value());
+    REQUIRE(first->counts.analyzed == 1);
+    const auto before = ks::library::list_analyses(library.database());
+    REQUIRE(before.has_value());
+
+    script.answers[1] = {busy(), busy(), busy()};
+    options.all = true;
+    options.start += std::chrono::hours{1};
+    auto again =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(again.has_value());
+    CHECK(again->counts.unavailable == 1);
+    CHECK_FALSE(again->whole);
+    CHECK(ks::library::list_analyses(library.database()) == before);
+}
+
+TEST_CASE("analyze: NotSupported stops asking", "[library][analyze]") {
+    Library library;
+    TrackedAnalyst::Script script;
+    const AnalyzerVersions versions;
+    for (std::uint64_t id = 1; id <= 4; ++id) {
+        library.track(id, script);
+        script.answers[id] = {found_for(id, versions)};
+    }
+    // Track 1 is waiting to be asked for again when track 2's answer comes.
+    script.answers[1] = {busy()};
+    script.answers[2] = {std::unexpected{error(ks::ipc::ErrorCode::NotSupported, "stopping")}};
+    const AnalyzeOptions options =
+        quick_options(std::chrono::milliseconds{1'000}, std::chrono::milliseconds{1'000});
+
+    auto report =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(report.has_value());
+    CAPTURE(report->messages);
+    // Every track was asked for at once (fewer than kMaxClientLibraryJobs),
+    // and none again.
+    CHECK(script.asks.size() == 4);
+    CHECK(ks::library::describe(report->counts) ==
+          "4 tracks: 0 analyzed, 0 refused, 4 unavailable, 0 changed, 0 unchanged");
+    CHECK_FALSE(report->whole);
+    CHECK(report->messages ==
+          std::vector<std::string>{library.music().string() + "/2.mp3: unavailable: stopping"});
+    const auto stored = ks::library::list_analyses(library.database());
+    REQUIRE(stored.has_value());
+    CHECK(stored->empty());
+}
+
+TEST_CASE("analyze: a lost analyst", "[library][analyze]") {
+    Library library;
+    TrackedAnalyst::Script script;
+    const AnalyzerVersions versions;
+    for (std::uint64_t id = 1; id <= 3; ++id) {
+        library.track(id, script);
+        script.answers[id] = {found_for(id, versions)};
+    }
+    script.lose_after = 1;
+    AnalyzeOptions options =
+        quick_options(std::chrono::milliseconds{1}, std::chrono::milliseconds{1});
+    std::size_t committed = 0;
+    options.on_commit = [&committed](std::size_t count) { committed += count; };
+
+    auto report =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(report.has_value());
+    CHECK(report->messages == std::vector<std::string>{"kool_spin is gone"});
+    CHECK(ks::library::describe(report->counts) ==
+          "3 tracks: 1 analyzed, 0 refused, 2 unavailable, 0 changed, 0 unchanged");
+    CHECK_FALSE(report->whole);
+    // What was answered is committed.
+    CHECK(committed == 1);
+    const auto stored = ks::library::list_analyses(library.database());
+    REQUIRE(stored.has_value());
+    REQUIRE(stored->size() == 1);
+    CHECK(stored->at(0).track_id == 1);
+}
+
+TEST_CASE("analyze: the progress line", "[library][analyze]") {
+    Library library;
+    TrackedAnalyst::Script script;
+    const AnalyzerVersions versions;
+    library.track(1, script);
+    library.track(2, script);
+    script.answers[1] = {found_for(1, versions)};
+    // Track 2 is asked for again after 100 ms, while progress lines come
+    // every 10 ms.
+    script.answers[2] = {busy(), found_for(2, versions)};
+    AnalyzeOptions options =
+        quick_options(std::chrono::milliseconds{100}, std::chrono::milliseconds{100});
+    options.progress_every = std::chrono::milliseconds{10};
+
+    auto report =
+        ks::library::analyze(library.database(), library.cache(), options, connect_to(script));
+    REQUIRE(report.has_value());
+    CAPTURE(report->messages);
+    CHECK(report->whole);
+    CHECK(std::ranges::count(report->messages, std::string{"analyzed 1 of 2 tracks"}) >= 1);
+    CHECK(std::ranges::all_of(report->messages, [](const std::string& line) {
+        return line == "analyzed 1 of 2 tracks" || line == "analyzed 2 of 2 tracks";
+    }));
 }

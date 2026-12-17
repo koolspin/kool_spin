@@ -29,6 +29,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -195,15 +196,25 @@ public:
             }
         }
         connect_ = &connect;
+        tries_.assign(plan_.tracks.size(), 0);
+        next_progress_ = Clock::now() + options_->progress_every;
         for (;;) {
             ask_what_is_due();
             if (writer_.due(Clock::now())) {
                 writer_.commit();
             }
+            report_progress();
             if (waiting_.empty()) {
-                break;
+                if (retries_.empty()) {
+                    break;
+                }
+                // Never wait for an answer that isn't owed: with only retries
+                // left, sleep until the next is due (or a batch or progress
+                // line is).
+                std::this_thread::sleep_for(wait_for(Clock::now()));
+                continue;
             }
-            auto answer = analyst_->next_analysis(writer_.wait(Clock::now()));
+            auto answer = analyst_->next_analysis(wait_for(Clock::now()));
             if (!answer) {
                 if (answer.error().error == ReaderError::Timeout) {
                     continue;
@@ -251,12 +262,66 @@ private:
         report_.whole = false;
     }
 
-    /// Asks for tracks not yet asked for, while fewer than
-    /// kMaxClientLibraryJobs are waiting.
+    /// How many answers a track may have that are Unavailable (requirement
+    /// 17): the third is the last.
+    static constexpr std::uint8_t kMostUnavailable = 3;
+
+    /// Asks for the retries that are due, then for tracks not yet asked for,
+    /// while fewer than kMaxClientLibraryJobs are waiting.
     void ask_what_is_due() {
-        while (!stopped_ && waiting_.size() < ipc::kMaxClientLibraryJobs &&
-               next_ < to_ask_.size()) {
-            ask(to_ask_.at(next_++));
+        while (!stopped_ && waiting_.size() < ipc::kMaxClientLibraryJobs) {
+            if (!retries_.empty() && retries_.begin()->first <= Clock::now()) {
+                const std::size_t index = retries_.begin()->second;
+                retries_.erase(retries_.begin());
+                ask(index);
+            } else if (next_ < to_ask_.size()) {
+                ask(to_ask_.at(next_++));
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// How long to wait for an answer, or sleep: until the open batch is
+    /// due, the next retry (if it could be asked for), or the next progress
+    /// line, whichever comes first.
+    [[nodiscard]] std::chrono::milliseconds wait_for(Clock::time_point now) const {
+        std::chrono::milliseconds wait = writer_.wait(now);
+        const auto until = [now](Clock::time_point when) {
+            return when <= now ? std::chrono::milliseconds{0}
+                               : std::chrono::ceil<std::chrono::milliseconds>(when - now);
+        };
+        if (!retries_.empty() && waiting_.size() < ipc::kMaxClientLibraryJobs) {
+            wait = std::min(wait, until(retries_.begin()->first));
+        }
+        if (progress_on()) {
+            wait = std::min(wait, until(next_progress_));
+        }
+        return wait;
+    }
+
+    /// A non-positive progress_every gives no progress lines.
+    [[nodiscard]] bool progress_on() const noexcept {
+        return options_->progress_every > std::chrono::milliseconds{0};
+    }
+
+    /// Requirement 22: `analyzed <n> of <m> tracks`, every progress_every,
+    /// where `<n>` counts the tracks answered and `<m>` those that need
+    /// analyzing.
+    void report_progress() {
+        if (!progress_on()) {
+            return;
+        }
+        const Clock::time_point now = Clock::now();
+        if (now < next_progress_) {
+            return;
+        }
+        const AnalyzeCounts& counts = report_.counts;
+        say(std::format("analyzed {} of {} tracks",
+                        counts.analyzed + counts.refused + counts.unavailable + counts.changed,
+                        to_ask_.size()));
+        while (next_progress_ <= now) {
+            next_progress_ += options_->progress_every;
         }
     }
 
@@ -330,6 +395,25 @@ private:
             ++report_.counts.refused;
             return;
         }
+        if (error.code == ipc::ErrorCode::NotSupported) {
+            // kool_spin is stopping (requirement 17): this track's line, and
+            // nothing more is asked for.
+            unavailable(asked.path, error.text);
+            stop();
+            return;
+        }
+        if (error.code == ipc::ErrorCode::Unavailable) {
+            // Requirement 17: asked again, with its file opened again, after
+            // first_retry, then after second_retry, counted from the answer.
+            std::uint8_t& tries = tries_.at(asked.track);
+            ++tries;
+            if (tries < kMostUnavailable) {
+                const std::chrono::milliseconds after =
+                    tries == 1 ? options_->first_retry : options_->second_retry;
+                retries_.emplace(Clock::now() + after, asked.track);
+                return;
+            }
+        }
         unavailable(asked.path, error.text);
     }
 
@@ -378,14 +462,15 @@ private:
         stop();
     }
 
-    /// Nothing more is asked for: every track waiting or not yet asked for is
-    /// unavailable, without a line of its own.
+    /// Nothing more is asked for: every track waiting, waiting to be asked
+    /// again, or not yet asked for is unavailable, without a line of its own.
     void stop() {
         stopped_ = true;
-        for (std::size_t i = 0; i < waiting_.size(); ++i) {
+        for (std::size_t i = 0; i < waiting_.size() + retries_.size(); ++i) {
             count_unavailable();
         }
         waiting_.clear();
+        retries_.clear();
         while (next_ < to_ask_.size()) {
             count_unavailable();
             ++next_;
@@ -404,6 +489,12 @@ private:
     std::size_t next_ = 0;
     /// The tracks asked for and not yet answered, by request ID.
     std::map<std::uint32_t, Waiting> waiting_;
+    /// The tracks to ask for again, by when they're due (requirement 17).
+    std::multimap<Clock::time_point, std::size_t> retries_;
+    /// How many Unavailable answers each track has had, by its index in the
+    /// plan.
+    std::vector<std::uint8_t> tries_;
+    Clock::time_point next_progress_;
     bool stopped_ = false;
 };
 
