@@ -2,12 +2,14 @@
 #pragma once
 
 /// @file
-/// Private to ks::library: working out what an analyze() run covers, and
-/// which tracks need analyzing (specs/analysis-storage/spec.md requirements
-/// 10, 11, and 24). Reads the database and the cache files' headers, and
-/// opens the music folders to see whether they're online; never a music
-/// file.
+/// Private to ks::library: working out what an analyze() run covers, which
+/// tracks need analyzing (specs/analysis-storage/spec.md requirements 10, 11,
+/// and 24), and which file to ask for (requirement 12). plan_analysis() reads
+/// the database and the cache files' headers, and opens the music folders to
+/// see whether they're online, never a music file; choose_file() opens a
+/// track's music files.
 
+#include <ks/ipc/fd.h>
 #include <ks/library/analysis_cache.h>
 #include <ks/library/analyze.h>
 
@@ -77,5 +79,35 @@ struct AnalysisPlan {
 plan_analysis(SQLite::Database& db, const std::vector<std::filesystem::path>& named,
               const std::filesystem::path& cache_folder, bool all,
               const AnalyzerVersions& versions);
+
+/// The file chosen to ask for a track's analysis (requirement 12).
+struct ChosenFile {
+    /// Open read-only: a regular file whose status is its row's.
+    ipc::Fd file;
+    /// Its full path.
+    std::string path;
+};
+
+/// Why no file was chosen.
+enum class NotChosenReason : std::uint8_t {
+    /// Some candidate's status wasn't its row's.
+    Changed,
+    /// No candidate could be opened as a regular file, and none had changed.
+    Unavailable,
+};
+
+/// No file was chosen (requirement 12).
+struct NotChosen {
+    NotChosenReason reason = NotChosenReason::Unavailable;
+    /// The last candidate's full path.
+    std::string path;
+    /// For Unavailable, the last candidate's reason; empty for Changed.
+    std::string why;
+};
+
+/// Takes `track`'s candidates in order and opens the first that can be
+/// opened (read-only, with O_NONBLOCK and O_NOCTTY), is a regular file, and
+/// whose fstat() status is its row's (requirement 12).
+[[nodiscard]] std::expected<ChosenFile, NotChosen> choose_file(const PlannedTrack& track);
 
 } // namespace ks::library::detail

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which tracks an analyze() run covers, and which need analyzing
 // (specs/analysis-storage/spec.md requirements 10, 11, and 24), on rows
-// written by SQL: the private plan_analysis().
+// written by SQL: the private plan_analysis(); and which file is asked for
+// (requirement 12): choose_file().
 
 #include "analyze_plan.h"
 
@@ -11,10 +12,12 @@
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <catch2/catch_test_macros.hpp>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -30,8 +33,11 @@ namespace {
 namespace fs = std::filesystem;
 using ks::library::AnalyzeError;
 using ks::library::AnalyzerVersions;
+using ks::library::detail::AnalysisCandidate;
 using ks::library::detail::AnalysisPlan;
+using ks::library::detail::choose_file;
 using ks::library::detail::KnownAnalysis;
+using ks::library::detail::NotChosenReason;
 using ks::library::detail::plan_analysis;
 using ks::library::detail::PlannedTrack;
 
@@ -325,4 +331,114 @@ TEST_CASE("plan_analysis: which tracks need analyzing", "[library]") {
     // --all: every track with candidates.
     const AnalysisPlan all = library.plan({}, true, run);
     CHECK(std::ranges::all_of(all.tracks, &PlannedTrack::needs_analyzing));
+}
+
+namespace {
+
+/// Writes `contents` to `path`, replacing it.
+void write_file(const fs::path& path, const std::string& contents) {
+    std::ofstream out{path, std::ios::binary | std::ios::trunc};
+    out << contents;
+    REQUIRE(out.good());
+}
+
+/// A candidate at `path` whose row holds the file's status now.
+AnalysisCandidate scanned(const fs::path& path) {
+    struct stat info{};
+    REQUIRE(::stat(path.c_str(), &info) == 0);
+    return {.full_path = path.string(), .status = ks::library::detail::status_of(info)};
+}
+
+/// A track with `candidates`.
+PlannedTrack with(std::vector<AnalysisCandidate> candidates) {
+    return {.id = 1,
+            .hash = hash_of(1),
+            .hash_version = 2,
+            .candidates = std::move(candidates),
+            .analysis = std::nullopt,
+            .needs_analyzing = true};
+}
+
+} // namespace
+
+TEST_CASE("choose_file: the first candidate that's open, regular, and unchanged", "[library]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path readable = dir.path() / "readable.mp3";
+    write_file(readable, "readable");
+    const AnalysisCandidate good = scanned(readable);
+
+    SECTION("a readable file whose status is its row's is chosen") {
+        auto chosen = choose_file(with({good}));
+        REQUIRE(chosen);
+        CHECK(chosen->path == readable.string());
+        CHECK(chosen->file.valid());
+        struct stat info{};
+        REQUIRE(::fstat(chosen->file.get(), &info) == 0);
+        CHECK(ks::library::detail::status_of(info) == good.status);
+    }
+
+    SECTION("a missing candidate is passed over") {
+        const AnalysisCandidate gone{.full_path = (dir.path() / "gone.mp3").string(),
+                                     .status = good.status};
+        auto chosen = choose_file(with({gone, good}));
+        REQUIRE(chosen);
+        CHECK(chosen->path == readable.string());
+
+        auto none = choose_file(with({gone}));
+        REQUIRE(!none);
+        CHECK(none.error().reason == NotChosenReason::Unavailable);
+        CHECK(none.error().path == gone.full_path);
+        CHECK(!none.error().why.empty());
+    }
+
+    SECTION("a candidate that can't be opened is passed over") {
+        if (::geteuid() == 0) {
+            SKIP("root opens a file with mode 000");
+        }
+        const fs::path locked = dir.path() / "locked.mp3";
+        write_file(locked, "locked");
+        const AnalysisCandidate shut = scanned(locked);
+        fs::permissions(locked, fs::perms::none);
+        auto chosen = choose_file(with({shut, good}));
+        REQUIRE(chosen);
+        CHECK(chosen->path == readable.string());
+
+        auto first = choose_file(with({good, shut}));
+        REQUIRE(first);
+        CHECK(first->path == readable.string());
+        auto only = choose_file(with({shut}));
+        REQUIRE(!only);
+        CHECK(only.error().reason == NotChosenReason::Unavailable);
+        CHECK(only.error().path == shut.full_path);
+        CHECK(only.error().why == std::error_code{EACCES, std::system_category()}.message());
+    }
+
+    SECTION("a candidate that isn't a regular file is passed over") {
+        const fs::path fifo = dir.path() / "fifo.mp3";
+        REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+        const AnalysisCandidate pipe = scanned(fifo);
+        auto only = choose_file(with({pipe}));
+        REQUIRE(!only);
+        CHECK(only.error().reason == NotChosenReason::Unavailable);
+        CHECK(only.error().why == "it isn't a regular file");
+        CHECK(choose_file(with({pipe, good})));
+    }
+
+    SECTION("a rewritten candidate has changed") {
+        const fs::path rewritten = dir.path() / "rewritten.mp3";
+        write_file(rewritten, "before");
+        const AnalysisCandidate old = scanned(rewritten);
+        write_file(rewritten, "after, and longer");
+        auto chosen = choose_file(with({old, good}));
+        REQUIRE(chosen);
+        CHECK(chosen->path == readable.string());
+
+        const AnalysisCandidate gone{.full_path = (dir.path() / "gone.mp3").string(),
+                                     .status = good.status};
+        auto changed = choose_file(with({old, gone}));
+        REQUIRE(!changed);
+        CHECK(changed.error().reason == NotChosenReason::Changed);
+        CHECK(changed.error().path == gone.full_path);
+    }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which tracks an analyze() run covers, and which need analyzing
-// (specs/analysis-storage/spec.md requirements 10, 11, and 24).
+// Which tracks an analyze() run covers, which need analyzing, and which file
+// to ask for (specs/analysis-storage/spec.md requirements 10, 11, 12, and 24).
 
 #include "analyze_plan.h"
 
@@ -13,6 +13,7 @@
 #include <SQLiteCpp/Database.h>
 #include <SQLiteCpp/Statement.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -244,6 +245,48 @@ std::expected<AnalysisPlan, AnalyzeFailure> plan_analysis(SQLite::Database& db,
         track.needs_analyzing = needs_analyzing(track, cache_folder, all, versions);
     }
     return plan;
+}
+
+std::expected<ChosenFile, NotChosen> choose_file(const PlannedTrack& track) {
+    bool changed = false;
+    std::string why = "it has no files";
+    std::string last;
+    for (const AnalysisCandidate& candidate : track.candidates) {
+        last = candidate.full_path;
+        int fd = -1;
+        for (;;) {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open() is variadic
+            fd = ::open(last.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+            if (fd >= 0 || errno != EINTR) {
+                break;
+            }
+        }
+        if (fd < 0) {
+            why = error_text(errno);
+            continue;
+        }
+        ipc::Fd file{fd};
+        struct stat info{};
+        if (::fstat(file.get(), &info) != 0) {
+            why = error_text(errno);
+            continue;
+        }
+        if (!S_ISREG(info.st_mode)) {
+            why = "it isn't a regular file";
+            continue;
+        }
+        if (status_of(info) != candidate.status) {
+            changed = true;
+            continue;
+        }
+        return ChosenFile{.file = std::move(file), .path = last};
+    }
+    if (changed) {
+        return std::unexpected{
+            NotChosen{.reason = NotChosenReason::Changed, .path = std::move(last), .why = {}}};
+    }
+    return std::unexpected{NotChosen{
+        .reason = NotChosenReason::Unavailable, .path = std::move(last), .why = std::move(why)}};
 }
 
 } // namespace ks::library::detail
