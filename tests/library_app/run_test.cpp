@@ -24,6 +24,7 @@
 namespace {
 
 namespace fs = std::filesystem;
+using ks::library_app::AnalyzeTracks;
 using ks::library_app::FolderAdd;
 using ks::library_app::FolderList;
 using ks::library_app::FolderRemove;
@@ -233,6 +234,23 @@ TEST_CASE("ks-library run: a reader creates nothing", "[library-app]") {
     CHECK(result.out.empty());
     CHECK(result.err.empty());
     CHECK(!fs::exists(library));
+}
+
+TEST_CASE("ks-library run: analyze, not wired yet, creates nothing", "[library-app]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const fs::path cache = dir.path() / "cache";
+    const Result result = run({.library_dir = library,
+                               .runtime_dir = dir.path() / "run",
+                               .cache_dir = cache,
+                               .request = AnalyzeTracks{.all = true, .folders = {}}});
+    CHECK(result.status == kExitFailed);
+    CHECK(result.out.empty());
+    CHECK(result.err.starts_with("ks-library: "));
+    CHECK(lines(result.err) == 1);
+    CHECK(!fs::exists(library));
+    CHECK(!fs::exists(cache));
 }
 
 TEST_CASE("ks-library run: search", "[library-app]") {

@@ -227,6 +227,10 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
         }
         return analyze_files(dir, *analyze, out, err);
     }
+    if (std::holds_alternative<AnalyzeTracks>(invocation.request)) {
+        // Not wired yet: neither the library nor the cache folder is touched.
+        return fail(err, "analyze isn't available yet");
+    }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {
         return fail(err, folder.error());
