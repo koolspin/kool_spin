@@ -1,6 +1,6 @@
 # Feature: The BPM evaluation (step 7a)
 
-- **Status:** Draft. Once the maintainer approves it, this file is protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-18. Protected: build loops can't change it.
 - **Roadmap:** Phase 2, step 7 (ADR 0004 §9 and §11)
 - **Built by:** interactive, since all of it is protected. Tuning the analyzer against it is step 7b, a loop with a spec of its own.
 
@@ -153,8 +153,10 @@ The gates:
 
 ## Open questions
 
-1. **Which annotations?** Proposed: the second (Schreiber and Müller, 2018) only. They're the corrected set that recent papers report, and the only one with a stated licence. The first could be scored too, for comparison with older papers, but not gated.
-2. **The grid score on the synthetic set** (requirement 8): proposed, with 10 ms and 0.1%. It's the score that says whether a grid is usable, which tempo scores don't.
-3. **The synthetic gate only without sanitizers** (requirement 18): proposed.
-4. **Step 7b as a separate spec,** after this one merges: a loop changes `src/analysis/`, raising `kBeatsVersion`, and its goal is a better GiantSteps Accuracy1 with no score worse; the maintainer provides the audio folder, since the loop's sandbox reaches only GitHub. Its first lead is the two-thirds errors.
-5. **6a's real-music check:** did it record disagreements that should become synthetic patterns, or notes for step 7b?
+None. The maintainer decided these on 2026-12-18, with the spec:
+
+1. **The second annotations only** (Schreiber and Müller, 2018; requirement 12). They're the corrected set that recent papers report, and the only one with a stated licence. The first aren't scored.
+2. **The grid score on the synthetic set** (requirement 8), at 10 ms and 0.1%: it's the score that says whether a grid is usable, which tempo scores don't.
+3. **The synthetic gate runs only without sanitizers** (requirement 18): under them, the analyzer is already tested by the analysis-job tests and fuzzed.
+4. **Step 7b, tuning, has a spec of its own,** after this step merges: a loop changes `src/analysis/`, raising `kBeatsVersion`, aiming at a better GiantSteps Accuracy1 with no score worse, and starting from the two-thirds errors. The maintainer provides the audio folder, since the loop's sandbox reaches only GitHub. It also chooses the default range (requirement 22).
+5. **No disagreements were recorded** by step 6a's real-music check, so nothing from it becomes a synthetic pattern or a lead for step 7b.
