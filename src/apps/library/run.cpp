@@ -8,11 +8,13 @@
 
 #include <ks/ipc/messages.h>
 #include <ks/ipc/runtime_dir.h>
+#include <ks/library/analysis_cache.h>
 #include <ks/library/database.h>
 #include <ks/library/folders.h>
 #include <ks/library/paths.h>
 #include <ks/library/search.h>
 
+#include "analyze.h"
 #include "read.h"
 #include "scan.h"
 #include "text.h"
@@ -172,6 +174,53 @@ int scan(const Folder& folder, const Invocation& invocation, const ScanFolders& 
     return scan_folders(*database, dir, request, out, err);
 }
 
+/// `analyze` (specs/analysis-storage/spec.md requirements 5, 20, 21, and 23):
+/// the paths are checked, and the cache folder made and checked, before the
+/// library is opened.
+int analyze(const Invocation& invocation, const AnalyzeTracks& request, std::ostream& out,
+            std::ostream& err) {
+    const std::filesystem::path dir =
+        invocation.runtime_dir.value_or(ipc::default_runtime_directory_path());
+    if (const std::optional<std::string> problem = check_absolute(dir); problem) {
+        return fail(err, *problem);
+    }
+    for (const std::filesystem::path& path : request.folders) {
+        if (const std::optional<std::string> problem = check_absolute(path); problem) {
+            return fail(err, *problem);
+        }
+    }
+    const bool named = invocation.cache_dir.has_value();
+    std::optional<std::filesystem::path> cache = invocation.cache_dir;
+    if (!cache) {
+        cache = library::default_cache_directory_path();
+        if (!cache) {
+            return fail(err, "no cache folder: HOME isn't set, and the user database has no home "
+                             "directory; name one with --cache-dir");
+        }
+    } else if (!cache->is_absolute()) {
+        // Only when the working directory couldn't be read (main_entry()).
+        return fail(
+            err, std::format("can't make the cache folder's path absolute: {}", cache->string()));
+    }
+    if (const std::expected<void, std::string> prepared =
+            library::prepare_cache_folder(*cache, named);
+        !prepared) {
+        return fail(err, prepared.error());
+    }
+
+    const std::expected<Folder, std::string> folder = pick_folder(invocation);
+    if (!folder) {
+        return fail(err, folder.error());
+    }
+    std::expected<library::Database, library::OpenFailure> database =
+        library::open_writer(folder->path, folder->named);
+    if (!database) {
+        return fail(err, database.error().message);
+    }
+    warn(err, *database);
+    return analyze_tracks(*database, dir, *cache, request, out, err);
+}
+
 /// `search` (specs/search/spec.md requirements 14 to 16): a reader, so a
 /// library that doesn't exist yet is empty and isn't created.
 int search(const Folder& folder, const SearchFiles& request, std::ostream& out, std::ostream& err) {
@@ -226,6 +275,9 @@ int run(const Invocation& invocation, std::ostream& out, std::ostream& err) {
             return fail(err, *problem);
         }
         return analyze_files(dir, *analyze, out, err);
+    }
+    if (const auto* tracks = std::get_if<AnalyzeTracks>(&invocation.request); tracks != nullptr) {
+        return analyze(invocation, *tracks, out, err);
     }
     const std::expected<Folder, std::string> folder = pick_folder(invocation);
     if (!folder) {

@@ -9,11 +9,14 @@
 
 #include <SQLiteCpp/SQLiteCpp.h>
 #include <catch2/catch_test_macros.hpp>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -24,6 +27,7 @@
 namespace {
 
 namespace fs = std::filesystem;
+using ks::library_app::AnalyzeTracks;
 using ks::library_app::FolderAdd;
 using ks::library_app::FolderList;
 using ks::library_app::FolderRemove;
@@ -233,6 +237,98 @@ TEST_CASE("ks-library run: a reader creates nothing", "[library-app]") {
     CHECK(result.out.empty());
     CHECK(result.err.empty());
     CHECK(!fs::exists(library));
+}
+
+TEST_CASE("ks-library run: analyze", "[library-app]") {
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const fs::path library = dir.path() / "library";
+    const fs::path cache = dir.path() / "cache";
+    const fs::path music = dir.path() / "music";
+    const fs::path nowhere = dir.path() / "nowhere";
+    fs::create_directory(music);
+
+    // A cache folder that's a file: one line naming --cache-dir, status 1,
+    // and no library created.
+    const fs::path file = dir.path() / "file";
+    std::ofstream{file} << "not a folder\n";
+    const Result refused = run({.library_dir = library,
+                                .runtime_dir = nowhere,
+                                .cache_dir = file,
+                                .request = AnalyzeTracks{}});
+    CHECK(refused.status == kExitFailed);
+    CHECK(refused.out.empty());
+    CHECK(lines(refused.err) == 1);
+    CHECK(refused.err.starts_with("ks-library: --cache-dir " + file.string()));
+    CHECK(!fs::exists(library));
+
+    // An empty library: nothing printed, status 0, the cache folder made, and
+    // no kool_spin needed.
+    const Result empty = run({.library_dir = library,
+                              .runtime_dir = nowhere,
+                              .cache_dir = cache,
+                              .request = AnalyzeTracks{}});
+    CHECK(empty.status == kExitOk);
+    CHECK(empty.out.empty());
+    CHECK(empty.err.empty());
+    CHECK(fs::is_directory(cache));
+
+    REQUIRE(run({.library_dir = library, .request = FolderAdd{.path = music}}).status == kExitOk);
+
+    // A folder not in the library: one line, status 1.
+    const Result unknown =
+        run({.library_dir = library,
+             .runtime_dir = nowhere,
+             .cache_dir = cache,
+             .request = AnalyzeTracks{.all = false, .folders = {dir.path() / "other"}}});
+    CHECK(unknown.status == kExitFailed);
+    CHECK(unknown.out.empty());
+    CHECK(lines(unknown.err) == 1);
+    CHECK(unknown.err.starts_with("ks-library: "));
+
+    // A track to analyze, with no kool_spin: one line saying so, the counts,
+    // and status 1.
+    const fs::path song = music / "a.mp3";
+    std::ofstream{song} << "not really music\n";
+    struct stat info{};
+    REQUIRE(::stat(song.c_str(), &info) == 0);
+#ifdef __APPLE__
+    const timespec mtime = info.st_mtimespec;
+    const timespec ctime = info.st_ctimespec;
+#else
+    const timespec mtime = info.st_mtim;
+    const timespec ctime = info.st_ctim;
+#endif
+    const auto nanoseconds = [](const timespec& time) {
+        return (static_cast<std::int64_t>(time.tv_sec) * 1'000'000'000) +
+               static_cast<std::int64_t>(time.tv_nsec);
+    };
+    {
+        auto writer = ks::library::open_writer(library, true);
+        REQUIRE(writer.has_value());
+        SQLite::Database& db = *writer->connection();
+        db.exec("INSERT INTO tracks (id, hash, hash_version, codec, sample_rate, channels, frames) "
+                "VALUES (1, zeroblob(16), 2, 'mp3', 44100, 2, 1)");
+        SQLite::Statement insert{
+            db, "INSERT INTO files (folder_id, path, size, mtime_ns, ctime_ns, added_at, "
+                "track_id, title, artist, album, album_artist, genre, comment, composer, "
+                "remixer, label, grouping, year, track_number, bpm, initial_key) VALUES ("
+                "(SELECT id FROM music_folders), 'a.mp3', ?, ?, ?, 0, 1, '', '', '', '', '', "
+                "'', '', '', '', '', '', '', '', '')"};
+        insert.bind(1, static_cast<std::int64_t>(info.st_size));
+        insert.bind(2, nanoseconds(mtime));
+        insert.bind(3, nanoseconds(ctime));
+        insert.exec();
+    }
+    const Result unreached = run({.library_dir = library,
+                                  .runtime_dir = nowhere,
+                                  .cache_dir = cache,
+                                  .request = AnalyzeTracks{}});
+    CHECK(unreached.status == kExitFailed);
+    CHECK(unreached.out == "1 tracks: 0 analyzed, 0 refused, 1 unavailable, 0 changed, "
+                           "0 unchanged\n");
+    CHECK(lines(unreached.err) == 1);
+    CHECK(unreached.err.starts_with("ks-library: can't reach kool_spin in " + nowhere.string()));
 }
 
 TEST_CASE("ks-library run: search", "[library-app]") {

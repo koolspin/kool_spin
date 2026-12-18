@@ -88,8 +88,8 @@ TEST_CASE("Search index: a new library has files_search and its triggers", "[lib
     REQUIRE(!dir.path().empty());
     auto writer = ks::library::open_writer(dir.path() / "library", true);
     REQUIRE(writer.has_value());
-    CHECK(writer->schema_version() == 3);
-    CHECK(ks::library::kSchemaVersion == 3);
+    CHECK(writer->schema_version() == ks::library::kSchemaVersion);
+    CHECK(ks::library::kSchemaVersion >= 3);
     SQLite::Database& db = *writer->connection();
 
     CHECK(count_schema(db, "table", "files_search") == 1);
@@ -118,7 +118,7 @@ TEST_CASE("Search index: a version 2 library with files is migrated and indexed"
 
     auto writer = ks::library::open_writer(library, true);
     REQUIRE(writer.has_value());
-    CHECK(writer->schema_version() == 3);
+    CHECK(writer->schema_version() == ks::library::kSchemaVersion);
     SQLite::Database& db = *writer->connection();
     check_integrity(db);
     CHECK(matches(db, "aerodynamic") == 1);

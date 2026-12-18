@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-library's command line (specs/library-core/spec.md requirements 23, 24,
 // and 26; specs/library-jobs/spec.md requirement 17; specs/scanner/spec.md
-// requirement 25; specs/search/spec.md requirement 14). Reads nothing but its
+// requirement 25; specs/search/spec.md requirement 14;
+// specs/analysis-storage/spec.md requirement 21). Reads nothing but its
 // arguments and the working directory given.
 
 #include <ks/library_app/options.h>
@@ -104,6 +105,26 @@ std::expected<Request, std::string> scan_command(std::span<const std::string_vie
     return scan;
 }
 
+/// `analyze`, with `folders`, the words after it
+/// (specs/analysis-storage/spec.md requirement 21): each resolved as scan's
+/// are, duplicates kept for library::analyze() to merge.
+std::expected<Request, std::string>
+analyze_tracks_command(std::span<const std::string_view> folders, bool long_format, bool all,
+                       const std::filesystem::path& cwd) {
+    if (long_format) {
+        return fail("--long goes only with folder list");
+    }
+    if (std::ranges::any_of(folders, &std::string_view::empty)) {
+        return fail("analyze needs paths that aren't empty");
+    }
+    AnalyzeTracks analyze{.all = all, .folders = {}};
+    analyze.folders.reserve(folders.size());
+    for (const std::string_view folder : folders) {
+        analyze.folders.push_back(resolve(folder, cwd));
+    }
+    return analyze;
+}
+
 /// `search`, with `words`, the words after it (specs/search/spec.md
 /// requirement 14): joined with one space each, and refused as
 /// library::search() would refuse them.
@@ -140,12 +161,16 @@ std::expected<Request, std::string> search_command(std::span<const std::string_v
 std::expected<Request, std::string> parse_command(std::span<const std::string_view> words,
                                                   bool long_format, bool full,
                                                   std::optional<std::size_t> limit, bool beats,
-                                                  bool waveform, const std::filesystem::path& cwd) {
+                                                  bool waveform, bool all,
+                                                  const std::filesystem::path& cwd) {
     if (words.empty()) {
         return fail("no command");
     }
     if (words.front() != "analyze-file" && (beats || waveform)) {
         return fail("--beats and --waveform go only with analyze-file");
+    }
+    if (words.front() != "analyze" && all) {
+        return fail("--all goes only with analyze");
     }
     if (words.front() == "search") {
         return search_command(words.subspan(1), long_format, full, limit);
@@ -158,6 +183,9 @@ std::expected<Request, std::string> parse_command(std::span<const std::string_vi
     }
     if (full) {
         return fail("--full goes only with scan");
+    }
+    if (words.front() == "analyze") {
+        return analyze_tracks_command(words.subspan(1), long_format, all, cwd);
     }
     if (words.front() == "read") {
         return read_command(words.subspan(1), long_format);
@@ -203,12 +231,14 @@ std::expected<Request, std::string> parse_command(std::span<const std::string_vi
 struct Split {
     std::optional<std::filesystem::path> library_dir;
     std::optional<std::filesystem::path> runtime_dir;
+    std::optional<std::filesystem::path> cache_dir;
     bool help = false;
     bool long_format = false;
     bool full = false;
     std::optional<std::size_t> limit;
     bool beats = false;
     bool waveform = false;
+    bool all = false;
     std::vector<std::string_view> words;
 };
 
@@ -267,12 +297,17 @@ std::expected<void, std::string> take_flag(std::string_view option, bool& flag) 
 std::expected<Split, std::string> split(std::span<const std::string_view> args,
                                         const std::filesystem::path& cwd) {
     Split out;
-    auto& [library_dir, runtime_dir, help, long_format, full, limit, beats, waveform, words] = out;
+    auto& [library_dir, runtime_dir, cache_dir, help, long_format, full, limit, beats, waveform,
+           all, words] = out;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string_view arg = args[i];
         std::expected<void, std::string> taken;
         if (arg == "--library-dir" || arg == "--runtime-dir") {
             taken = take_folder(args, i, cwd, arg == "--library-dir" ? library_dir : runtime_dir);
+        } else if (arg == "--cache-dir") {
+            taken = take_folder(args, i, cwd, cache_dir);
+        } else if (arg == "--all") {
+            taken = take_flag(arg, all);
         } else if (arg == "--limit") {
             taken = take_limit(args, i, limit);
         } else if (arg == "--long") {
@@ -309,25 +344,32 @@ std::expected<Invocation, std::string> parse(std::span<const std::string_view> a
         if (args.size() != 1) {
             return fail("--help goes alone");
         }
-        return Invocation{
-            .library_dir = std::nullopt, .runtime_dir = std::nullopt, .request = Help{}};
+        return Invocation{.library_dir = std::nullopt,
+                          .runtime_dir = std::nullopt,
+                          .cache_dir = std::nullopt,
+                          .request = Help{}};
     }
     auto request = parse_command(line->words, line->long_format, line->full, line->limit,
-                                 line->beats, line->waveform, cwd);
+                                 line->beats, line->waveform, line->all, cwd);
     if (!request) {
         return std::unexpected{std::move(request.error())};
     }
     const bool reads = std::holds_alternative<ReadFiles>(*request) ||
                        std::holds_alternative<AnalyzeFiles>(*request);
-    const bool scans = std::holds_alternative<ScanFolders>(*request);
+    const bool analyzes = std::holds_alternative<AnalyzeTracks>(*request);
+    const bool scans = std::holds_alternative<ScanFolders>(*request) || analyzes;
     if (reads && line->library_dir) {
         return fail("--library-dir doesn't go with read or analyze-file");
     }
     if (!reads && !scans && line->runtime_dir) {
-        return fail("--runtime-dir goes only with read, analyze-file, and scan");
+        return fail("--runtime-dir goes only with read, analyze-file, scan, and analyze");
+    }
+    if (!analyzes && line->cache_dir) {
+        return fail("--cache-dir goes only with analyze");
     }
     return Invocation{.library_dir = std::move(line->library_dir),
                       .runtime_dir = std::move(line->runtime_dir),
+                      .cache_dir = std::move(line->cache_dir),
                       .request = std::move(*request)};
 }
 
@@ -340,6 +382,8 @@ std::string usage() {
            "                  <file>...\n"
            "       ks-library [--library-dir <path>] [--runtime-dir <path>] scan [--full]\n"
            "                  [<folder>...]\n"
+           "       ks-library [--library-dir <path>] [--runtime-dir <path>]\n"
+           "                  [--cache-dir <path>] analyze [--all] [<folder>...]\n"
            "       ks-library [--library-dir <path>] search [--limit <n>] [<word>...]\n"
            "       ks-library --help\n"
            "\n"
@@ -364,6 +408,13 @@ std::string usage() {
            "                         folders named (default: every one); files that\n"
            "                         are new or changed are read by kool_spin, which\n"
            "                         must be running; --full reads every file again\n"
+           "  analyze [--all] [<folder>...]\n"
+           "                         have kool_spin, which must be running when there's\n"
+           "                         work, analyze the tracks in the music folders\n"
+           "                         named (default: every one) that were never\n"
+           "                         analyzed, were analyzed by other versions, or\n"
+           "                         whose cache file is missing; --all analyzes every\n"
+           "                         track again\n"
            "  search [--limit <n>] [<word>...]\n"
            "                         list the files whose tags or path hold the words,\n"
            "                         by artist and title, one per line: artist, title,\n"
@@ -379,7 +430,9 @@ std::string usage() {
            "                         user's data folder)\n"
            "  --runtime-dir <path>   the folder that holds kool_spin's socket (default:\n"
            "                         kool_spin's own default)\n"
-           "  --help                 print this and exit\n";
+           "  --cache-dir <path>     the folder that holds the analyses' cache files\n"
+           "                         (default: kool_spin in the user's cache folder)\n"
+           "  --help                print this and exit\n";
 }
 
 } // namespace ks::library_app

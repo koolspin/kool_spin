@@ -112,10 +112,11 @@ TEST_CASE("Search: schema version 3", "[search]") {
         std::expected<ks::library::Database, ks::library::OpenFailure> db =
             ks::library::open_writer(library, true, at(kT0));
         REQUIRE(db.has_value());
-        CHECK(ks::library::kSchemaVersion == 3);
-        CHECK(db->schema_version() == 3);
+        // Later steps add versions of their own.
+        CHECK(ks::library::kSchemaVersion >= 3);
+        CHECK(db->schema_version() == ks::library::kSchemaVersion);
         SQLite::Database& connection = *db->connection();
-        CHECK(connection.execAndGet("PRAGMA user_version").getInt() == 3);
+        CHECK(connection.execAndGet("PRAGMA user_version").getInt() == ks::library::kSchemaVersion);
         CHECK(columns(connection, "files_search") ==
               std::vector<std::string>{"title", "artist", "album", "genre", "comment", "remixer",
                                        "label", "path"});
@@ -154,7 +155,7 @@ TEST_CASE("Search: schema version 3", "[search]") {
             std::expected<ks::library::Database, ks::library::OpenFailure> db =
                 ks::library::open_writer(library, true, at(kT0 + 60s));
             REQUIRE(db.has_value());
-            CHECK(db->schema_version() == 3);
+            CHECK(db->schema_version() == ks::library::kSchemaVersion);
             CHECK(db->backup() == ks::library::BackupOutcome::Made);
         }
         REQUIRE(backups(library).size() == 1);
@@ -168,7 +169,7 @@ TEST_CASE("Search: schema version 3", "[search]") {
         CHECK(paths_found_in(library, "old artist").size() == 3);
     }
 
-    SECTION("a version 1 library is migrated to version 3") {
+    SECTION("a version 1 library is migrated to the program's version") {
         const fs::path library = dir.path() / "older";
         {
             std::expected<ks::library::Database, ks::library::OpenFailure> db =
@@ -180,7 +181,7 @@ TEST_CASE("Search: schema version 3", "[search]") {
         std::expected<ks::library::Database, ks::library::OpenFailure> db =
             ks::library::open_writer(library, true, at(kT0 + 60s));
         REQUIRE(db.has_value());
-        CHECK(db->schema_version() == 3);
+        CHECK(db->schema_version() == ks::library::kSchemaVersion);
         CHECK(columns(*db->connection(), "files_search").size() == 8);
     }
 }

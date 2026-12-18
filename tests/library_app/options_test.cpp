@@ -320,6 +320,100 @@ TEST_CASE("ks-library options: scan", "[library_app]") {
     }
 }
 
+TEST_CASE("ks-library options: analyze's usage errors", "[library_app]") {
+    const std::vector<std::vector<std::string_view>> usage_errors{
+        {"analyze", "--all", "--all"},
+        {"--all", "analyze", "--all"},
+        {"scan", "--all"},
+        {"search", "--all"},
+        {"folder", "list", "--all"},
+        {"read", "a.flac", "--all"},
+        {"--all"},
+        {"--cache-dir", "/cache", "scan"},
+        {"--cache-dir", "/cache", "search", "x"},
+        {"--cache-dir", "/cache", "read", "a.flac"},
+        {"--cache-dir", "/cache", "analyze-file", "a.flac"},
+        {"--cache-dir", "/cache", "folder", "list"},
+        {"--cache-dir", "/cache", "--help"},
+        {"--cache-dir", "/cache", "--cache-dir", "/cache", "analyze"},
+        {"--cache-dir", "", "analyze"},
+        {"analyze", "--cache-dir"},
+        {"analyze", ""},
+        {"analyze", "/music", ""},
+        {"analyze", "--long"},
+        {"analyze", "--full"},
+        {"analyze", "--limit", "5"},
+        {"analyze", "--beats"},
+        {"analyze", "--runtime-dir"},
+        {"--all", "--help"},
+    };
+    for (const std::vector<std::string_view>& args : usage_errors) {
+        CAPTURE(args);
+        const auto parsed = parse(args);
+        REQUIRE(!parsed);
+        CHECK(!parsed.error().empty());
+        CHECK(parsed.error().find('\n') == std::string::npos);
+    }
+}
+
+TEST_CASE("ks-library options: analyze", "[library_app]") {
+    SECTION("every folder") {
+        const auto parsed = parse({"analyze"});
+        REQUIRE(parsed);
+        const auto* const analyze = std::get_if<app::AnalyzeTracks>(&parsed->request);
+        REQUIRE(analyze != nullptr);
+        CHECK_FALSE(analyze->all);
+        CHECK(analyze->folders.empty());
+        CHECK_FALSE(parsed->library_dir.has_value());
+        CHECK_FALSE(parsed->runtime_dir.has_value());
+        CHECK_FALSE(parsed->cache_dir.has_value());
+    }
+    SECTION("folders resolved as scan's, in order, duplicates kept") {
+        const auto parsed = parse({"analyze", "music/../songs/", "/abs", "/abs"});
+        REQUIRE(parsed);
+        const auto* const analyze = std::get_if<app::AnalyzeTracks>(&parsed->request);
+        REQUIRE(analyze != nullptr);
+        CHECK(analyze->folders == std::vector<fs::path>{"/work/here/songs/", "/abs", "/abs"});
+    }
+    SECTION("--all anywhere") {
+        const std::vector<std::vector<std::string_view>> lines{
+            {"--all", "analyze", "/music"},
+            {"analyze", "--all", "/music"},
+            {"analyze", "/music", "--all"},
+        };
+        for (const std::vector<std::string_view>& args : lines) {
+            CAPTURE(args);
+            const auto parsed = parse(args);
+            REQUIRE(parsed);
+            const auto* const analyze = std::get_if<app::AnalyzeTracks>(&parsed->request);
+            REQUIRE(analyze != nullptr);
+            CHECK(analyze->all);
+            CHECK(analyze->folders == std::vector<fs::path>{"/music"});
+        }
+    }
+    SECTION("--library-dir, --runtime-dir, and --cache-dir, made absolute") {
+        const auto parsed = parse(
+            {"--library-dir", "lib", "analyze", "--runtime-dir", "run", "--cache-dir", "cache"});
+        REQUIRE(parsed);
+        CHECK(parsed->library_dir == std::optional<fs::path>{"/work/here/lib"});
+        CHECK(parsed->runtime_dir == std::optional<fs::path>{"/work/here/run"});
+        CHECK(parsed->cache_dir == std::optional<fs::path>{"/work/here/cache"});
+        CHECK(std::holds_alternative<app::AnalyzeTracks>(parsed->request));
+    }
+    SECTION("a folder named analyze is a folder") {
+        const auto parsed = parse({"analyze", "analyze"});
+        REQUIRE(parsed);
+        const auto* const analyze = std::get_if<app::AnalyzeTracks>(&parsed->request);
+        REQUIRE(analyze != nullptr);
+        CHECK(analyze->folders == std::vector<fs::path>{"/work/here/analyze"});
+    }
+    SECTION("--help shows it") {
+        const std::string text = app::usage();
+        CHECK(text.find("analyze [--all] [<folder>...]") != std::string::npos);
+        CHECK(text.find("--cache-dir <path>") != std::string::npos);
+    }
+}
+
 TEST_CASE("ks-library options: read", "[library_app]") {
     const auto plain = parse({"read", "a.flac", "/music/b.mp3"});
     REQUIRE(plain.has_value());
