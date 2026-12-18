@@ -55,7 +55,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 api="repos/{owner}/{repo}/actions"
 # Bump the version when parse_log changes what it finds, so cached results are redone.
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/kool_spin/ci-flakes/v3"
-mkdir -p "$cache/attempts" "$cache/jobs"
+# Private folders: ks-library analyze shares kool_spin/ in the cache folder,
+# and refuses it if the group or others can write to it.
+(umask 077 && mkdir -p "$cache/attempts" "$cache/jobs")
 tab=$'\t'
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
