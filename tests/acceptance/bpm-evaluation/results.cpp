@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace ks::bpm_evaluation {

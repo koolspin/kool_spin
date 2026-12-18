@@ -7,6 +7,7 @@
 
 #include <ks/analysis/grid.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>

@@ -2,6 +2,7 @@
 
 #include "evaluate.h"
 
+#include <cstddef>
 #include <iostream>
 #include <span>
 #include <string_view>
