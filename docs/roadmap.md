@@ -143,7 +143,7 @@ Exit criteria:
 
 - [ ] `[auto]` Search over a synthetic 100k-track library returns in under 20 ms at p95.
 - [ ] `[auto]` Rescanning an unchanged 10k-track library takes seconds, not minutes.
-- [x] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions. *"BPM: the synthetic set" on every pull request, and the nightly job "BPM / GiantSteps" (step 7a; `specs/bpm-evaluation/spec.md`): `ks_bpm_eval` fails if a score drops more than one point below its committed baseline. Recorded on 2026-12-18: Accuracy1 64.58%, Accuracy2 100%, and grid 37.50% on the synthetic set; Accuracy1 36.76% and Accuracy2 54.01% on GiantSteps.*
+- [x] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions. *"BPM: the synthetic set" on every pull request, and the nightly job "BPM / GiantSteps" (step 7a; `specs/bpm-evaluation/spec.md`): `ks_bpm_eval` fails if a score drops more than one point below its committed baseline. Recorded on 2026-12-18: Accuracy1 64.58%, Accuracy2 100%, and grid 41.67% on the synthetic set; Accuracy1 36.76% and Accuracy2 54.01% on GiantSteps.*
 - [ ] `[auto]` A worker crashing on a malformed file flags that file, and the scan continues. Tag parsing is fuzzed.
 - [x] `[auto]` Killing the database-owning process mid-write leaves the database consistent. *"Library: killed mid-write", "Library: killed mid-migration", and "Library: killed mid-backup" (step 2, pull request #77): a writer killed with `SIGKILL` at random moments leaves a database that passes `PRAGMA integrity_check`, with every transaction all there or not at all, and no damaged backup, on Linux and macOS.*
 - [ ] `[manual]` Scanning and analysis at full load cause no audio underruns during playback.

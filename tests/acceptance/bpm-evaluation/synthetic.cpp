@@ -289,7 +289,10 @@ std::vector<SyntheticTrack> synthetic_set() {
             track.bpm = bpm;
             track.rate = n % 2 == 0 ? 44'100 : 48'000;
             track.seconds = (n / 2) % 2 == 0 ? 30.0 : 120.0;
-            const double phase = std::fmod(0.13 + (0.29 * n), 1.0);
+            // In whole hundredths of a beat: the fourth track's phase wraps to
+            // exactly 0, which a sum of doubles may miss by a rounding that
+            // differs between platforms, moving the track by a whole beat.
+            const double phase = ((13 + (29 * n)) % 100) / 100.0;
             track.first_beat = phase * track.period();
             track.intro = n == 3 || n == 7;
             track.breakdown = n == 2 || n == 6;

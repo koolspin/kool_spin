@@ -57,7 +57,11 @@ TEST_CASE("BPM: the synthetic set is deterministic", "[bpm-evaluation]") {
         CHECK(track.breakdown == (n == 2 || n == 6));
         CHECK(track.first_beat >= 0.0);
         CHECK(track.first_beat < track.period());
-        phases.insert(std::round(100.0 * track.first_beat / track.period()));
+        // The same phase on every platform: the fourth track's is 0, not
+        // almost a whole beat.
+        const double phase = std::round(100.0 * track.first_beat / track.period());
+        CHECK(phase == (13 + (29 * n)) % 100);
+        phases.insert(phase);
     }
     for (const auto& [pattern, count] : per_pattern) {
         CAPTURE(pattern);
