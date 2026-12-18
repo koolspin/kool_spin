@@ -220,7 +220,7 @@ Analyzing (`analyze_test.cpp`), with the fake analyst:
 Killed and timed (`killed_test.cpp`), with a helper program the tests build, which scans and analyzes through `ks::library` with the fake reader and the fake analyst, and prints each batch it commits:
 
 - [ ] `[auto]` **Killed mid-run:** a first run over 2,000 tracks, killed with `SIGKILL` 20 times at random moments: each time, `PRAGMA integrity_check` says `ok`, every analysis the helper reported is there, and every result has a cache file that matches it. Each run after a kill asks only for the tracks without an analysis; the last, unkilled, ends whole, with an analysis for each of the 2,000 tracks. (test: "Analysis storage: killed mid-run")
-- [ ] `[hardware]` **A run with nothing to do takes seconds:** 10,000 tracks in 100 folders, analyzed by the helper with the fake analyst, then a second run by `ks-library analyze`, in a `release` build, from a warm cache, with no `kool_spin` running, prints `10000 tracks: 0 analyzed, 0 refused, 0 unavailable, 0 changed, 10000 unchanged` in under 2 s, on the Linux desktop and the MacBook. (test: "Analysis storage: timing a run with nothing to do")
+- [x] `[hardware]` **A run with nothing to do takes seconds:** 10,000 tracks in 100 folders, analyzed by the helper with the fake analyst, then a second run by `ks-library analyze`, in a `release` build, from a warm cache, with no `kool_spin` running, prints `10000 tracks: 0 analyzed, 0 refused, 0 unavailable, 0 changed, 10000 unchanged` in under 2 s, on the Linux desktop and the MacBook. (test: "Analysis storage: timing a run with nothing to do")
 
 `ks-library analyze` with `kool_spin` (`ks_library_analyze_test.cpp`):
 
@@ -238,8 +238,8 @@ Everywhere:
 
 - [ ] `[auto]` **The earlier steps' tests** all pass, unchanged, except "Search: schema version 3", which counts from `kSchemaVersion` (see **Context**), and `ks_library_args_fuzz`'s seeds.
 - [ ] `[auto]` **Every CI configuration:** all of the above pass on Linux in every preset, and on macOS arm64 in `debug`, `release`, `asan`, and `tsan`.
-- [ ] `[manual]` **Real music,** on Linux and macOS: `ks-library analyze` over the maintainer's library analyzes every track, with no `refused` that the file doesn't deserve; for a few tracks, the stored BPM, folded, and loudness are what `ks-library analyze-file` prints for them. A second run analyzes nothing. Deleting the cache folder makes the next run analyze every track again.
-- [ ] `[manual]` **While playing,** on the Inpulse 500: `ks-library analyze` over a few hundred tracks while a deck plays causes no audible fault, and `late_blocks` in `ks-play status` doesn't rise.
+- [x] `[manual]` **Real music,** on Linux and macOS: `ks-library analyze` over the maintainer's library analyzes every track, with no `refused` that the file doesn't deserve; for a few tracks, the stored BPM, folded, and loudness are what `ks-library analyze-file` prints for them. A second run analyzes nothing. Deleting the cache folder makes the next run analyze every track again.
+- [x] `[manual]` **While playing,** on the Inpulse 500: `ks-library analyze` over a few hundred tracks while a deck plays causes no audible fault, and `late_blocks` in `ks-play status` doesn't rise.
 
 ## Out of scope
 

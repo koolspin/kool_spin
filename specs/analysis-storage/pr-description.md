@@ -24,14 +24,23 @@
 - **Fuzzing (pass 11, `cmake --workflow --preset fuzz`):** `ks_analysis_cache_fuzz` ran 1,000,000 inputs clean in 299 s, and `ks_library_args_fuzz`, with its `analyze` seed, ran 1,000,000 clean in 156 s. The preset fails the same 168 `kool_spin` tests as the others and nothing else. The cache target's checks also run in every preset ("Analysis storage: the fuzz target's checks").
 - **macOS hazards:** the new code has no `std::from_chars`, `std::strtod`, or `std::jthread`. Its three `std::min` calls compare `std::chrono` durations of one type. File status is compared through the scanner's existing helpers, not `st_mtim` directly. macOS CI is still the real check.
 
-## Left for the maintainer
+## Checked by the maintainer
 
-- **The tests that start `kool_spin`**, outside the sandbox: "ks-library analyze: real files", "… a worker crash flags its track", "… an invalid result", "… without kool_spin", and the two `ks-library analyze-file` tests. Also the rest of the 168, which this branch didn't change.
-- `[hardware]` **A run with nothing to do takes seconds** ("Analysis storage: timing a run with nothing to do"), through `tools/hardware.sh`, on the Linux desktop and the MacBook.
-- `[manual]` **Real music**, on Linux and macOS. `ks-library analyze` over the real library should refuse no track that doesn't deserve it. For a few tracks, compare the stored BPM (folded) and loudness with `ks-library analyze-file`. A second run should analyze nothing. Deleting the cache folder should make the next run analyze everything.
-- `[manual]` **While playing**, on the Inpulse 500. Analyzing a few hundred tracks while a deck plays should cause no audible fault, and `late_blocks` should stay flat.
-- `[auto]` **Every CI configuration**, including macOS arm64 and Linux `tsan`. This pass didn't run `tsan`.
-- **Documents** (requirement 33): `CLAUDE.md`'s status should record step 6b.
+- **The tests that start `kool_spin`**, outside the sandbox, in `debug`: all four `ks-library analyze` tests ("real files", "a worker crash flags its track", "an invalid result", "without kool_spin") and the `ks-library analyze-file` tests pass, along with the rest of this step's tests and 6a's.
+- **Linux `tsan`:** the full workflow passes.
+- **macOS:** builds and passes on the MacBook.
+- `[hardware]` **A run with nothing to do takes seconds:** 0.110 s on the Linux desktop and 0.127 s on the MacBook, against 2 s (`docs/hardware/`). Every other `[hardware]` test passed on both machines too; search p95 is unchanged by schema version 4 (8.1 ms and 5.6 ms).
+- `[manual]` **Real music**, on Linux and macOS: passed.
+- `[manual]` **While playing**, on the Inpulse 500: passed.
+
+Still to come: CI on every configuration (`[auto]` **Every CI configuration**).
+
+## After the loop
+
+- **The "changed" line names the file that changed** (`effd74c`): when none of a track's files could be used, the line named the last file tried, which might only have been unreadable. Found at review.
+- **`CLAUDE.md`'s status** records step 6b (`effd74c`), at the maintainer's request (requirement 33).
+- **`tools/ci-flakes.sh` makes its cache folders private** (`a51d7ed`). It shares `kool_spin/` in the cache folder with `ks-library analyze`, and under a umask of 002 made it 775, which `analyze` refuses (requirement 5), as the manual check found. A folder made before this needs `chmod 700` once.
+- **The hardware results** (`b4dd4d8`, `d9b479e`), and the `[hardware]` and `[manual]` criteria ticked in the spec.
 
 ## Deviations and choices
 
@@ -44,7 +53,9 @@ None of these departs from the spec. Each is recorded in the plan:
 - **Under `--all`, or when versions differ,** the cache file isn't checked, since the track is asked for anyway.
 - **The writer `fchmod()`s the `.tmp` file to 0600:** a stale one left by a killed run keeps its old mode through `O_TRUNC`.
 
-## Learnings worth adding to `CLAUDE.md`
+## Learnings from the loop
+
+Not added to `CLAUDE.md`: the first is the codebase's convention already, and the others are about working in the sandbox.
 
 - `open()`/`openat()` are variadic, so clang-tidy (`cppcoreguidelines-pro-type-vararg`) rejects them without the codebase's `NOLINTNEXTLINE(...): open() is variadic` reason, as in `walk.cpp`.
 - In the sandbox, `tools/lint.sh` takes about 7 minutes. Filter its output with `grep -E "^/.*(warning|error):|^lint:"` to see its diagnostics.
@@ -52,6 +63,6 @@ None of these departs from the spec. Each is recorded in the plan:
 
 ## Protected paths
 
-The loop's commits (`bc3e9e5` to the pass 11 commit) touch no protected file. These were made interactively, at the maintainer's request, and need the `protected-paths-approved` label: the spec, ADR 0004's amendments, the acceptance tests and fuzz targets, the change to "Search: schema version 3", and `ks_library_args_fuzz`'s `analyze` seed (`f287479`, `056198d`, `3c5c4d3`).
+The loop's commits (`bc3e9e5` to `5a202b7`) touch no protected file. These need the `protected-paths-approved` label, and were made interactively at the maintainer's request: the spec and ADR 0004's amendments (`f287479`, `056198d`); the acceptance tests and fuzz target, the change to "Search: schema version 3", and `ks_library_args_fuzz`'s `analyze` seed (`3c5c4d3`); `CLAUDE.md`'s status (`effd74c`); and the spec's ticked criteria.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
