@@ -26,6 +26,10 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
   - **Licences:** the dataset's repository states none. The second annotations are published on Zenodo (record 3553625) under CC BY 4.0, which is compatible with GPL-3.0-or-later. ADR 0004's "CC BY-SA 4.0" is the GiantSteps *key* dataset's licence; this amends it.
   - **The analyzer today,** run over all 664 tracks with `ks-library analyze-file` (`release`, `kBeatsVersion` 1), scored against the second annotations (661 tracks): Accuracy1 36.9% and Accuracy2 54.2% folded into 60 to 175 (37.2% and 54.2% as found). Every track got a grid. Against the first annotations: 28.9% and 47.6%. Its commonest error isn't an octave: 212 tracks (32%) are found at about two thirds of their tempo (140 → 93.33, 174 → 116.7), the dotted-beat level of dubstep, drum and bass, and trap, and 63 at about four thirds; Accuracy2 accepts neither. 109 are found at half or twice. Accuracy1 by range, `[L, 2L]`: 32.5% at 70–140, 39.2% at 85–170, 45.5% at 87.5–175, 48.1% at 97.5–195 (the best). No range fixes the two-thirds errors, which is why choosing the default range waits for step 7b (requirement 22).
 
+- **What the baselines found** (2026-12-18, `kBeatsVersion` 1, `release` on the Linux desktop):
+  - **GiantSteps:** Accuracy1 36.76%, Accuracy2 54.01%, over 661 tracks (one track fewer right than above: it's found at 175.0004 BPM, printed as 175.00, which folds to 87.5). Every track was decoded and analyzed. Accuracy1 by range: 31.92% at 70–140, 39.33% at 85–170, 45.23% at 87.5–175, 48.11% at 97.5–195 (the best). 664 analyses take about a minute on 16 cores.
+  - **The synthetic set:** Accuracy1 64.58%, Accuracy2 100.00%, grid 37.50%. Every track is found at its tempo or at half of it. The analyzer finds every `two-step` and `half-time` track at half its tempo (82 to 89, and 67 to 75 BPM), which the range of 60 to 175 keeps, so Accuracy1 counts them wrong. Every drum pattern's grid is right on its 30-second tracks and wrong on its 2-minute ones, which are the ones with an intro or a breakdown without drums: there the tempo is off by 0.3% to 1.5%. Made again without those sections, the same 2-minute tracks are found exactly. A section without drums throws the grid off, a lead for step 7b beside the two-thirds errors.
+
 ## Requirements
 
 ### Where it lives
@@ -49,6 +53,8 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
      --only <name>      analyze only this track; repeatable
    ```
    A missing or unknown command or option, a repeated option other than `--only`, a value out of range, a `--range` that isn't `valid()`, an `--only` that names no track of the set, and an audio folder that isn't a directory are usage errors: one line on standard error starting `ks_bpm_eval: `, nothing on standard output, and status 2. `--only` with `--baseline` or `--write` is a usage error, since a part of a set can't be compared.
+
+   A run prints, on standard output, its results in the results file's format (requirement 14), then the range table (requirement 22), then, with `--baseline`, the comparison (requirement 15).
 4. **Analysis:** each track is analyzed by one `Analyzer`, given the samples in blocks of 4,096 frames. A GiantSteps track is decoded with `Decoder::open()` and `read()`; a synthetic track's samples come from the generator (requirement 9). `--jobs` threads take tracks in the set's order. The results, and so everything printed and written, don't depend on `--jobs`.
 5. **A track that can't be analyzed** (a missing file, or one the decoder refuses or fails on) prints `failed <name>: <reason>` on standard error. The run goes on, the track counts as wrong, and the status is 1.
 
@@ -56,11 +62,11 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
 
 6. **The tempo scored** is the grid's BPM as found, folded into the range (`fold()`). A track with no grid is wrong.
 7. **Accuracy1:** a track is right when the scored tempo `t` is within 4% of the annotated tempo `a`: `|t − a| ≤ 0.04 × a`. **Accuracy2:** right when `t` is within 4% of `a`, `2a`, `3a`, `a/2`, or `a/3`, each time of its own (`|t − k·a| ≤ 0.04 × k·a`). Each score is the percentage of the set's scored tracks that are right.
-8. **On the synthetic set only, a third score, the grid:** a track is right when it's right by Accuracy1, its grid as found is within 0.1% of the true tempo or of half or twice it, and every true beat from the first to the last lies within 10 ms of a line of the grid (`first_beat + i × 60 × rate / bpm`, for whole numbers `i`, negative ones included). This is what a DJ needs from a grid: a 4% tempo error drifts a beat off within 25 beats. GiantSteps has no beat annotations.
+8. **On the synthetic set only, a third score, the grid:** a track is right when it's right by Accuracy1, its grid as found, with its BPM doubled or halved if that brings it within 0.1% of the true tempo, is within 0.1% of it, and every true beat from the first to the last lies within 10 ms of a line of that grid (`first_beat + i × 60 × rate / bpm`, for whole numbers `i`, negative ones included). This is what a DJ needs from a grid: a 4% tempo error drifts a beat off within 25 beats. GiantSteps has no beat annotations. (Amended while building: the grid is taken at the true tempo's level, since at half the tempo a grid has a line only every other beat.)
 
 ### The synthetic set
 
-9. **The generator,** `synthetic.h`, makes each track's samples, true tempo, and true beats from a description, deterministically: its noise comes from its own generator (xorshift, seeded from the track's name), never from `<random>`, whose distributions differ between libstdc++ and libc++. A track is made a block at a time, so the set never needs to be in memory at once.
+9. **The generator,** `synthetic.h`, makes each track's samples, true tempo, and true beats from a description, deterministically: its noise is a hash (SplitMix64's) of the track's name, the hit, and the frame, never from `<random>`, whose distributions differ between libstdc++ and libc++, so that it doesn't depend on how the track is split into reads either. A block is made a hit at a time, and each frame's sum is taken in the same order however the track is split. (Amended while building, from a running xorshift.) A track is made a block at a time, so the set never needs to be in memory at once.
 10. **The tracks,** 48 of them, named `<pattern>-<n>`, such as `four-floor-3`. Six patterns, each at eight tempos spread over its range, with a fraction (none of them a whole number of BPM):
 
     | Pattern | Tempos | What it is |
@@ -73,7 +79,7 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
     | `downtempo` | 80 to 100 | hip-hop: a swung kick and snare pattern, swung hi-hats |
 
     Across each pattern's eight tracks: the rate alternates between 44.1 and 48 kHz; the length between 30 s and 2 minutes; the first beat falls at a different phase of the beat; two tracks begin with 8 bars of a pad without drums, and two have a breakdown of 8 bars without drums in the middle; and a quiet noise floor (−60 dBFS) runs under every track. Each drum is a synthesized hit (a falling sine for kicks, filtered noise for snares, claps, and hi-hats), as in the analysis-job fixture's `make.sh`. The true beats are every beat of the tempo from the first beat to the end, through intros and breakdowns too.
-11. **It's quick:** the set is an hour of audio. In `release` it runs in under a minute on one core (*to be measured*).
+11. **It's quick:** the set is an hour of audio. Measured on the Linux desktop (16 cores) on 2026-12-18: in `release`, 45 CPU-seconds, 3.4 s with `--jobs 16`; in `debug`, about 280 CPU-seconds, so about a minute and a half on CI's runners.
 
 ### GiantSteps
 
@@ -95,9 +101,9 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
     track <name> <annotated> <as found|none> <scored|none> <a1> <a2> [<grid>]
     ```
     One `track` line for each scored track, in name order, tempos with two decimals, and each `a1`, `a2`, and `grid` `1` or `0`. A results file is written whole, to a temporary file renamed into place.
-15. **Comparing:** with `--baseline`, after its own results, the program prints, for each score, `<score>: <baseline> -> <run> (<difference>)`, then a line `better <name>` or `worse <name>` for each track whose Accuracy1, Accuracy2, or grid changed. The run **fails** (status 1, with `regression: <score> dropped by <n> points` on standard error) if any score is more than 1.00 point below the baseline's. It also fails, without comparing, if the baseline isn't for the same set, its range differs from the run's, or its scored tracks aren't the same names. A different `beats-version` is only noted: `the baseline is for beats version <n>`. An improvement passes, and prints `improved: record it with --write` (ADR 0004 §9: recording it needs the maintainer's label).
-16. **A baseline file that's damaged** (a missing or repeated line, a field that doesn't parse, a percentage outside 0 to 100, a track line out of order) is refused with a line on standard error naming the line, and status 2. The baselines are the repository's own files, not outside input, so the reader is tested but not fuzzed.
-17. **The two baselines,** `baseline/synthetic.txt` and `baseline/giantsteps.txt`, are written by the maintainer's run, in `release` on the Linux desktop, at `kDefaultBpmRange`, and committed in this step.
+15. **Comparing:** with `--baseline`, after its own results, the program prints, for each score, `<score>: <baseline> -> <run> (<difference>)`, then a line for each track whose Accuracy1, Accuracy2, or grid changed: `better <name>` if it's now right by more of them, `worse <name>` by fewer, and `changed <name>` by as many. The run **fails** (status 1, with `regression: <score> dropped by <n> points` on standard error) if any score is more than 1.00 point below the baseline's. It also fails, without comparing, if the baseline isn't for the same set, its range differs from the run's, or its scored tracks aren't the same names. A different `beats-version` is only noted: `the baseline is for beats version <n>`. An improvement passes, and prints `improved: record it with --write` (ADR 0004 §9: recording it needs the maintainer's label).
+16. **A baseline file that's damaged** (a missing or repeated line, a field that doesn't parse, a percentage outside 0 to 100, a track line out of order, a line after the last track or a last line without its newline, or scores that aren't its tracks' scores) is refused with a line on standard error naming the line, and status 2. The baselines are the repository's own files, not outside input, so the reader is tested but not fuzzed.
+17. **The two baselines,** `baseline/synthetic.txt` and `baseline/giantsteps.txt`, are written by `--write`, in `release` on the Linux desktop, at `kDefaultBpmRange`, and committed in this step.
 
 ### CI
 
@@ -122,26 +128,26 @@ Scoring (`scoring_test.cpp`):
 Results and baselines (`baseline_test.cpp`):
 
 - [ ] `[auto]` **Round trip:** results written with `--write` read back to the same values, byte for byte when written again. (test: "BPM: results round trip")
-- [ ] `[auto]` **The one-point rule:** against a baseline, a run 1.00 point lower passes, 1.01 lower fails with status 1 and the regression line, and a higher one passes and prints `improved`; a run whose set, range, or track names differ fails without comparing; another beats version is only noted. (test: "BPM: comparing with a baseline")
-- [ ] `[auto]` **Damaged baselines:** each damage of requirement 16 is refused with status 2, naming its line. (test: "BPM: a damaged baseline")
+- [ ] `[auto]` **The one-point rule:** `compare()` with a baseline: a run 1.00 point lower in Accuracy1, Accuracy2, or the grid passes, 1.01 lower gives the regression line; a higher one is `improved`; each track that changed is listed as better or worse; a run whose set, range, or track names differ can't be compared; another beats version is only noted. (test: "BPM: comparing with a baseline")
+- [ ] `[auto]` **Damaged baselines:** `parse_results()` refuses each damage of requirement 16, naming its line; and `ks_bpm_eval` given one exits with status 2 before analyzing anything, with that line on standard error. (tests: "BPM: a damaged baseline", "BPM: a damaged baseline is refused")
 
 The synthetic set (`synthetic_test.cpp`):
 
-- [ ] `[auto]` **Deterministic:** each track made twice, and in blocks of 1, 4,096, and 100,000 frames, gives the same samples, bit for bit; 48 tracks, with the names, tempos, rates, and lengths of requirement 10. (test: "BPM: the synthetic set is deterministic")
+- [ ] `[auto]` **Deterministic:** each track, made in blocks of 4,096 frames and made again in blocks of 100,000, gives the same samples, bit for bit, and so do its first 2 seconds made a frame at a time; 48 tracks, with the names, tempos, rates, lengths, intros, and breakdowns of requirement 10, and first beats at different phases. (test: "BPM: the synthetic set is deterministic")
 - [ ] `[auto]` **The beats are where the drums are:** in each track's drum sections, every true beat that a pattern sounds a kick or click on begins a hit within 1 ms, measured by the signal's onset; and there's no hit between beats in a `clicks` track. (test: "BPM: the synthetic beats are true")
-- [ ] `[auto]` **The jobs don't matter:** the synthetic set's results with `--jobs 1` and `--jobs 8` are the same file. (test: "BPM: the results don't depend on --jobs")
+- [ ] `[auto]` **The jobs don't matter:** with eight tracks of the set named by `--only`, the output with `--jobs 1` and with `--jobs 8` is the same. (test: "BPM: the results don't depend on --jobs")
 
 The program (`program_test.cpp`):
 
 - [ ] `[auto]` **The command line:** each usage error of requirement 3 gives status 2, one line on standard error, and nothing on standard output. (test: "BPM: the command line")
-- [ ] `[auto]` **GiantSteps, offline:** with an audio folder of three click-track WAVs at the annotated tempos of three GiantSteps tracks, named as their MP3s (the decoder goes by a file's contents, not its name), and `--only` for each, the program finds and scores them as the annotations say; a missing file prints `failed`, and the status is 1. (test: "BPM: GiantSteps files")
+- [ ] `[auto]` **GiantSteps, offline:** with an audio folder of three click-track WAVs at the annotated tempos of three GiantSteps tracks, named as their MP3s (the decoder goes by a file's contents, not its name), and `--only` for each, the program finds and scores them as the annotations say; the tempo found is the annotated one, or half or twice it, and Accuracy2 is right; a fourth track whose file is missing prints `failed <name>: `, is scored wrong, and the status is 1. (test: "BPM: GiantSteps files")
 
 The gates:
 
 - [ ] `[auto]` **The synthetic gate** passes against the committed baseline, on Linux and macOS, in `debug` and `release`. (test: "BPM: the synthetic set")
 - [ ] `[manual]` **A broken analyzer fails it:** on a throwaway branch, the maintainer makes the grid's BPM 5% fast, and CI's synthetic gate fails on both platforms; then halves every BPM, and it fails again.
 - [ ] `[manual]` **The nightly job:** a `stress` dispatch on this branch downloads the audio, passes against the committed baseline, and uploads its results; a second dispatch takes the audio from the cache; with the JKU URL broken on a throwaway branch, the job fails saying `can't download the GiantSteps audio`.
-- [ ] `[manual]` **The baselines:** the maintainer records both baselines on the Linux desktop in `release`, and reads the GiantSteps scores and range table into this spec's Context.
+- [ ] `[manual]` **The baselines:** both are recorded on the Linux desktop in `release` (done by Claude on 2026-12-18, on the maintainer's desktop, from audio that `download.sh` verified), and the maintainer checks the scores and range table in this spec's Context.
 
 ## Out of scope
 
