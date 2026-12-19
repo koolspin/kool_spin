@@ -14,6 +14,7 @@
 #include <ks/supervisor/spawn.h>
 
 #include "decode_support.h"
+#include "hardware.h"
 #include "processes_support.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/types.h>
@@ -23,7 +24,6 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
-#include <concepts>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +38,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -82,8 +83,8 @@ using ks::ipc::TrackStatus;
 using ks::ipc::test::set_nonblocking;
 using ks::ipc::test::TempDir;
 using ks::processes::test::error_code;
-using ks::processes::test::eventually;
 using ks::processes::test::is;
+using ks::processes::test::kWait;
 using ks::processes::test::Process;
 using ks::processes::test::receive;
 using ks::processes::test::Received;
@@ -96,29 +97,9 @@ using std::chrono::milliseconds;
 /// The program under test.
 constexpr std::string_view kWorkerPath = KS_WORKER_PATH;
 
-/// True when the test is built with AddressSanitizer or ThreadSanitizer,
-/// which slow a process down: on macOS tsan, a stopping worker takes 130 to
-/// 160 ms to exit.
-constexpr bool kSlowSanitizer =
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-    true;
-#elifdef __has_feature
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-    true;
-#else
-    false;
-#endif
-#else
-    false;
-#endif
-
-/// How long a stopped worker may take to exit: 100 ms (requirement 19), or
-/// 300 ms under AddressSanitizer or ThreadSanitizer.
-constexpr milliseconds kStopTime{kSlowSanitizer ? 300 : 100};
-
-/// How many workers a stopping test stops, at most, for one to exit within
-/// kStopTime.
-constexpr std::size_t kStopTries = 5;
+/// How long a stopped worker may take to exit (requirement 19): the hardware
+/// tier checks it.
+constexpr milliseconds kStopTime{100};
 
 /// The longest a test waits for the long WAV to decode.
 constexpr milliseconds kLongWait{60'000};
@@ -291,18 +272,27 @@ struct Paused {
     std::unique_ptr<Segment> segment;
 };
 
-/// Starts a worker on the long WAV at `path`, and pauses it once frames are
-/// ready. If decoding finished first, starts again, up to 5 times, and fails
-/// the test if every try finished first.
+/// Starts a worker on the long WAV at `path`, and pauses it as soon as frames
+/// are ready. It looks for them without sleeping: a fast machine decodes the
+/// whole file in the time a short sleep can take. If decoding finished first
+/// all the same, because something held this process up, it starts again, up
+/// to 20 times, and fails the test if every try finished first.
 Paused pause_while_decoding(const std::filesystem::path& path) {
-    for (int attempt = 0; attempt < 5; ++attempt) {
+    constexpr int kTries = 20;
+    for (int attempt = 0; attempt < kTries; ++attempt) {
         Paused paused{.worker = start_worker(), .segment = make_track_segment()};
         REQUIRE(probed_of(probe(*paused.worker, path, 1)).has_value());
         send_decode(*paused.worker, *paused.segment, kMaxTrackFrames, 2);
-        REQUIRE(eventually([&] {
+        const Clock::time_point deadline = Clock::now() + kWait;
+        bool ready = false;
+        while (!ready && Clock::now() < deadline) {
             const std::optional<TrackProgress> progress = progress_of(*paused.segment);
-            return progress && progress->frames > 0;
-        }));
+            ready = progress && progress->frames > 0;
+            if (!ready) {
+                std::this_thread::yield();
+            }
+        }
+        REQUIRE(ready);
         const pid_t pid = paused.worker->process.pid();
         REQUIRE(::kill(pid, SIGSTOP) == 0);
         // Wait until it has stopped, or exited, without reaping it: Process
@@ -322,29 +312,55 @@ Paused pause_while_decoding(const std::filesystem::path& path) {
         }
         ::kill(pid, SIGCONT);
     }
-    FAIL("decoding finished before the worker could be paused, 5 times");
+    FAIL("decoding finished before the worker could be paused, " << kTries << " times");
     return {};
 }
 
-/// How long `process` takes to exit after `since`. It must exit within ten
-/// times kStopTime.
+/// Waits for a stopped `process` to exit, checks that its status is 0, and
+/// returns how long after `since` that was. The deadline only catches a
+/// worker that doesn't stop.
 milliseconds exit_time(Process& process, Clock::time_point since) {
-    REQUIRE(process.wait(kStopTime * 10).has_value());
-    return std::chrono::duration_cast<milliseconds>(Clock::now() - since);
+    const std::optional<int> status = process.wait();
+    const milliseconds took = std::chrono::duration_cast<milliseconds>(Clock::now() - since);
+    REQUIRE(status.has_value());
+    CHECK(status == 0);
+    return took;
 }
 
-/// Calls `stop`, which starts a worker, stops it, checks how it ended, and
-/// returns how long it took to exit, until a worker exits within kStopTime
-/// or kStopTries have been stopped. Returns each worker's exit time. A busy
-/// machine can hold up a worker that stopped in time, but not every one.
-template <std::invocable Stop>
-std::vector<milliseconds::rep> stop_times(Stop stop) {
-    std::vector<milliseconds::rep> times;
-    while (times.size() < kStopTries && (times.empty() || milliseconds{times.back()} > kStopTime)) {
-        const milliseconds took = stop();
-        times.push_back(took.count());
+/// Stops a worker that's waiting for a Probe with SIGTERM, and returns how
+/// long it took to exit.
+milliseconds stop_waiting() {
+    const std::unique_ptr<Worker> worker = start_worker();
+    // Once it answers, it's running, with its signals blocked.
+    REQUIRE(pings(*worker, 1));
+    const Clock::time_point sent = Clock::now();
+    worker->process.signal(SIGTERM);
+    return exit_time(worker->process, sent);
+}
+
+/// Stops a worker partway through decoding the long WAV at `path` with
+/// SIGTERM, checks what it left, and returns how long it took to exit.
+milliseconds stop_decoding(const std::filesystem::path& path) {
+    const Paused paused = pause_while_decoding(path);
+    Worker& worker = *paused.worker;
+    worker.process.signal(SIGTERM);
+    const Clock::time_point resumed = Clock::now();
+    REQUIRE(::kill(worker.process.pid(), SIGCONT) == 0);
+    const milliseconds took = exit_time(worker.process, resumed);
+
+    const TrackProgress progress = required_progress(*paused.segment);
+    CHECK(progress.complete);
+    CHECK(progress.status == TrackStatus::Failed);
+    CHECK(progress.frames < kLongFrames);
+    const std::span<const float> samples = samples_of(*paused.segment);
+    bool all_right = true;
+    for (std::uint64_t frame = 0; frame < progress.frames && all_right; ++frame) {
+        all_right = long_frame_right(samples, frame);
     }
-    return times;
+    CHECK(all_right);
+    // It didn't reply.
+    CHECK_FALSE(receive(*worker.socket).has_value());
+    return took;
 }
 
 } // namespace
@@ -523,20 +539,9 @@ TEST_CASE("Worker: messages out of turn", "[worker]") {
     }
 }
 
-TEST_CASE("Worker: stopping", "[worker][wall-clock]") {
+TEST_CASE("Worker: stopping", "[worker]") {
     SECTION("SIGTERM while it waits for a Probe") {
-        const std::vector<milliseconds::rep> times = stop_times([] {
-            const std::unique_ptr<Worker> worker = start_worker();
-            // Once it answers, it's running, with its signals blocked.
-            REQUIRE(pings(*worker, 1));
-            const Clock::time_point sent = Clock::now();
-            worker->process.signal(SIGTERM);
-            const milliseconds took = exit_time(worker->process, sent);
-            CHECK(worker->process.wait() == 0);
-            return took;
-        });
-        CAPTURE(times);
-        CHECK(milliseconds{times.back()} <= kStopTime);
+        static_cast<void>(stop_waiting());
     }
 
     SECTION("the socket closing after Probed") {
@@ -553,31 +558,7 @@ TEST_CASE("Worker: stopping", "[worker][wall-clock]") {
         write_long_wav(path);
 
         SECTION("SIGTERM") {
-            const std::vector<milliseconds::rep> times = stop_times([&] {
-                const Paused paused = pause_while_decoding(path);
-                Worker& worker = *paused.worker;
-                worker.process.signal(SIGTERM);
-                const Clock::time_point resumed = Clock::now();
-                REQUIRE(::kill(worker.process.pid(), SIGCONT) == 0);
-                const milliseconds took = exit_time(worker.process, resumed);
-                CHECK(worker.process.wait() == 0);
-
-                const TrackProgress progress = required_progress(*paused.segment);
-                CHECK(progress.complete);
-                CHECK(progress.status == TrackStatus::Failed);
-                CHECK(progress.frames < kLongFrames);
-                const std::span<const float> samples = samples_of(*paused.segment);
-                bool all_right = true;
-                for (std::uint64_t frame = 0; frame < progress.frames && all_right; ++frame) {
-                    all_right = long_frame_right(samples, frame);
-                }
-                CHECK(all_right);
-                // It didn't reply.
-                CHECK_FALSE(receive(*worker.socket).has_value());
-                return took;
-            });
-            CAPTURE(times);
-            CHECK(milliseconds{times.back()} <= kStopTime);
+            static_cast<void>(stop_decoding(path));
         }
 
         SECTION("the socket closing") {
@@ -600,6 +581,29 @@ TEST_CASE("Worker: stopping", "[worker][wall-clock]") {
             CHECK(all_right);
         }
     }
+}
+
+TEST_CASE("Worker: stopping in time", "[worker][hardware]") {
+    ks::test::hardware_test_only();
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const std::filesystem::path path = dir.path() / "long.wav";
+    write_long_wav(path);
+
+    // The slowest of three stops each way.
+    milliseconds waiting{0};
+    milliseconds decoding{0};
+    for (int i = 0; i < 3; ++i) {
+        waiting = std::max(waiting, stop_waiting());
+        decoding = std::max(decoding, stop_decoding(path));
+    }
+    const auto limit = static_cast<double>(kStopTime.count());
+    ks::test::report_measurement("worker stop while waiting", static_cast<double>(waiting.count()),
+                                 "ms", limit);
+    ks::test::report_measurement("decode stop by signal", static_cast<double>(decoding.count()),
+                                 "ms", limit);
+    CHECK(waiting <= kStopTime);
+    CHECK(decoding <= kStopTime);
 }
 
 TEST_CASE("Worker: its log", "[worker]") {

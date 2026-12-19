@@ -22,9 +22,11 @@ ks_add_test(ks_read_worker_acceptance_tests
 foreach(target ks_read_job_acceptance_tests ks_read_worker_acceptance_tests)
     # The decode-worker tests' helpers (decode_support.h) and fixtures, the
     # segments tests' temporary directories (segments_support.h), and, for
-    # the process tests, the processes tests' helpers (processes_support.h)
-    # and the socket-protocol tests' (protocol_support.h).
+    # the process tests, the processes tests' helpers (processes_support.h),
+    # the socket-protocol tests' (protocol_support.h), and the hardware tier's
+    # (in tests/acceptance/).
     target_include_directories(${target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../decode-worker
         ${CMAKE_CURRENT_SOURCE_DIR}/../segments
         ${CMAKE_CURRENT_SOURCE_DIR}/../processes
