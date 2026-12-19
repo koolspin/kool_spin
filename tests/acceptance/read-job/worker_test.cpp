@@ -16,6 +16,7 @@
 #include <ks/tags/tags.h>
 
 #include "decode_support.h"
+#include "hardware.h"
 #include "processes_support.h"
 #include "read_support.h"
 #include <catch2/catch_test_macros.hpp>
@@ -27,7 +28,6 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
-#include <concepts>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -87,29 +87,9 @@ using std::chrono::milliseconds;
 /// The program under test.
 constexpr std::string_view kWorkerPath = KS_WORKER_PATH;
 
-/// True when the test is built with AddressSanitizer or ThreadSanitizer,
-/// which slow a process down.
-constexpr bool kSlowSanitizer =
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-    true;
-#elifdef __has_feature
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-    true;
-#else
-    false;
-#endif
-#else
-    false;
-#endif
-
-/// How long a stopped worker may take to exit, as in the decode worker's
-/// "Worker: stopping": 100 ms, or 300 ms under AddressSanitizer or
-/// ThreadSanitizer.
-constexpr milliseconds kStopTime{kSlowSanitizer ? 300 : 100};
-
-/// How many workers a stopping test stops, at most, for one to exit within
-/// kStopTime.
-constexpr std::size_t kStopTries = 5;
+/// How long a stopped worker may take to exit (requirement 18): the hardware
+/// tier checks it.
+constexpr milliseconds kStopTime{100};
 
 /// A worker started as the supervisor would start it, through a shell that
 /// sends its standard error to a file: spawn() can't redirect it.
@@ -271,26 +251,15 @@ std::optional<int> nice_of(pid_t pid) {
     return nice;
 }
 
-/// How long `process` takes to exit after `since`. It must exit within ten
-/// times kStopTime.
+/// Waits for a stopped `process` to exit, checks that its status is 0, and
+/// returns how long after `since` that was. The deadline only catches a
+/// worker that doesn't stop.
 milliseconds exit_time(Process& process, Clock::time_point since) {
-    const std::optional<int> status = process.wait(kStopTime * 10);
+    const std::optional<int> status = process.wait();
+    const milliseconds took = std::chrono::duration_cast<milliseconds>(Clock::now() - since);
     REQUIRE(status.has_value());
     CHECK(status == 0);
-    return std::chrono::duration_cast<milliseconds>(Clock::now() - since);
-}
-
-/// Calls `stop`, which starts a worker, stops it, checks how it ended, and
-/// returns how long it took to exit, until a worker exits within kStopTime
-/// or kStopTries have been stopped. Returns each worker's exit time.
-template <std::invocable Stop>
-std::vector<milliseconds::rep> stop_times(Stop stop) {
-    std::vector<milliseconds::rep> times;
-    while (times.size() < kStopTries && (times.empty() || milliseconds{times.back()} > kStopTime)) {
-        const milliseconds took = stop();
-        times.push_back(took.count());
-    }
-    return times;
+    return took;
 }
 
 /// True if the socket has nothing to read yet, and is still open.
@@ -371,6 +340,43 @@ std::unique_ptr<Worker> pause_while_reading(const std::filesystem::path& path) {
         ::kill(pid, SIGCONT);
     }
     FAIL("the worker read the whole file before it could be paused, " << kTries << " times");
+    return {};
+}
+
+/// How a test stops a worker.
+enum class StopBy : std::uint8_t { Signal, Close };
+
+/// Stops a worker partway through reading the long WAV at `path`, checks that
+/// it neither replied nor finished, and returns how long it took to exit. A
+/// pause can land after the hashing, with nothing sent yet: a worker that
+/// finished was paused too late, so it's tried again, up to 20 times.
+milliseconds stop_reading(const std::filesystem::path& path, StopBy how) {
+    constexpr int kTries = 20;
+    for (int attempt = 0; attempt < kTries; ++attempt) {
+        const std::unique_ptr<Worker> worker = pause_while_reading(path);
+        const pid_t pid = worker->process.pid();
+        if (how == StopBy::Signal) {
+            REQUIRE(::kill(pid, SIGTERM) == 0);
+        } else {
+            worker->socket.reset();
+        }
+        const Clock::time_point since = Clock::now();
+        REQUIRE(::kill(pid, SIGCONT) == 0);
+        const milliseconds took = exit_time(worker->process, since);
+        if (how == StopBy::Signal) {
+            const AfterStop after = after_stop(*worker, kPausedRead);
+            if (after == AfterStop::FinishedFirst) {
+                continue;
+            }
+            CHECK(after == AfterStop::NoReply);
+        } else if (has_line(records_of(*worker), LogLevel::Info, "hash ")) {
+            // No one can read a reply: its log has the hash of a file it read
+            // to the end (requirement 19).
+            continue;
+        }
+        return took;
+    }
+    FAIL("the worker had finished hashing when it was stopped, " << kTries << " times");
     return {};
 }
 
@@ -509,48 +515,39 @@ TEST_CASE("Worker: library jobs only with --library", "[read-job][worker]") {
     }
 }
 
-TEST_CASE("Worker: stopping a read", "[read-job][worker][wall-clock]") {
+TEST_CASE("Worker: stopping a read", "[read-job][worker]") {
     const TempDir dir;
+    REQUIRE(!dir.path().empty());
     const std::filesystem::path path = dir.path() / "long.wav";
     write_long_wav(path);
 
     SECTION("SIGTERM while it reads") {
-        const std::vector<milliseconds::rep> times = stop_times([&] {
-            // A pause can land after the hashing, with nothing sent yet: a
-            // worker that replies was paused too late, so it's tried again.
-            constexpr int kTries = 20;
-            for (int attempt = 0; attempt < kTries; ++attempt) {
-                const std::unique_ptr<Worker> worker = pause_while_reading(path);
-                const pid_t pid = worker->process.pid();
-                const Clock::time_point since = Clock::now();
-                REQUIRE(::kill(pid, SIGTERM) == 0);
-                REQUIRE(::kill(pid, SIGCONT) == 0);
-                const milliseconds took = exit_time(worker->process, since);
-                const AfterStop after = after_stop(*worker, kPausedRead);
-                if (after == AfterStop::FinishedFirst) {
-                    continue;
-                }
-                CHECK(after == AfterStop::NoReply);
-                return took;
-            }
-            FAIL("the worker had finished hashing when it was paused, " << kTries << " times");
-            return milliseconds{};
-        });
-        CAPTURE(times);
-        CHECK(milliseconds{times.back()} <= kStopTime);
+        static_cast<void>(stop_reading(path, StopBy::Signal));
     }
 
     SECTION("the socket closing while it reads") {
-        const std::vector<milliseconds::rep> times = stop_times([&] {
-            const std::unique_ptr<Worker> worker = pause_while_reading(path);
-            const pid_t pid = worker->process.pid();
-            worker->socket.reset();
-            const Clock::time_point since = Clock::now();
-            REQUIRE(::kill(pid, SIGCONT) == 0);
-            return exit_time(worker->process, since);
-        });
-        CAPTURE(times);
-        CHECK(milliseconds{times.back()} <= kStopTime);
+        static_cast<void>(stop_reading(path, StopBy::Close));
+    }
+}
+
+TEST_CASE("Worker: stopping a read in time", "[read-job][worker][hardware]") {
+    ks::test::hardware_test_only();
+    const TempDir dir;
+    REQUIRE(!dir.path().empty());
+    const std::filesystem::path path = dir.path() / "long.wav";
+    write_long_wav(path);
+
+    // The slowest of three stops each way.
+    for (const StopBy how : {StopBy::Signal, StopBy::Close}) {
+        milliseconds slowest{0};
+        for (int i = 0; i < 3; ++i) {
+            slowest = std::max(slowest, stop_reading(path, how));
+        }
+        const std::string_view name =
+            how == StopBy::Signal ? "read stop by signal" : "read stop by closing the socket";
+        ks::test::report_measurement(name, static_cast<double>(slowest.count()), "ms",
+                                     static_cast<double>(kStopTime.count()));
+        CHECK(slowest <= kStopTime);
     }
 }
 

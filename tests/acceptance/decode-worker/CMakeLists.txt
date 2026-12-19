@@ -21,8 +21,10 @@ ks_add_test(ks_worker_acceptance_tests
 foreach(target ks_decode_worker_acceptance_tests ks_worker_acceptance_tests)
     # The segments tests' temporary directories (segments_support.h), and,
     # for the process tests, the processes tests' helpers
-    # (processes_support.h) and the socket-protocol tests' (protocol_support.h).
+    # (processes_support.h), the socket-protocol tests' (protocol_support.h),
+    # and the hardware tier's (in tests/acceptance/).
     target_include_directories(${target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../segments
         ${CMAKE_CURRENT_SOURCE_DIR}/../processes
         ${CMAKE_CURRENT_SOURCE_DIR}/../socket-protocol)

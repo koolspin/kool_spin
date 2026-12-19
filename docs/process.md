@@ -51,7 +51,7 @@ Acceptance tests start real processes, and CI runs them on shared machines that 
   - a try returns what it missed, so a failure shows every try;
   - a build with a sanitizer runs one try, and doesn't require it to be on time.
 
-  A deadline with seconds to spare isn't a wall-clock check: missing it means something is wrong, so it fails at once. The spec's criterion says which of its checks are wall-clock checks. Two older tests, "Render core: load and late blocks" and "Worker: stopping", retry in their own way, which their criteria describe.
+  A deadline with seconds to spare isn't a wall-clock check: missing it means something is wrong, so it fails at once. The spec's criterion says which of its checks are wall-clock checks. An older test, "Render core: load and late blocks", retries in its own way, which its criterion describes.
 
   These tests came before the hardware tier (see **Timing: CI and the hardware tier**). A new test doesn't add a wall-clock check: it checks the behaviour in CI with a deadline that only catches a hang, and the speed in the hardware tier. The existing ones keep their five tries until they're split that way.
 - **Make the next failure explain itself.** A check that depends on what `kool_spin` did captures its log (`CAPTURE(contents(session.kool_spin_log()))`), so a failure in CI shows why.
