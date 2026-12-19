@@ -89,21 +89,21 @@ jobs:
     # request. A test stops repeating at its first failure.
     # tools/ci-flakes.sh --branch main lists what these found.
     #
-    # Linux tsan runs in two halves, side by side: every other test each, by
+    # Linux tsan runs in three parts, side by side: every third test each, by
     # ctest's -I <start>,<end>,<stride>, so that a new test joins one by itself.
     name: Stress / ${{ matrix.os }} / ${{ matrix.preset }}${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     if: github.event_name == 'schedule' || inputs.stress
-    # Ten times the tests, plus the build, and some to spare: about 170 minutes
-    # for the longer half of Linux tsan on a slow runner, and 160 for macOS
-    # release.
+    # Ten times the tests, plus the build, and some to spare: about 150 minutes
+    # for the longest part of Linux tsan, and 160 for macOS release.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 1 of 2", tests: "1,,2", timeout: 240 }
-          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 2 of 2", tests: "2,,2", timeout: 240 }
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 1 of 3", tests: "1,,3", timeout: 240 }
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 2 of 3", tests: "2,,3", timeout: 240 }
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 3 of 3", tests: "3,,3", timeout: 240 }
           - { os: macOS, runner: macos-15, preset: release, part: "", tests: "1,,1", timeout: 210 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
