@@ -88,18 +88,23 @@ jobs:
     # races: a race that fails one run in fifty shows up here, not in a pull
     # request. A test stops repeating at its first failure.
     # tools/ci-flakes.sh --branch main lists what these found.
-    name: Stress / ${{ matrix.os }} / ${{ matrix.preset }}
+    #
+    # Linux tsan runs in two halves, side by side: every other test each, by
+    # ctest's -I <start>,<end>,<stride>, so that a new test joins one by itself.
+    name: Stress / ${{ matrix.os }} / ${{ matrix.preset }}${{ matrix.part }}
     runs-on: ${{ matrix.runner }}
     if: github.event_name == 'schedule' || inputs.stress
-    # Ten times the tests (about 12 minutes on Linux tsan, 8 on macOS
-    # release), plus the build, and as much again.
+    # Ten times the tests, plus the build, and some to spare: about 170 minutes
+    # for the longer half of Linux tsan on a slow runner, and 160 for macOS
+    # release.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: Linux, runner: ubuntu-24.04, preset: tsan, timeout: 240 }
-          - { os: macOS, runner: macos-15, preset: release, timeout: 210 }
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 1 of 2", tests: "1,,2", timeout: 240 }
+          - { os: Linux, runner: ubuntu-24.04, preset: tsan, part: " / 2 of 2", tests: "2,,2", timeout: 240 }
+          - { os: macOS, runner: macos-15, preset: release, part: "", tests: "1,,1", timeout: 210 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -110,7 +115,7 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
       - name: Test, ten times each
-        run: ctest --preset ${{ matrix.preset }} --repeat until-fail:10
+        run: ctest --preset ${{ matrix.preset }} -I ${{ matrix.tests }} --repeat until-fail:10
 
   bpm-giantsteps:
     # The nightly BPM gate (specs/bpm-evaluation/spec.md requirement 19):
