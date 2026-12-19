@@ -149,7 +149,7 @@ The supervisor (`supervisor_rings_test.cpp`). In these tests, the test spawns `k
   - eight clients each open a ring, and their slots are 0 to 7;
   - a ninth client's `OpenRing` is answered with `Error` `Unavailable`, and it still gets a `Pong`;
   - after one of the eight closes its connection, the ninth, retrying for up to 2 s, gets that client's slot;
-  - after all nine close, twenty more clients each send `Hello` and `OpenRing` and close at once, without reading an answer;
+  - after all nine close, twenty more clients each send `Hello` and `OpenRing` and close at once, without reading an answer. One that can't send them, because the supervisor still counts 16 connections and refuses another, tries again, for up to 5 s;
   - then eight new clients each get a ring, retrying for up to 2 s, in slots 0 to 7.
 
   (test: "Supervisor rings: eight at most, and none leaked")

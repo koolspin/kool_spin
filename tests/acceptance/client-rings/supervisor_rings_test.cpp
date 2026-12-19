@@ -79,6 +79,19 @@ OpenedRing must_open(Client& client) {
     return std::move(*opened);
 }
 
+/// Joins `kool_spin` as `name`, asks for a ring, and leaves without reading an
+/// answer. It tries again for up to 5 s if a message can't be sent: while the
+/// supervisor still counts 16 connections, some of which have closed, it
+/// closes a new one at once.
+void ask_and_leave(const KoolSpin& kool_spin, const std::string& name) {
+    REQUIRE(eventually([&] {
+        std::expected<Connection, std::error_code> connection = connect(kool_spin.dir());
+        return connection.has_value() &&
+               send(*connection, Message{.request_id = 1, .body = msg::Hello{name}}) &&
+               send(*connection, Message{.request_id = 2, .body = msg::OpenRing{}});
+    }));
+}
+
 } // namespace
 
 TEST_CASE("Supervisor rings: a client opens a ring", "[supervisor]") {
@@ -181,11 +194,7 @@ TEST_CASE("Supervisor rings: eight at most, and none leaked", "[supervisor]") {
     // waiting for the answer.
     for (int i = 0; i < 20; ++i) {
         CAPTURE(i);
-        std::expected<Connection, std::error_code> connection = connect(kool_spin.dir());
-        REQUIRE(connection.has_value());
-        REQUIRE(send(*connection,
-                     Message{.request_id = 1, .body = msg::Hello{std::format("hasty {}", i)}}));
-        REQUIRE(send(*connection, Message{.request_id = 2, .body = msg::OpenRing{}}));
+        ask_and_leave(kool_spin, std::format("hasty {}", i));
     }
 
     // No slot was leaked: eight new clients each get one.
