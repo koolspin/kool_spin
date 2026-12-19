@@ -159,40 +159,48 @@ private:
     ipc::Fd write_;
 };
 
-/// Blocks the handled signals in this thread while it lives, then restores
-/// the thread's mask. A signal that arrives meanwhile is handled then.
-///
-/// The shared-memory primitives are KS_NONBLOCKING, so RealtimeSanitizer
-/// counts a signal handler that interrupts one as real-time code, and
-/// on_signal()'s write() as a violation. The supervisor isn't real-time,
-/// but it reads shared memory only inside one of these, so no handler runs
-/// there.
-class SignalsBlocked {
+/// Changes whether this thread takes the handled signals while it lives, then
+/// restores the thread's mask. `How` is SIG_BLOCK or SIG_UNBLOCK.
+template <int How>
+class SignalMask {
 public:
-    SignalsBlocked() noexcept {
+    SignalMask() noexcept {
         sigset_t handled{};
         static_cast<void>(sigemptyset(&handled));
         for (const int signal : kHandledSignals) {
             static_cast<void>(sigaddset(&handled, signal));
         }
-        blocked_ = ::pthread_sigmask(SIG_BLOCK, &handled, &previous_) == 0;
+        changed_ = ::pthread_sigmask(How, &handled, &previous_) == 0;
     }
 
-    SignalsBlocked(const SignalsBlocked&) = delete;
-    SignalsBlocked& operator=(const SignalsBlocked&) = delete;
-    SignalsBlocked(SignalsBlocked&&) = delete;
-    SignalsBlocked& operator=(SignalsBlocked&&) = delete;
+    SignalMask(const SignalMask&) = delete;
+    SignalMask& operator=(const SignalMask&) = delete;
+    SignalMask(SignalMask&&) = delete;
+    SignalMask& operator=(SignalMask&&) = delete;
 
-    ~SignalsBlocked() {
-        if (blocked_) {
+    ~SignalMask() {
+        if (changed_) {
             static_cast<void>(::pthread_sigmask(SIG_SETMASK, &previous_, nullptr));
         }
     }
 
 private:
     sigset_t previous_{};
-    bool blocked_ = false;
+    bool changed_ = false;
 };
+
+/// The supervisor's thread blocks the handled signals from when it installs
+/// their handlers, except while it waits in step()'s poll(). One that arrives
+/// in between is handled as the next wait begins: its handler writes to the
+/// self-pipe, so poll() returns at once.
+///
+/// The shared-memory primitives and crc32() are KS_NONBLOCKING, so
+/// RealtimeSanitizer counts a signal handler that interrupts one as real-time
+/// code, and on_signal()'s write() as a violation, though the supervisor
+/// isn't real-time. Blocked like this, no handler can interrupt one, wherever
+/// it's called.
+using SignalsBlocked = SignalMask<SIG_BLOCK>;
+using SignalsLetIn = SignalMask<SIG_UNBLOCK>;
 
 // ---- Small helpers ----------------------------------------------------------
 
@@ -1145,6 +1153,8 @@ private:
     std::unique_ptr<ipc::SegmentFactory> factory_;
     ipc::Fd state_;
     std::unique_ptr<SignalPipe> signals_;
+    /// From when the handlers are installed until the supervisor is destroyed.
+    std::optional<SignalsBlocked> signals_blocked_;
 
     /// Read once, as the session starts: it converts every line's time.
     ipc::LogClock clock_;
@@ -1376,6 +1386,7 @@ int Supervisor::start() {
         return kExitStartFailed;
     }
     signals_ = std::make_unique<SignalPipe>(std::move(*signals));
+    signals_blocked_.emplace();
 
     engine_path_ = std::move(engine);
     if (options_->recording) {
@@ -1818,8 +1829,6 @@ void Supervisor::stop_watch() noexcept {
 }
 
 std::optional<ipc::EngineStatus> Supervisor::read_status() {
-    // Every call into a seqlock runs inside this (see SignalsBlocked).
-    const SignalsBlocked blocked;
     if (!watch_.state_view) {
         std::expected<ipc::Region, ipc::MapFailure> region =
             ipc::Region::map(state_.get(), ipc::SegmentKind::EngineState,
@@ -1838,7 +1847,6 @@ std::optional<ipc::EngineStatus> Supervisor::read_status() {
 }
 
 bool Supervisor::any_deck_playing() const {
-    const SignalsBlocked blocked;
     auto* const state = watch_.state_view
                             ? watch_.state_view->at<ipc::EngineState>(ipc::kSegmentHeaderSize)
                             : nullptr;
@@ -1991,8 +1999,6 @@ void Supervisor::open_engine_log() {
 }
 
 void Supervisor::drain_engine_log() {
-    // Every call into the reader runs inside this (see SignalsBlocked).
-    const SignalsBlocked blocked;
     if (!engine_log_reader_ || engine_log_reader_->corrupt()) {
         return;
     }
@@ -2105,7 +2111,10 @@ std::optional<int> Supervisor::step() {
     const std::size_t first_job = polled.size();
     const std::vector<LibraryJob*> polled_jobs = poll_library_workers(polled);
     const int timeout = poll_wait();
-    const int ready = ::poll(polled.data(), static_cast<nfds_t>(polled.size()), timeout);
+    const int ready = [&] {
+        const SignalsLetIn let_in;
+        return ::poll(polled.data(), static_cast<nfds_t>(polled.size()), timeout);
+    }();
     if (ready == -1 && errno != EINTR) {
         error(std::format("poll failed: {}",
                           std::error_code{errno, std::system_category()}.message()));
@@ -2953,36 +2962,31 @@ void Supervisor::record_journal(bool last) {
     Journal journal = journal_.handed.value_or(Journal{});
     journal.boot = journal_.boot;
     journal.engine = static_cast<std::int32_t>(journal_.engine);
-    {
-        // Every call into a seqlock runs inside this (see SignalsBlocked).
-        const SignalsBlocked blocked;
-        // The segment is new at launch: a heartbeat means that this launch's
-        // engine has rendered (requirement 16).
-        const std::optional<ipc::EngineStatus> status =
-            ipc::SeqlockReader<ipc::EngineStatus>{state->status}.try_read(1'000);
-        if (!status || status->heartbeat == 0) {
-            return;
+    // The segment is new at launch: a heartbeat means that this launch's
+    // engine has rendered (requirement 16).
+    const std::optional<ipc::EngineStatus> status =
+        ipc::SeqlockReader<ipc::EngineStatus>{state->status}.try_read(1'000);
+    if (!status || status->heartbeat == 0) {
+        return;
+    }
+    journal.time = std::max<std::int64_t>(std::bit_cast<std::int64_t>(status->host_time), 0);
+    for (std::size_t i = 0; i < kJournalDecks; ++i) {
+        // A deck that can't be read is left as it was last time.
+        if (const std::optional<ipc::DeckState> block =
+                ipc::SeqlockReader<ipc::DeckState>{std::span{state->decks}[i]}.try_read(1'000)) {
+            std::optional<JournalEntry> entry = journal_entry(*block);
+            std::span{journal.decks}[i] = entry ? std::move(entry) : std::span{carried_}[i];
         }
-        journal.time = std::max<std::int64_t>(std::bit_cast<std::int64_t>(status->host_time), 0);
-        for (std::size_t i = 0; i < kJournalDecks; ++i) {
-            // A deck that can't be read is left as it was last time.
-            if (const std::optional<ipc::DeckState> block =
-                    ipc::SeqlockReader<ipc::DeckState>{std::span{state->decks}[i]}.try_read(
-                        1'000)) {
-                std::optional<JournalEntry> entry = journal_entry(*block);
-                std::span{journal.decks}[i] = entry ? std::move(entry) : std::span{carried_}[i];
-            }
-        }
-        if (const std::optional<ipc::MixerState> mixer =
-                ipc::SeqlockReader<ipc::MixerState>{state->mixer}.try_read(1'000);
-            mixer && mixer->heartbeat != 0) {
-            // Settings that aren't valid leave the last valid ones.
-            if (const std::optional<JournalMixer> settings = journal_mixer(*mixer)) {
-                Journal candidate;
-                candidate.mixer = *settings;
-                if (allowed(candidate)) {
-                    journal.mixer = *settings;
-                }
+    }
+    if (const std::optional<ipc::MixerState> mixer =
+            ipc::SeqlockReader<ipc::MixerState>{state->mixer}.try_read(1'000);
+        mixer && mixer->heartbeat != 0) {
+        // Settings that aren't valid leave the last valid ones.
+        if (const std::optional<JournalMixer> settings = journal_mixer(*mixer)) {
+            Journal candidate;
+            candidate.mixer = *settings;
+            if (allowed(candidate)) {
+                journal.mixer = *settings;
             }
         }
     }
@@ -3328,8 +3332,6 @@ bool Supervisor::write_resume_slot(const ipc::ResumeState& slot) {
     if (state == nullptr) {
         return false;
     }
-    // Every call into a seqlock runs inside this (see SignalsBlocked).
-    const SignalsBlocked blocked;
     ipc::SeqlockWriter<ipc::ResumeState>{
         std::span{state->resume}[static_cast<std::size_t>(slot.generation % ipc::kResumeSlots)]}
         .write(slot);
@@ -3385,8 +3387,6 @@ bool Supervisor::deck_loaded() {
     if (state == nullptr) {
         return false;
     }
-    // Every call into a seqlock runs inside this (see SignalsBlocked).
-    const SignalsBlocked blocked;
     for (auto& slot : state->decks) {
         const std::optional<ipc::DeckState> deck =
             ipc::SeqlockReader<ipc::DeckState>{slot}.try_read(1'000);
@@ -4147,8 +4147,6 @@ void Supervisor::drain_worker_log(Load& load) {
 
 bool Supervisor::drain_log_ring(WorkerProcess& worker, std::string_view prefix,
                                 const LineWriter& write) {
-    // Every call into the reader runs inside this (see SignalsBlocked).
-    const SignalsBlocked blocked;
     if (!worker.log_reader || worker.log_reader->corrupt()) {
         return false;
     }
