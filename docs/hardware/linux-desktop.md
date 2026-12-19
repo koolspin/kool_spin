@@ -53,3 +53,21 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | search p50 over 100,000 files | 2.1177 ms | 20 ms |
 | search p95 over 100,000 files | 8.1297 ms | 20 ms |
 | search slowest over 100,000 files | 11.4374 ms | 20 ms |
+
+## 2026-12-19T01:38:06Z, a79499a
+
+- **Machine:** Linux 6.8.0-155-generic x86_64; AMD Ryzen 7 7840HS w/ Radeon 780M Graphics; on mains (no battery); load 0.78 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1755 ms | 10000 ms |
+| analysis stop by signal | 10 ms | 100 ms |
+| analysis stop by closing the socket | 10 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.103546 s | 2 s |
+| rescan of 10,000 unchanged files | 0.0301048 s | 2 s |
+| search p50 over 100,000 files | 2.19017 ms | 20 ms |
+| search p95 over 100,000 files | 8.53783 ms | 20 ms |
+| search slowest over 100,000 files | 13.8365 ms | 20 ms |
+| journal, a seek written | 196 ms | 400 ms |
+| journal, longest between rewrites while playing | 210 ms | 400 ms |
