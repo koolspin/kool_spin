@@ -157,15 +157,18 @@ ks_add_test(ks_supervisor_tests
             supervisor/run_logs_test.cpp
             supervisor/keep_awake_test.cpp
             supervisor/library_jobs_test.cpp
+            supervisor/signals_test.cpp
     LIBRARIES ks::supervisor)
 # library_jobs_test.cpp tests ks::supervisor's private library_jobs.h.
 target_include_directories(ks_supervisor_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/apps/supervisor)
-# run_logs_test.cpp runs the real engine to a starting failure.
+# run_logs_test.cpp runs the real engine to a starting failure, and
+# signals_test.cpp runs kool_spin.
 target_compile_definitions(ks_supervisor_tests PRIVATE
+    KS_KOOL_SPIN_PATH="$<TARGET_FILE:kool_spin>"
     KS_ENGINE_PATH="$<TARGET_FILE:ks-engine>"
     KS_WORKER_PATH="$<TARGET_FILE:ks-worker>")
-add_dependencies(ks_supervisor_tests ks-engine ks-worker)
+add_dependencies(ks_supervisor_tests kool_spin ks-engine ks-worker)
 
 ks_add_test(ks_worker_app_tests
     SOURCES worker_app/run_test.cpp
