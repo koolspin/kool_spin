@@ -158,10 +158,11 @@ Constraints:
 
 - **Two tiers:**
   - **Every pull request:** a synthetic set, generated in the repo, of drum patterns and click tracks at known tempos, phases, and lengths. It runs in minutes, and catches a broken analyzer.
-  - **Nightly,** with the stress jobs: [GiantSteps Tempo](https://github.com/GiantSteps/giantsteps-tempo-dataset), 664 two-minute previews of electronic dance music. Its annotations are CC BY-SA 4.0. Its audio is downloaded from Beatport by a script, and can't be committed; CI caches it.
+  - **Nightly,** with the stress jobs: [GiantSteps Tempo](https://github.com/GiantSteps/giantsteps-tempo-dataset), 664 two-minute previews of electronic dance music. Its audio is downloaded by a script, and can't be committed; CI caches it. (Amended in step 7a: Beatport's preview links answer 404 since at least 2026-12-18, and the audio comes from the copy that the dataset's own script now fetches first, at JKU. The tempos scored are Schreiber and Müller's corrected annotations of 2018, under CC BY 4.0, not the original ones; the dataset's repository states no licence, and CC BY-SA 4.0 was the GiantSteps key dataset's.)
 - **Scoring:**
   - Accuracy1 counts a result within 4% of the annotated tempo.
   - Accuracy2 also accepts double, triple, half, and a third of it.
+  - On the synthetic set, whose beats are known, a grid score also counts a grid within 0.1% of the tempo (or of half or twice it) that keeps every beat within 10 ms of one of its lines: a tempo within 4% drifts a beat off within 25 beats. (Added in step 7a.)
 - **The baseline** is a file in the repo, with each set's scores and each track's result.
   - A run that drops Accuracy1 or Accuracy2 by more than one point fails.
   - An improvement updates the baseline, which needs the maintainer's label.
@@ -226,7 +227,9 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
    - the synthetic set and GiantSteps;
    - scoring, the baseline, and the CI gates.
 
-   Interactive, since all of it is protected. Then a loop tunes the analyzer against it. Closes: the baseline, and CI failing on regressions.
+   Interactive, since all of it is protected. Then a loop tunes the analyzer against it. Closes: the baseline, and CI failing on regressions. (Amended in step 7a, as steps 3 and 6 were split:)
+   - **7a, the evaluation:** everything above, and both baselines for the analyzer as it is. Interactive.
+   - **7b, tuning:** a loop changes the analyzer against the evaluation, with a spec of its own, and the default BPM range is chosen from its results.
 8. **Closeout:** the maintainer's full-load check on the Inpulse 500 (section 3).
 
 ## Consequences
@@ -238,7 +241,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
 - **Changes are seen at the next scan,** not as they happen, until Phase 3.
 - **Two stores:** the database, which is backed up, and the cache of beats and waveforms, which can be lost and rebuilt.
 - **Live drummers and old records** get a constant grid until variable grids arrive.
-- **The nightly BPM gate depends on Beatport's preview links.** If they disappear, we need another source for the GiantSteps audio, or another dataset.
+- **The nightly BPM gate depends on a copy of the GiantSteps audio** at JKU, since Beatport's preview links have gone (amended in step 7a). If it disappears too, we need another source for the audio, or another dataset.
 - **CI gets heavier:** six more libraries to build on both platforms, and a nightly evaluation.
 
 ## Alternatives considered

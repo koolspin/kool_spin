@@ -1,0 +1,56 @@
+kool_spin bpm-evaluation 1
+set synthetic
+beats-version 1
+range 60 175
+tracks 48
+accuracy1 64.58
+accuracy2 100.00
+grid 41.67
+track breakbeat-1 125.27 125.25 125.25 1 1 1
+track breakbeat-2 127.43 127.42 127.42 1 1 1
+track breakbeat-3 129.88 130.63 130.63 1 1 0
+track breakbeat-4 131.61 131.62 131.62 1 1 1
+track breakbeat-5 133.09 133.10 133.10 1 1 1
+track breakbeat-6 135.74 135.74 135.74 1 1 1
+track breakbeat-7 137.52 137.52 137.52 1 1 1
+track breakbeat-8 139.66 139.95 139.95 1 1 0
+track clicks-1 60.37 60.37 60.37 1 1 1
+track clicks-2 77.81 77.82 77.82 1 1 1
+track clicks-3 92.14 92.14 92.14 1 1 1
+track clicks-4 105.66 105.64 105.64 1 1 0
+track clicks-5 121.29 121.30 121.30 1 1 1
+track clicks-6 138.52 138.53 138.53 1 1 1
+track clicks-7 157.03 154.81 154.81 1 1 0
+track clicks-8 179.48 89.79 89.79 0 1 0
+track downtempo-1 80.58 80.58 80.58 1 1 1
+track downtempo-2 83.21 83.21 83.21 1 1 1
+track downtempo-3 85.94 86.68 86.68 1 1 0
+track downtempo-4 88.47 88.47 88.47 1 1 1
+track downtempo-5 91.36 91.36 91.36 1 1 1
+track downtempo-6 93.82 93.82 93.82 1 1 1
+track downtempo-7 96.13 95.39 95.39 1 1 0
+track downtempo-8 99.27 99.20 99.20 1 1 0
+track four-floor-1 118.42 118.42 118.42 1 1 1
+track four-floor-2 120.67 120.68 120.68 1 1 1
+track four-floor-3 122.93 124.43 124.43 1 1 0
+track four-floor-4 124.18 124.64 124.64 1 1 0
+track four-floor-5 126.55 126.54 126.54 1 1 1
+track four-floor-6 128.71 128.71 128.71 1 1 1
+track four-floor-7 131.36 132.11 132.11 1 1 0
+track four-floor-8 134.84 135.17 135.17 1 1 0
+track half-time-1 135.46 67.72 67.72 0 1 0
+track half-time-2 137.29 68.64 68.64 0 1 0
+track half-time-3 139.74 72.12 72.12 0 1 0
+track half-time-4 140.93 70.50 70.50 0 1 0
+track half-time-5 142.38 71.19 71.19 0 1 0
+track half-time-6 144.61 72.31 72.31 0 1 0
+track half-time-7 147.15 75.08 75.08 0 1 0
+track half-time-8 149.72 74.86 74.86 0 1 0
+track two-step-1 165.31 82.66 82.66 0 1 0
+track two-step-2 167.18 83.59 83.59 0 1 0
+track two-step-3 169.42 85.46 85.46 0 1 0
+track two-step-4 170.86 85.43 85.43 0 1 0
+track two-step-5 172.53 86.27 86.27 0 1 0
+track two-step-6 174.07 87.04 87.04 0 1 0
+track two-step-7 175.69 87.84 87.84 0 1 0
+track two-step-8 177.84 88.96 88.96 0 1 0
