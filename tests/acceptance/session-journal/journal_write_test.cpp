@@ -6,6 +6,7 @@
 #include <ks/ipc/state.h>
 #include <ks/supervisor/journal.h>
 
+#include "hardware.h"
 #include "journal_write_support.h"
 #include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
@@ -36,6 +37,8 @@ using ks::ipc::CommandType;
 using Ms = std::chrono::milliseconds;
 
 constexpr Ms kInterval{50};
+/// The interval of the tests that watch when the journal is rewritten.
+constexpr Ms kSlow{200};
 
 /// A file's path, size, and modification time, as an entry should have them.
 struct FileFacts {
@@ -68,6 +71,16 @@ void send_code(Playing& session, CommandType type, std::uint32_t target, std::ui
     slot.target = target;
     slot.payload[0] = code;
     REQUIRE(session.ring.ring.push(slot));
+}
+
+/// Where the journal in `state` has deck 1, if it can be read and has it.
+std::optional<double> recorded_position(const fs::path& state) {
+    const std::optional<Journal> journal = read_journal(state);
+    if (!journal) {
+        return std::nullopt;
+    }
+    const auto& deck = journal->decks[0];
+    return deck ? std::optional{deck->position} : std::nullopt;
 }
 
 /// A deck block's position.
@@ -164,7 +177,6 @@ TEST_CASE("Journal write: what it records", "[journal][write]") {
 TEST_CASE("Journal write: only when changed", "[journal][write]") {
     const Files files;
     const Folder state;
-    constexpr Ms kSlow{200};
     auto session = restart::start_playing(
         restart::write_constant(files.path(), "constant.wav", 120), journaled(state.path(), kSlow));
     Playing& p = *session;
@@ -189,15 +201,45 @@ TEST_CASE("Journal write: only when changed", "[journal][write]") {
             contents(journal_path(state.path())).value_or("(none)"));
     CHECK(status_of(journal_path(state.path())) == before);
 
-    // A seek is written within 2 intervals.
+    // A seek is written. How soon is the hardware tier's to check, below: the
+    // deadlines here only catch a hang (docs/process.md).
     p.send(CommandType::Seek, 0, 1'000.0);
     REQUIRE(applied(p));
-    CHECK(eventually(
-        [&] {
-            const std::optional<Journal> journal = read_journal(state.path());
-            return journal && journal->decks[0] && journal->decks[0]->position == 1'000.0;
-        },
-        2 * kSlow * kSlack));
+    CHECK(eventually([&] { return recorded_position(state.path()) == 1'000.0; }));
+
+    // Playing: rewritten again and again, each time with the deck further on.
+    p.play(0);
+    REQUIRE(playing_deck(p.client.state, 0, 1'000.0).has_value());
+    double position = 1'000.0;
+    for (int rewrite = 1; rewrite <= 10; ++rewrite) {
+        CAPTURE(rewrite, position);
+        std::optional<double> next;
+        REQUIRE(eventually([&] {
+            next = recorded_position(state.path());
+            return next && *next > position;
+        }));
+        position = restart::require(next);
+    }
+}
+
+TEST_CASE("Journal write: timing the rewrites", "[journal][write][hardware]") {
+    ks::test::hardware_test_only();
+    const Files files;
+    const Folder state;
+    auto session = restart::start_playing(
+        restart::write_constant(files.path(), "constant.wav", 120), journaled(state.path(), kSlow));
+    Playing& p = *session;
+    REQUIRE(eventually([&] { return recorded_position(state.path()).has_value(); }));
+    constexpr Ms kLimit = 2 * kSlow;
+
+    // A seek is written within 2 intervals.
+    const auto sent = restart::Clock::now();
+    p.send(CommandType::Seek, 0, 1'000.0);
+    REQUIRE(eventually([&] { return recorded_position(state.path()) == 1'000.0; }));
+    const auto seek = std::chrono::duration_cast<Ms>(restart::Clock::now() - sent);
+    ks::test::report_measurement("journal, a seek written", static_cast<double>(seek.count()), "ms",
+                                 static_cast<double>(kLimit.count()));
+    CHECK(seek <= kLimit);
 
     // Playing: rewritten at least every 2 intervals.
     p.play(0);
@@ -217,8 +259,10 @@ TEST_CASE("Journal write: only when changed", "[journal][write]") {
         }
     }
     longest = std::max(longest, std::chrono::duration_cast<Ms>(restart::Clock::now() - changed_at));
-    CAPTURE(longest.count());
-    CHECK(longest <= 2 * kSlow * kSlack);
+    ks::test::report_measurement("journal, longest between rewrites while playing",
+                                 static_cast<double>(longest.count()), "ms",
+                                 static_cast<double>(kLimit.count()));
+    CHECK(longest <= kLimit);
 }
 
 TEST_CASE("Journal write: not before the first block", "[journal][write]") {
