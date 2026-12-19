@@ -47,10 +47,6 @@ using supervisor::Journal;
 using supervisor::JournalMixer;
 using supervisor::JournalSide;
 
-/// Waits are this many times longer under AddressSanitizer or
-/// ThreadSanitizer, whose processes run several times slower.
-inline constexpr int kSlack = kSlowSanitizer ? 3 : 1;
-
 inline std::filesystem::path journal_path(const std::filesystem::path& state) {
     return state / supervisor::kJournalName;
 }
