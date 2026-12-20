@@ -10,8 +10,8 @@ function(ks_add_test name)
     target_link_libraries(${name} PRIVATE ${arg_LIBRARIES} ks::warnings Catch2::Catch2WithMain)
     # Discover test cases when CTest runs, not at build time, so a sanitizer
     # report shows up as a failing test rather than a broken build. Each
-    # test's tags become its CTest labels, so `ctest -L wall-clock` runs the
-    # tests tagged [wall-clock].
+    # test's tags become its CTest labels, so `ctest -L hardware` picks
+    # the tests tagged [hardware].
     catch_discover_tests(${name} DISCOVERY_MODE PRE_TEST ADD_TAGS_AS_LABELS)
 endfunction()
 

@@ -3,7 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+  # Not on a draft: the jobs below skip one, and run when it's marked ready
+  # for review (docs/process.md, "One CI run per pull request").
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The stress jobs, every night on main.
   schedule:
     - cron: "17 6 * * *"
@@ -36,7 +39,7 @@ jobs:
   linux:
     name: Linux / ${{ matrix.preset }}
     runs-on: ubuntu-24.04
-    if: github.event_name != 'schedule' && !inputs.stress
+    if: github.event_name != 'schedule' && !inputs.stress && !github.event.pull_request.draft
     timeout-minutes: ${{ matrix.preset == 'fuzz' && 140 || 60 }}
     strategy:
       fail-fast: false
@@ -54,7 +57,7 @@ jobs:
     # Apple Silicon: its weaker memory ordering exposes threading bugs that x86 hides.
     name: macOS / ${{ matrix.preset }}
     runs-on: macos-15
-    if: github.event_name != 'schedule' && !inputs.stress
+    if: github.event_name != 'schedule' && !inputs.stress && !github.event.pull_request.draft
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -71,7 +74,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-24.04
-    if: github.event_name != 'schedule' && !inputs.stress
+    if: github.event_name != 'schedule' && !inputs.stress && !github.event.pull_request.draft
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

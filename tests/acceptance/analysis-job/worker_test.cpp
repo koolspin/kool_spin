@@ -24,7 +24,6 @@
 #include "hardware.h"
 #include "processes_support.h"
 #include "read_support.h"
-#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/resource.h>
 #include <sys/types.h>

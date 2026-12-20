@@ -126,13 +126,14 @@ Tracks, blocks, and the render core (`render_core_test.cpp`):
 - [ ] `[auto]` **Track ID:** a track built with ID 42 reports 42; one built without an ID reports 0. (test: "Track: an ID")
 - [ ] `[auto]` **Output latency:** `render_interleaved()` with a latency of 3 ms over 1,000 frames gives every block 3 ms, and without one, 0. (test: "Render interleaved: the output latency reaches every block")
 - [ ] `[auto]` **The hook:** a recording graph's `rendered()` is called once per rendered block and never for a skipped or rejected one; it gets the block it rendered, including its output latency; and every field of its stats equals the matching accessor read right after `try_render()` returns. (test: "Render core: the graph hears about each rendered block")
-- [ ] `[auto]` **Load:**
-  - a graph that does nothing, in 512-frame blocks, makes no block late, and its load is below 1;
-  - a graph that spins for twice its block's duration makes every block late, with a load of at least 2;
-  - `peak_render_load()` is at least every load seen, and `blocks_rendered()` counts every rendered block;
-  - a shared machine can preempt the test in the middle of a block and make it late for real. So when a block of the graph that does nothing takes as long as its duration or longer, the test starts again with a new core, up to 5 runs in all, and one run must get through. Every other check holds in every run.
+- [ ] `[auto]` **Load:** for every block, from a graph that does nothing, in 512-frame blocks, and from one that spins for twice its block's duration:
+  - the render time is above 0, and no longer than `try_render()` took by the test's own clock;
+  - the load is the render time divided by the block's duration;
+  - `late_blocks()` counts the block if, and only if, its render time is longer than its duration (a shared machine can preempt any block and make it late for real);
+  - `peak_render_load()` is the highest load so far, and `blocks_rendered()` counts every rendered block.
 
-  (test: "Render core: load and late blocks")
+  Every block of the graph that spins is late, with a load of at least 2. (test: "Render core: load and late blocks")
+- [ ] `[hardware]` **Fast blocks:** 100 blocks of 512 frames from a graph that does nothing are never late, and their load stays below 1, on the Linux desktop and the MacBook. (test: "Render core: timing fast blocks")
 - [ ] `[auto]` **Output state:** the core reports `Stopped` until set, and what was set after. With the paced simulated device of the device-loss tests, the core's output state follows the controller through playing, freewheeling after an unplug, playing after the device returns, and stopped. (test: "Render core: the output state follows the controller")
 
 The engine (`engine_state_test.cpp`):

@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
@@ -16,6 +15,22 @@
 #include <string_view>
 
 namespace ks::test {
+
+/// True in a build with a sanitizer. Its overhead makes any timing
+/// meaningless.
+inline constexpr bool kSanitized =
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    true;
+#elifdef __has_feature
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) ||                         \
+    __has_feature(realtime_sanitizer)
+    true;
+#else
+    false;
+#endif
+#else
+    false;
+#endif
 
 /// True when tools/hardware.sh runs this test, with KS_HARDWARE=1, in a build
 /// without a sanitizer.

@@ -45,15 +45,6 @@ Acceptance tests start real processes, and CI runs them on shared machines that 
 - **Don't fail on what the machine decides.** Render load, scheduling latency, and real-time priority depend on the runner. Test those checks with inputs the test controls (a fake clock, a fake sysfs), and allow them elsewhere.
 - **Stop what you start, cleanly, and off ctest's pipe.** Fixtures stop `kool_spin` with `SIGTERM` before `SIGKILL` (`Process::stop_with()`), so that it stops its engine and workers. A process a test starts writes its standard output to `/dev/null` or a file, never to the test's: ctest waits for the end of the test's output, so a leftover process that holds it open hangs the run until CI's timeout.
 - **Prove a race fix both ways.** A test for a race makes the race certain: stop a process with `SIGSTOP` at the right moment, or use the fake worker or the process probe. Run it many times without the fix, where it must fail every time, and with it, where it must pass every time. A test that passes without the fix doesn't test it.
-- **Give a wall-clock check five tries.** A check that a thread keeps up with real time to within tens of milliseconds (a device's frame count, a stop within 100 ms, a write within two intervals) can fail on a busy machine for real. Tag such a test `[wall-clock]`, which is also its CTest label (`ctest -L wall-clock`), and run its scenario through `on_time_in_one_try()` (`tests/acceptance/wall_clock.h`):
-  - each try sets everything up afresh;
-  - every check that doesn't depend on the clock holds in every try, and one of up to five tries must pass the wall-clock checks;
-  - a try returns what it missed, so a failure shows every try;
-  - a build with a sanitizer runs one try, and doesn't require it to be on time.
-
-  A deadline with seconds to spare isn't a wall-clock check: missing it means something is wrong, so it fails at once. The spec's criterion says which of its checks are wall-clock checks. An older test, "Render core: load and late blocks", retries in its own way, which its criterion describes.
-
-  These tests came before the hardware tier (see **Timing: CI and the hardware tier**). A new test doesn't add a wall-clock check: it checks the behaviour in CI with a deadline that only catches a hang, and the speed in the hardware tier. The existing ones keep their five tries until they're split that way.
 - **Make the next failure explain itself.** A check that depends on what `kool_spin` did captures its log (`CAPTURE(contents(session.kool_spin_log()))`), so a failure in CI shows why.
 - **No commas in test names.** Catch2 reads a comma in a test spec as "or", so running a test by such a name runs other tests instead, and can pass without running it.
 
@@ -72,8 +63,17 @@ CI's runners are shared machines, and its macOS runners are virtual ones. A chec
 - **Where they run:** only under `tools/hardware.sh`, which sets `KS_HARDWARE=1`. Everywhere else they skip themselves, whatever `ctest`'s filters: in CI, in build loops, and in any build with a sanitizer. The guardrails `guardrail.hardware_tests_skip_by_default` and `guardrail.hardware_tests_run_when_asked` prove it.
 - **Running them:** `tools/hardware.sh <machine>` builds `release`, runs the `[hardware]` tests one at a time through the `hardware` test preset, and adds what they measured to `docs/hardware/<machine>.md`, with the commit, the machine, its power source, and its load. It refuses to run on battery. Run it on an idle machine, plugged in, with nothing else building or playing.
 - **The reference machines** are the maintainer's: the Linux desktop, the MacBook, and the Linux laptop with the Inpulse 500 where the audio path matters (roadmap, **Test hardware**).
-- **In a spec,** such a criterion is tagged `[hardware]`, and names its limit and its machines. A build loop writes its test, which it can't check, and leaves the criterion unticked, like a `[manual]` one. Before the pull request is merged, the maintainer runs `tools/hardware.sh` on each machine, or has Claude run it on the Linux desktop, commits the results, and ticks the criterion with the measurement.
+- **In a spec,** such a criterion is tagged `[hardware]`, and names its limit and its machines. A build loop writes its test, which it can't check, and leaves the criterion unticked, like a `[manual]` one. Before the pull request is opened, the maintainer runs `tools/hardware.sh` on each machine, or has Claude run it on the Linux desktop, commits the results, and ticks the criterion with the measurement (see **One CI run per pull request**).
 - **The results are protected,** so a slowdown shows up as a diff in review, and a loop can't write them.
+
+## One CI run per pull request
+
+CI's checks take about two hours. They run when a pull request is opened, marked ready for review, or pushed to, and on every push to `main`, but not on a push to any other branch. A push to an open pull request cancels its run and starts the whole run again. So a branch is finished before its pull request is opened:
+- **Push the branch without a pull request** once its local checks pass (`git push -u origin <branch>`, not `gh pr create`).
+- **Finish it there:** the `[hardware]` results from each machine (each one runs `tools/hardware.sh` on the branch's commit, and pushes its results), the `[manual]` checks, and any fixes they call for.
+- **Then open the pull request,** and CI runs once. Adding the `protected-paths-approved` label reruns only the protected-paths check.
+- **Once it's open, batch fixes:** collect them, and push them together.
+- **A pull request opened early is a draft** (`gh pr create --draft`). CI skips a draft, and runs when it's marked ready for review.
 
 ## Running a loop
 

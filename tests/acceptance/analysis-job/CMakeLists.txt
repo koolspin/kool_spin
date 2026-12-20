@@ -41,7 +41,7 @@ ks_add_test(ks_analysis_supervisor_acceptance_tests
 # The helpers these build on: the decode-worker tests' (decode_support.h) and
 # fixtures, the segments tests' temporary directories, the processes and
 # socket-protocol tests' helpers, the read-job tests' fixtures, the
-# hardware tier's and wall-clock helpers (in tests/acceptance/), and, for
+# hardware tier's helpers (in tests/acceptance/), and, for
 # kool_spin, the track-loading tests' sessions and what they build on, the
 # engine-restart tests' descriptor counts, and the library-core tests' runs of
 # ks-library.

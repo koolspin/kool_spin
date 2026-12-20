@@ -13,12 +13,14 @@
 #include <ks/engine/paced_backend.h>
 #include <ks/engine/track.h>
 
+#include "hardware.h"
 #include "test_support.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -293,86 +295,78 @@ TEST_CASE("Render core: the graph hears about each rendered block", "[state][ren
     REQUIRE(core.blocks_rendered() == rendered);
 }
 
-TEST_CASE("Render core: load and late blocks", "[state][render-core][wall-clock]") {
-    // A shared machine can preempt the test in the middle of a fast block
-    // and make it late for real. Then the run stops, and the test starts
-    // again with a new core, up to kTries runs in all. Every other check
-    // holds in every run.
-    constexpr std::size_t kTries = 5;
+TEST_CASE("Render core: load and late blocks", "[state][render-core]") {
+    // A shared machine can preempt the test in the middle of a fast block and
+    // make it late for real. So each block is checked against the time that
+    // the core measured for it, and that against the test's own clock.
     const Channels channels;
-    const auto big = frames_to_duration(ks::engine::kMaxBlockFrames, kRate);
-    const auto small = frames_to_duration(kBlock, kRate);
-    // The render times of the fast blocks that stopped a run.
-    std::vector<nanoseconds> preempted;
+    SpinGraph graph;
+    RenderCore core{graph};
+    REQUIRE(core.blocks_rendered() == 0);
+    REQUIRE(core.late_blocks() == 0);
+    REQUIRE(core.render_load() == 0.0);
+    REQUIRE(core.peak_render_load() == 0.0);
+    REQUIRE(core.render_time() == nanoseconds{0});
 
-    // Whether the last block, a fast one, took less than its duration.
-    const auto on_time = [&preempted, big](const RenderCore& core) {
-        if (core.render_time() < big) {
-            return true;
-        }
-        preempted.push_back(core.render_time());
-        return false;
+    double highest = 0.0;
+    std::uint64_t blocks = 0;
+    std::uint64_t late = 0;
+    const auto block = [&](std::size_t frames) {
+        const auto before = ks::core::monotonic_now();
+        REQUIRE(render(core, channels, frames) == RenderResult::Rendered);
+        const auto took = ks::core::monotonic_now() - before;
+        const nanoseconds duration = frames_to_duration(frames, kRate);
+        CAPTURE(blocks, core.render_time(), took, duration);
+
+        REQUIRE(core.render_time() > nanoseconds{0});
+        REQUIRE(core.render_time() <= took);
+        const double load = std::chrono::duration<double>(core.render_time()) / duration;
+        REQUIRE(std::abs(core.render_load() - load) <= load * 1e-9);
+        highest = std::max(highest, core.render_load());
+        REQUIRE(core.peak_render_load() == highest);
+        ++blocks;
+        REQUIRE(core.blocks_rendered() == blocks);
+        late += core.render_time() > duration ? 1 : 0;
+        REQUIRE(core.late_blocks() == late);
     };
 
-    // Whether the run got through with every fast block on time.
-    const auto run = [&] {
-        SpinGraph graph;
-        RenderCore core{graph};
-        REQUIRE(core.blocks_rendered() == 0);
-        REQUIRE(core.render_load() == 0.0);
-        REQUIRE(core.peak_render_load() == 0.0);
-        REQUIRE(core.render_time() == nanoseconds{0});
-
-        double highest = 0.0;
-        const auto block = [&](std::size_t frames) {
-            REQUIRE(render(core, channels, frames) == RenderResult::Rendered);
-            highest = std::max(highest, core.render_load());
-            REQUIRE(core.peak_render_load() >= highest);
-        };
-
-        // A graph that does nothing is never late.
-        for (std::size_t i = 0; i < 20; ++i) {
-            block(ks::engine::kMaxBlockFrames);
-            REQUIRE(core.render_time() > nanoseconds{0});
-            if (!on_time(core)) {
-                return false;
-            }
-            REQUIRE(core.render_load() < 1.0);
-        }
-        REQUIRE(core.late_blocks() == 0);
-        REQUIRE(core.peak_render_load() < 1.0);
-
-        // One that spins for twice its block's duration always is.
-        graph.set_factor(2);
-        for (std::size_t i = 0; i < 5; ++i) {
-            block(kBlock);
-            REQUIRE(core.late_blocks() == i + 1);
-            REQUIRE(core.render_time() >= 2 * small);
-            REQUIRE(core.render_load() >= 2.0);
-        }
-        REQUIRE(core.peak_render_load() >= 2.0);
-
-        // Fast again: no more late blocks, and the peak stays.
-        graph.set_factor(0);
-        for (std::size_t i = 0; i < 5; ++i) {
-            block(ks::engine::kMaxBlockFrames);
-            if (!on_time(core)) {
-                return false;
-            }
-            REQUIRE(core.render_load() < 1.0);
-        }
-        REQUIRE(core.late_blocks() == 5);
-        REQUIRE(core.peak_render_load() >= 2.0);
-        REQUIRE(core.blocks_rendered() == 30);
-        return true;
-    };
-
-    bool finished = false;
-    for (std::size_t i = 0; i < kTries && !finished; ++i) {
-        finished = run();
+    // A graph that does nothing.
+    for (std::size_t i = 0; i < 20; ++i) {
+        block(ks::engine::kMaxBlockFrames);
     }
-    CAPTURE(preempted);
-    REQUIRE(finished);
+
+    // One that spins for twice its block's duration is always late.
+    graph.set_factor(2);
+    for (std::size_t i = 0; i < 5; ++i) {
+        const std::uint64_t late_before = core.late_blocks();
+        block(kBlock);
+        REQUIRE(core.late_blocks() == late_before + 1);
+        REQUIRE(core.render_time() >= 2 * frames_to_duration(kBlock, kRate));
+        REQUIRE(core.render_load() >= 2.0);
+    }
+
+    // Fast again: the peak stays.
+    graph.set_factor(0);
+    for (std::size_t i = 0; i < 5; ++i) {
+        block(ks::engine::kMaxBlockFrames);
+        REQUIRE(core.peak_render_load() >= 2.0);
+    }
+}
+
+TEST_CASE("Render core: timing fast blocks", "[state][render-core][hardware]") {
+    ks::test::hardware_test_only();
+    const Channels channels;
+    SpinGraph graph;
+    RenderCore core{graph};
+    for (std::size_t i = 0; i < 100; ++i) {
+        REQUIRE(render(core, channels, ks::engine::kMaxBlockFrames) == RenderResult::Rendered);
+    }
+    ks::test::report_measurement("render core, late blocks of 100 that do nothing",
+                                 static_cast<double>(core.late_blocks()), "blocks", 0);
+    ks::test::report_measurement("render core, peak load of blocks that do nothing",
+                                 core.peak_render_load() * 100.0, "%", 100);
+    CHECK(core.late_blocks() == 0);
+    CHECK(core.peak_render_load() < 1.0);
 }
 
 TEST_CASE("Render core: the output state follows the controller", "[state][render-core]") {

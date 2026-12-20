@@ -8,11 +8,9 @@
 
 set_property(DIRECTORY PROPERTY LABELS acceptance)
 
-# Tests whose checks depend on keeping up with real time are tagged
-# [wall-clock] (a Catch2 tag becomes a CTest label) and use wall_clock.h;
-# tests that measure speed on the reference machines are tagged [hardware] and
-# use hardware.h (docs/process.md, "Timing: CI and the hardware tier"). Every
-# test here can include both.
+# Tests that measure speed on the reference machines are tagged [hardware] (a
+# Catch2 tag becomes a CTest label) and use hardware.h (docs/process.md,
+# "Timing: CI and the hardware tier"). Every test here can include it.
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 # ks_acceptance_test(<name> EXIT <code> [EXPECT <pattern>...] COMMAND <command> [<arg>...])
