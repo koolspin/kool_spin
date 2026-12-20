@@ -118,3 +118,33 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | journal, longest between rewrites while playing | 205 ms | 400 ms |
 | journal, a new session recorded | 2 ms | 400 ms |
 | journal, an orphan's deck restored off by | 14.8342 ms | 100 ms |
+
+## 2026-12-20T02:12:45Z, e193f6a
+
+- **Machine:** Linux 6.8.0-155-generic x86_64; AMD Ryzen 7 7840HS w/ Radeon 780M Graphics; on mains (no battery); load 0.68 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1887 ms | 10000 ms |
+| analysis stop by signal | 10 ms | 100 ms |
+| analysis stop by closing the socket | 10 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.10593 s | 2 s |
+| worker stop while waiting | 20 ms | 100 ms |
+| decode stop by signal | 10 ms | 100 ms |
+| a client killed, playback behind real time | 3.19087 ms | 500 ms |
+| a worker killed, playback behind real time | -2.61747 ms | 500 ms |
+| a file deleted, playback behind real time | -2.60158 ms | 500 ms |
+| read stop by signal | 30 ms | 100 ms |
+| read stop by closing the socket | 30 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.029549 s | 2 s |
+| search p50 over 100,000 files | 2.32601 ms | 20 ms |
+| search p95 over 100,000 files | 8.58558 ms | 20 ms |
+| search slowest over 100,000 files | 12.09 ms | 20 ms |
+| journal, written once its folder is writable again | 112 ms | 400 ms |
+| journal, a seek written | 194 ms | 400 ms |
+| journal, longest between rewrites while playing | 208 ms | 400 ms |
+| journal, a new session recorded | 2 ms | 400 ms |
+| journal, an orphan's deck restored off by | 21.4834 ms | 100 ms |
+| orphan stopped, sound missing from its recording | 0 frames | 0 frames |
+| supervisor crash, playback behind real time | 3.13393 ms | 500 ms |
