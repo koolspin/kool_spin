@@ -7,8 +7,8 @@
 #include <ks/ipc/state.h>
 #include <ks/supervisor/journal.h>
 
+#include "hardware.h"
 #include "journal_write_support.h"
-#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <sys/types.h>
 #include <unistd.h>
@@ -45,6 +45,8 @@ using ks::track_loading::test::FakeTrack;
 using Ms = std::chrono::milliseconds;
 
 constexpr Ms kInterval{50};
+/// The interval of the test that times when the journal is written.
+constexpr Ms kSlow{200};
 /// How far a restored deck may be from its entry after everything was
 /// killed: one block (the criterion "After everything is killed").
 constexpr double kBlock = 1'024.0;
@@ -134,10 +136,8 @@ std::optional<ks::ipc::DeckState> deck_block(const restart::State& state, std::s
 }
 
 /// Checks that deck `deck` holds `entry`'s track, paused, with its rate and cue
-/// point. Returns "" if it's within `tolerance` frames of `entry`'s position,
-/// or else where it is.
-std::string restored_within(const restart::State& state, std::size_t deck,
-                            const JournalEntry& entry, double tolerance) {
+/// point. Returns its position.
+double restored_position(const restart::State& state, std::size_t deck, const JournalEntry& entry) {
     CAPTURE(deck, entry.path);
     const ks::ipc::DeckState block = restart::require(deck_block(state, deck));
     CHECK(restart::loaded(block));
@@ -146,20 +146,15 @@ std::string restored_within(const restart::State& state, std::size_t deck,
     CHECK(block.track_sample_rate == entry.sample_rate);
     CHECK(restart::real_of(block.rate) == entry.rate);
     CHECK(restart::real_of(block.cue) == entry.cue);
-    const double position = restart::real_of(block.position);
-    if (std::abs(position - entry.position) <= tolerance) {
-        return {};
-    }
-    return ks::test::concat("deck ", deck + 1, " restored at ", position, ", not ", entry.position,
-                            "; ");
+    return restart::real_of(block.position);
 }
 
 /// The same, and checks that its position is within `tolerance` frames.
 void check_restored(const restart::State& state, std::size_t deck, const JournalEntry& entry,
                     double tolerance = 0.0) {
-    const std::string missed = restored_within(state, deck, entry, tolerance);
-    CAPTURE(missed);
-    CHECK(missed.empty());
+    const double position = restored_position(state, deck, entry);
+    CAPTURE(deck, entry.path);
+    CHECK(std::abs(position - entry.position) <= tolerance);
 }
 
 /// Checks that deck `deck` is empty.
@@ -581,31 +576,77 @@ TEST_CASE("Journal restore: a journal that's refused", "[journal][restore]") {
     }
 }
 
-TEST_CASE("Journal restore: --new-session", "[journal][restore]") {
-    const Files files;
-    const Folder state;
+namespace {
+
+/// Puts a journal with a track on deck 1, and the crossfader moved, in `state`.
+void put_old_session(const Files& files, const Folder& state) {
     Journal journal;
     journal.decks[0] =
         entry_for(restart::write_constant(files.path(), "c.wav", 30), 1.0 * restart::kRate);
     journal.mixer.crossfader = 0.2;
     put_journal(state.path(), journal);
+}
+
+/// Whether `journal` is an empty session's, with the default mixer.
+bool is_empty_session(const Journal& journal) {
+    return std::ranges::none_of(journal.decks, [](const auto& d) { return d.has_value(); }) &&
+           journal.mixer == ks::supervisor::JournalMixer{};
+}
+
+} // namespace
+
+TEST_CASE("Journal restore: --new-session", "[journal][restore]") {
+    const Files files;
+    const Folder state;
+    put_old_session(files, state);
 
     const Relaunch launch{journaled(state.path(), kInterval, {"--new-session"})};
-    // Ready by now: the socket is open.
-    const auto ready = restart::Clock::now();
     check_empty(launch.client.state, 0);
     CHECK(restart::real_of(restart::require(launch.client.state.mixer()).crossfader) == 0.5);
-    const std::optional<Journal> written = journal_from(
-        state.path(), launch.session,
-        [](const Journal& j) {
-            return std::ranges::none_of(j.decks, [](const auto& d) { return d.has_value(); }) &&
-                   j.mixer == ks::supervisor::JournalMixer{};
-        },
-        2 * kInterval * kSlack + Ms{100});
-    CAPTURE(std::chrono::duration_cast<Ms>(restart::Clock::now() - ready).count());
+    // How soon is the hardware tier's to check, below: the deadline here only
+    // catches a hang (docs/process.md).
+    const bool written = journal_from(state.path(), launch.session, is_empty_session).has_value();
     CAPTURE(contents(journal_path(state.path())).value_or("(none)"));
-    CHECK(written.has_value());
+    CHECK(written);
     CHECK(lines_with(launch.session, "info", "restoring") == 0);
+}
+
+TEST_CASE("Journal restore: timing a new session", "[journal][restore][hardware]") {
+    ks::test::hardware_test_only();
+    const Files files;
+    const Folder state;
+    put_old_session(files, state);
+
+    restart::SessionOptions options = journaled(state.path(), kSlow, {"--new-session"});
+    options.wait_for_socket = false;
+    const restart::Session session{options};
+
+    // The socket opens at Ready, and the empty session is recorded within 2
+    // intervals of that. The old journal stays until then. This looks without
+    // sleeping: a sleep could outlast what it times.
+    constexpr Ms kLimit = 2 * kSlow;
+    const auto wait_for = [](auto done) {
+        const auto deadline = restart::Clock::now() + Ms{5'000};
+        while (!done()) {
+            if (restart::Clock::now() >= deadline) {
+                FAIL("it didn't happen within 5 s");
+            }
+            std::this_thread::yield();
+        }
+        return restart::Clock::now();
+    };
+    const auto ready = wait_for([&] { return fs::exists(session.dir() / "supervisor.sock"); });
+    const auto recorded = wait_for([&] {
+        const std::optional<Journal> now = read_journal(state.path());
+        return now && is_empty_session(*now);
+    });
+    CHECK(restart::require(read_journal(state.path())).engine ==
+          static_cast<std::int32_t>(session.engine()));
+    const auto took = std::chrono::duration_cast<Ms>(recorded - ready);
+    ks::test::report_measurement("journal, a new session recorded",
+                                 static_cast<double>(took.count()), "ms",
+                                 static_cast<double>(kLimit.count()));
+    CHECK(took <= kLimit);
 }
 
 namespace {
@@ -620,6 +661,22 @@ struct Orphan {
     /// The journal as kool_spin was killed.
     Journal journal;
 };
+
+/// The steady clock's time now, in nanoseconds since its epoch, as a journal
+/// has it.
+std::int64_t steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+/// Where a playing `entry` of a journal written at `written` is at `now`, both
+/// from the steady clock: moved on by the time between them, but not below 0
+/// (requirement 26).
+double moved_on(const JournalEntry& entry, std::int64_t written, std::int64_t now) {
+    const double seconds = static_cast<double>(now - written) / 1e9;
+    return std::max(entry.position + (entry.rate * entry.sample_rate * seconds), 0.0);
+}
 
 std::unique_ptr<Orphan> orphaned(const std::string& boot) {
     auto orphan = std::make_unique<Orphan>();
@@ -659,42 +716,38 @@ std::unique_ptr<Orphan> orphaned(const std::string& boot) {
 
 } // namespace
 
-TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore][wall-clock]") {
+TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore]") {
     const std::string boot = restart::require(machine_boot_id());
 
     SECTION("the orphan's journal") {
-        // How far decks 1 and 2 moved on is a wall-clock check
-        // (docs/process.md): the supervisor moves them on by the time that
-        // passed, and an engine held up plays less than that.
-        const ks::test::WallClock result = ks::test::on_time_in_one_try([&](int) {
-            const auto orphan = orphaned(boot);
-            const Journal& journal = orphan->journal;
-            CAPTURE(ks::supervisor::format(journal));
-            const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
-            CHECK(ended(orphan->engine));
-            // Where the orphan's decks were as it stopped.
-            const restart::State& last = orphan->playing->client.state;
-            const ks::ipc::DeckState last0 = restart::require(last.deck(0));
-            const ks::ipc::DeckState last1 = restart::require(last.deck(1));
+        const auto orphan = orphaned(boot);
+        const Journal& journal = orphan->journal;
+        CAPTURE(ks::supervisor::format(journal));
+        // The relaunch stops the orphan at some time between these two.
+        const std::int64_t before = steady_ns();
+        const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
+        const std::int64_t after = steady_ns();
+        CHECK(ended(orphan->engine));
 
-            // Each within 100 ms of playing of where the orphan had it.
-            std::string missed;
-            JournalEntry one = carried(restart::require(journal.decks[0]));
-            one.position = restart::real_of(last0.position);
-            missed += restored_within(launch.client.state, 0, one, 0.1 * 0.9 * restart::kRate);
-            const double moved = one.position - restart::require(journal.decks[0]).position;
-            if (!(moved > 2.0 * 0.9 * restart::kRate)) {
-                missed += ks::test::concat("deck 1 played ", moved, " frames in 2 s; ");
-            }
-            JournalEntry two = carried(restart::require(journal.decks[1]));
-            two.position = restart::real_of(last1.position);
-            missed += restored_within(launch.client.state, 1, two, 0.1 * restart::kRate);
-            CHECK(restart::real_of(restart::require(launch.client.state.deck(1)).position) >= 0.0);
-            check_restored(launch.client.state, 2, restart::require(journal.decks[2]));
-            return missed;
-        });
-        CAPTURE(result.late);
-        CHECK(result.on_time);
+        // The orphan played on. How far it got depends on the machine, so how
+        // close the restored decks are to it is the hardware tier's to check,
+        // below.
+        const JournalEntry one = restart::require(journal.decks[0]);
+        const JournalEntry two = restart::require(journal.decks[1]);
+        const restart::State& last = orphan->playing->client.state;
+        CHECK(restart::real_of(restart::require(last.deck(0)).position) > one.position);
+
+        // Decks 1 and 2 moved on by the time from the journal's to the
+        // orphan's stop, within a frame for rounding.
+        const double first = restored_position(launch.client.state, 0, one);
+        CHECK(first >= moved_on(one, journal.time, before) - 1.0);
+        CHECK(first <= moved_on(one, journal.time, after) + 1.0);
+        // Deck 2 plays in reverse.
+        const double second = restored_position(launch.client.state, 1, two);
+        CHECK(second >= moved_on(two, journal.time, after) - 1.0);
+        CHECK(second <= moved_on(two, journal.time, before) + 1.0);
+        CHECK(second >= 0.0);
+        check_restored(launch.client.state, 2, restart::require(journal.decks[2]));
     }
     SECTION("another engine's journal") {
         const auto orphan = orphaned(boot);
@@ -726,6 +779,37 @@ TEST_CASE("Journal restore: after an orphan, decks move on", "[journal][restore]
                            carried(restart::require(std::span{journal.decks}[deck])));
         }
     }
+}
+
+TEST_CASE("Journal restore: timing the move after an orphan", "[journal][restore][hardware]") {
+    ks::test::hardware_test_only();
+    const auto orphan = orphaned(restart::require(machine_boot_id()));
+    const Journal& journal = orphan->journal;
+    CAPTURE(ks::supervisor::format(journal));
+    const Relaunch launch{journaled(orphan->state.path(), kInterval, {"--stop-previous"})};
+    REQUIRE(ended(orphan->engine));
+
+    // Each playing deck is restored within 100 ms of playing of where the
+    // orphan had it as it stopped.
+    constexpr double kLimitMs = 100.0;
+    const restart::State& last = orphan->playing->client.state;
+    double furthest = 0.0;
+    for (std::size_t deck = 0; deck < 2; ++deck) {
+        const JournalEntry entry = restart::require(std::span{journal.decks}[deck]);
+        const double stopped = restart::real_of(restart::require(last.deck(deck)).position);
+        const double restored = restored_position(launch.client.state, deck, entry);
+        CAPTURE(deck, entry.position, stopped, restored);
+        const double frames_per_ms = std::abs(entry.rate) * entry.sample_rate / 1'000.0;
+        const double off = std::abs(restored - stopped) / frames_per_ms;
+        CHECK(off <= kLimitMs);
+        furthest = std::max(furthest, off);
+    }
+    ks::test::report_measurement("journal, an orphan's deck restored off by", furthest, "ms",
+                                 kLimitMs);
+    // The orphan kept up: deck 1 played for the 2 s before the relaunch.
+    const JournalEntry one = restart::require(journal.decks[0]);
+    const double moved = restart::real_of(restart::require(last.deck(0)).position) - one.position;
+    CHECK(moved > 2.0 * one.rate * one.sample_rate);
 }
 
 TEST_CASE("Journal restore: an engine that fails starts clean", "[journal][restore]") {

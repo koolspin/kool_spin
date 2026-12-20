@@ -93,3 +93,28 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | search slowest over 100,000 files | 11.72 ms | 20 ms |
 | journal, a seek written | 209 ms | 400 ms |
 | journal, longest between rewrites while playing | 207 ms | 400 ms |
+
+## 2026-12-19T22:06:28Z, 084987e
+
+- **Machine:** Linux 6.8.0-155-generic x86_64; AMD Ryzen 7 7840HS w/ Radeon 780M Graphics; on mains (no battery); load 0.60 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1855 ms | 10000 ms |
+| analysis stop by signal | 10 ms | 100 ms |
+| analysis stop by closing the socket | 10 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.0728516 s | 2 s |
+| worker stop while waiting | 20 ms | 100 ms |
+| decode stop by signal | 10 ms | 100 ms |
+| read stop by signal | 20 ms | 100 ms |
+| read stop by closing the socket | 20 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.0293545 s | 2 s |
+| search p50 over 100,000 files | 2.38764 ms | 20 ms |
+| search p95 over 100,000 files | 9.05812 ms | 20 ms |
+| search slowest over 100,000 files | 15.0713 ms | 20 ms |
+| journal, written once its folder is writable again | 108 ms | 400 ms |
+| journal, a seek written | 202 ms | 400 ms |
+| journal, longest between rewrites while playing | 205 ms | 400 ms |
+| journal, a new session recorded | 2 ms | 400 ms |
+| journal, an orphan's deck restored off by | 14.8342 ms | 100 ms |

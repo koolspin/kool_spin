@@ -93,3 +93,28 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | search slowest over 100,000 files | 7.55558 ms | 20 ms |
 | journal, a seek written | 198 ms | 400 ms |
 | journal, longest between rewrites while playing | 212 ms | 400 ms |
+
+## 2026-12-19T22:58:03Z, b387615
+
+- **Machine:** macOS 26.6 arm64; Apple M5; on mains; load 1.44 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1308 ms | 10000 ms |
+| analysis stop by signal | 12 ms | 100 ms |
+| analysis stop by closing the socket | 12 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.128141 s | 2 s |
+| worker stop while waiting | 23 ms | 100 ms |
+| decode stop by signal | 11 ms | 100 ms |
+| read stop by signal | 12 ms | 100 ms |
+| read stop by closing the socket | 12 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.0228515 s | 2 s |
+| search p50 over 100,000 files | 1.40583 ms | 20 ms |
+| search p95 over 100,000 files | 5.531 ms | 20 ms |
+| search slowest over 100,000 files | 7.59421 ms | 20 ms |
+| journal, written once its folder is writable again | 109 ms | 400 ms |
+| journal, a seek written | 196 ms | 400 ms |
+| journal, longest between rewrites while playing | 207 ms | 400 ms |
+| journal, a new session recorded | 4 ms | 400 ms |
+| journal, an orphan's deck restored off by | 22.0907 ms | 100 ms |
