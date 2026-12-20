@@ -3,6 +3,7 @@
 // shared-memory calls and checksums are KS_NONBLOCKING, so under the rtsan
 // preset a handler that interrupts one ends kool_spin. Other builds run this
 // too, but can't fail that way.
+#include <ks/ipc/runtime_dir.h>
 #include <ks/supervisor/spawn.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -23,6 +24,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -99,6 +101,26 @@ private:
     std::optional<int> status_;
 };
 
+/// When destroyed, kills the engine that runs in a runtime directory, if there
+/// is one: it plays on without kool_spin, so it outlives one that dies.
+class EngineReaper {
+public:
+    explicit EngineReaper(fs::path dir) : dir_{std::move(dir)} {}
+    EngineReaper(const EngineReaper&) = delete;
+    EngineReaper& operator=(const EngineReaper&) = delete;
+    EngineReaper(EngineReaper&&) = delete;
+    EngineReaper& operator=(EngineReaper&&) = delete;
+    ~EngineReaper() {
+        const auto lock = ks::ipc::probe_lock(dir_, ks::ipc::kEngineLockName);
+        if (lock && lock->held && lock->pid) {
+            static_cast<void>(::kill(*lock->pid, SIGKILL));
+        }
+    }
+
+private:
+    fs::path dir_;
+};
+
 std::string contents(const fs::path& file) {
     const std::ifstream in{file};
     std::ostringstream text;
@@ -142,6 +164,8 @@ TEST_CASE("Supervisor signals: none interrupts real-time code", "[supervisor][si
         KS_KOOL_SPIN_PATH, args, {}, ks::supervisor::Stdio{.in = -1, .out = -1, .err = err_fd});
     ::close(err_fd);
     REQUIRE(pid.has_value());
+    // Destroyed after kool_spin, which would restart an engine that's killed.
+    const EngineReaper reaper{dir.path() / "run"};
     Child kool_spin{*pid};
 
     // Once it has said that it can't write the journal, it's trying again
