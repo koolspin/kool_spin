@@ -14,8 +14,8 @@
 #include <ks/ipc/spsc_ring.h>
 #include <ks/ipc/state.h>
 
+#include "hardware.h"
 #include "relaunch_support.h"
-#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 #include <unistd.h>
 
@@ -58,45 +58,36 @@ client::Snapshot snapshot_of(const client::Session& session) {
 
 } // namespace
 
-TEST_CASE("Supervisor crash: playback has no gap", "[crash][wall-clock]") {
-    // How much plays, and the gap check, are wall-clock checks
-    // (docs/process.md): a device thread held up past the stall timeout
-    // freewheels, and the recording has a gap.
-    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int) {
-        const Files files;
-        auto session = playing(restart::write_sine(files.path(), "sine.wav", 120));
-        // Start looking once the track has settled.
-        std::this_thread::sleep_for(Milliseconds{500});
-        const std::uint64_t first = session->recording.reader().frames_written();
-        const pid_t engine = session->session.engine();
-        REQUIRE(engine > 0);
+TEST_CASE("Supervisor crash: playback has no gap", "[crash]") {
+    const Files files;
+    auto session = playing(restart::write_sine(files.path(), "sine.wav", 120));
+    const restart::Watched watched = restart::watch(*session);
+    const pid_t engine = session->session.engine();
+    REQUIRE(engine > 0);
 
-        session->session.process().signal(SIGKILL);
-        REQUIRE(session->session.process().wait() == 128 + SIGKILL);
+    session->session.process().signal(SIGKILL);
+    REQUIRE(session->session.process().wait() == 128 + SIGKILL);
 
-        const std::uint64_t at_kill = session->recording.reader().frames_written();
-        std::this_thread::sleep_for(Milliseconds{2'000});
-        const std::uint64_t last = session->recording.reader().frames_written();
-        CHECK(session->recording.reader().starts() == 1);
-        CHECK(session->session.engine() == engine);
-        const std::vector<float> samples =
-            restart::recorded_from(session->recording, first, last - first);
-        REQUIRE(samples.size() == last - first);
+    // It plays on, on its device.
+    REQUIRE(restart::records(*session, std::uint64_t{2} * kRate));
+    CHECK(session->session.engine() == engine);
+    restart::check_played_on(*session, watched);
+}
 
-        std::string missed;
-        if (last < at_kill + static_cast<std::uint64_t>(1.5 * kRate)) {
-            missed +=
-                ks::test::concat(last - at_kill, " frames played in the 2 s after the kill; ");
-        }
-        const restart::GapCheck check = restart::check_no_gap(samples, 500);
-        if (!check.ok) {
-            missed += ks::test::concat("a gap: ", check.crossings, " crossings, from ",
-                                       check.narrowest, " to ", check.widest, " frames apart; ");
-        }
-        return missed;
-    });
-    CAPTURE(result.late);
-    CHECK(result.on_time);
+TEST_CASE("Supervisor crash: timing playback", "[crash][hardware]") {
+    ks::test::hardware_test_only();
+    const Files files;
+    auto session = playing(restart::write_sine(files.path(), "sine.wav", 120));
+    const restart::Watched watched = restart::watch(*session);
+
+    session->session.process().signal(SIGKILL);
+    REQUIRE(session->session.process().wait() == 128 + SIGKILL);
+
+    const double behind_ms = restart::behind_real_time(*session, Milliseconds{2'000});
+    ks::test::report_measurement("supervisor crash, playback behind real time", behind_ms, "ms",
+                                 restart::kBehindLimitMs);
+    CHECK(behind_ms <= restart::kBehindLimitMs);
+    restart::check_played_on(*session, watched, true);
 }
 
 TEST_CASE("Supervisor crash: a track still decoding finishes", "[crash]") {

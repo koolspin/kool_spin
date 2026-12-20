@@ -635,4 +635,127 @@ recorded_from(const Recording& recording, std::uint64_t first, std::uint64_t lim
     return recording.left(first, count).value_or(std::vector<float>{});
 }
 
+/// How many frames `playing`'s engine has rendered that its recording doesn't
+/// hold. A device thread held up past the stall timeout is taken for a lost
+/// device: the engine freewheels, which isn't recorded, for half a second or
+/// more. So this grows by more than kPeriod, the block that may be on its way
+/// to the recording, only if that happened; and once an engine that never
+/// freewheeled has ended, it's 0. What a recording doesn't hold is the
+/// machine's doing, so a test in CI checks the sound only if it's all there.
+[[nodiscard]] inline std::int64_t unrecorded(const Playing& playing) {
+    const ipc::EngineStatus status = require(playing.client.state.status());
+    return static_cast<std::int64_t>(status.frames_rendered) -
+           static_cast<std::int64_t>(playing.recording.reader().frames_written());
+}
+
+/// Waits until `playing`'s recording holds `frames` more frames: true if it
+/// does within 30 s, which only a hang misses.
+[[nodiscard]] inline bool records(const Playing& playing, std::uint64_t frames) {
+    const ipc::RecordingReader& reader = playing.recording.reader();
+    const std::uint64_t enough = reader.frames_written() + frames;
+    return eventually([&] { return reader.frames_written() >= enough; }, Milliseconds{30'000});
+}
+
+/// The same, for frames that `playing`'s engine renders, recorded or not.
+[[nodiscard]] inline bool renders(const Playing& playing, std::uint64_t frames) {
+    const auto rendered = [&] {
+        const auto status = playing.client.state.status();
+        return status ? status->frames_rendered : 0;
+    };
+    const std::uint64_t enough = rendered() + frames;
+    return eventually([&] { return rendered() >= enough; }, Milliseconds{30'000});
+}
+
+/// The hardware tier's limit for behind_real_time() over 2 s.
+inline constexpr double kBehindLimitMs = 500.0;
+
+/// How many milliseconds less than the time that passes `playing`'s recording
+/// grows by, over `time`. It can be a little below 0: a block is recorded when
+/// it's rendered, not as it plays.
+[[nodiscard]] inline double behind_real_time(const Playing& playing, Milliseconds time) {
+    const ipc::RecordingReader& reader = playing.recording.reader();
+    const Clock::time_point start = Clock::now();
+    const std::uint64_t first = reader.frames_written();
+    std::this_thread::sleep_for(time);
+    const std::uint64_t last = reader.frames_written();
+    const double elapsed_ms =
+        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    return elapsed_ms - (static_cast<double>(last - first) * 1'000.0 / kRate);
+}
+
+/// Where deck 0 was after a block, and the frames the engine had rendered by
+/// then.
+struct Progress {
+    double position = 0.0;
+    std::uint64_t frames_rendered = 0;
+};
+
+/// The deck and the engine's status, from the same block.
+[[nodiscard]] inline Progress progress(const State& state) {
+    std::optional<Progress> found;
+    static_cast<void>(eventually([&] {
+        const auto deck = state.deck(0);
+        const auto status = state.status();
+        if (deck && status && deck->heartbeat == status->heartbeat) {
+            found = Progress{.position = real_of(deck->position),
+                             .frames_rendered = status->frames_rendered};
+        }
+        return found.has_value();
+    }));
+    return require(found);
+}
+
+/// What a test looks at to see that something left no gap in a sine on deck
+/// 0: the recording from `first`, and where things stood before it happened.
+struct Watched {
+    std::uint64_t first = 0;
+    std::int64_t unrecorded = 0;
+    Progress progress;
+};
+
+/// Starts watching deck 0, which plays a sine, once it has settled, and waits
+/// for some sound: the engine may notice what happens next within a block, and
+/// a gap there shows only next to what came before.
+[[nodiscard]] inline Watched watch(const Playing& playing) {
+    REQUIRE(renders(playing, kRate / 2));
+    const Watched watched{.first = playing.recording.reader().frames_written(),
+                          .unrecorded = unrecorded(playing),
+                          .progress = progress(playing.client.state)};
+    REQUIRE(renders(playing, kRate / 4));
+    return watched;
+}
+
+/// Checks that deck 0 has played on without a gap since `watched`: it moved on
+/// by exactly the frames that the engine rendered, and the recording has no
+/// gap. The recording is checked only if it holds all of them, unless
+/// `must_hold_all`.
+inline void check_played_on(const Playing& playing, const Watched& watched,
+                            bool must_hold_all = false) {
+    const std::uint64_t last = playing.recording.reader().frames_written();
+    const std::int64_t lost = unrecorded(playing) - watched.unrecorded;
+    CHECK(playing.recording.reader().starts() == 1);
+
+    const Progress now = progress(playing.client.state);
+    const auto rendered =
+        static_cast<double>(now.frames_rendered - watched.progress.frames_rendered);
+    CHECK(std::abs((now.position - watched.progress.position) - rendered) < 0.01);
+
+    if (must_hold_all) {
+        CHECK(lost <= std::int64_t{kPeriod});
+    } else if (lost > std::int64_t{kPeriod}) {
+        WARN("not checked for a gap: the machine held the device up, and "
+             << lost << " frames aren't in the recording");
+        return;
+    }
+    REQUIRE(last > watched.first);
+    const std::uint64_t frames = last - watched.first;
+    const std::vector<float> samples = recorded_from(playing.recording, watched.first, frames);
+    REQUIRE(samples.size() == frames);
+    // 440 of them a second, less the ones cut off at the ends.
+    const GapCheck check =
+        check_no_gap(samples, static_cast<std::size_t>(frames * 440 / kRate) - 2);
+    CAPTURE(check.crossings, check.widest, check.narrowest);
+    CHECK(check.ok);
+}
+
 } // namespace ks::engine_restart::test

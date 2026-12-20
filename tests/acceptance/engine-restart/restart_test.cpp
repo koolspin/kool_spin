@@ -10,6 +10,7 @@
 #include <ks/ipc/state.h>
 #include <ks/supervisor/run.h>
 
+#include "hardware.h"
 #include "restart_support.h"
 #include <catch2/catch_test_macros.hpp>
 
@@ -92,6 +93,37 @@ double mean(const std::vector<float>& samples) {
     }
     return std::accumulate(samples.begin(), samples.end(), 0.0) /
            static_cast<double>(samples.size());
+}
+
+/// Kills a client, kills a worker, or deletes `file`, one in each run of the
+/// test, while `p` plays `file`. Returns which, for a measurement's name.
+std::string disturb(Playing& p, const std::filesystem::path& file) {
+    std::string what;
+    SECTION("a client killed with kill -9") {
+        ks::processes::test::Process client =
+            ks::processes::test::start(KS_PLAY_PATH, {"--runtime-dir", p.session.dir().string(),
+                                                      "status", "--watch", "--interval", "50"});
+        REQUIRE(client.pid() > 0);
+        std::this_thread::sleep_for(Milliseconds{500});
+        client.signal(SIGKILL);
+        static_cast<void>(client.wait());
+        what = "a client killed";
+    }
+
+    SECTION("a decode worker killed with kill -9") {
+        for (const auto& [track_id, pid] :
+             ks::track_loading::test::worker_pids(p.session.kool_spin_log())) {
+            static_cast<void>(track_id);
+            ::kill(pid, SIGKILL);
+        }
+        what = "a worker killed";
+    }
+
+    SECTION("the file deleted") {
+        std::filesystem::remove(file);
+        what = "a file deleted";
+    }
+    return what;
 }
 
 } // namespace
@@ -646,45 +678,29 @@ TEST_CASE("Chaos: killing a client, a worker, or a file leaves no gap", "[restar
     Playing& p = *playing_session;
     p.play(0);
     REQUIRE(playing_deck(p.client, 0, 0.5 * kRate).has_value());
-    // Start looking once the track has settled.
-    std::this_thread::sleep_for(Milliseconds{500});
-    const std::uint64_t first = p.recording.reader().frames_written();
 
-    SECTION("a client killed with kill -9") {
-        ks::processes::test::Process client =
-            ks::processes::test::start(KS_PLAY_PATH, {"--runtime-dir", p.session.dir().string(),
-                                                      "status", "--watch", "--interval", "50"});
-        REQUIRE(client.pid() > 0);
-        std::this_thread::sleep_for(Milliseconds{500});
-        client.signal(SIGKILL);
-        static_cast<void>(client.wait());
-    }
+    const Watched watched = watch(p);
+    static_cast<void>(disturb(p, sine));
+    REQUIRE(records(p, std::uint64_t{2} * kRate));
+    check_played_on(p, watched);
+}
 
-    SECTION("a decode worker killed with kill -9") {
-        for (const auto& [track_id, pid] :
-             ks::track_loading::test::worker_pids(p.session.kool_spin_log())) {
-            static_cast<void>(track_id);
-            ::kill(pid, SIGKILL);
-        }
-        std::this_thread::sleep_for(Milliseconds{500});
-    }
+TEST_CASE("Chaos: timing playback", "[restart][hardware]") {
+    ks::test::hardware_test_only();
+    const Files files;
+    const std::filesystem::path sine = write_sine(files.path(), "sine.wav", 600);
+    auto playing_session = start_playing(sine);
+    Playing& p = *playing_session;
+    p.play(0);
+    REQUIRE(playing_deck(p.client, 0, 0.5 * kRate).has_value());
 
-    SECTION("the file deleted") {
-        std::filesystem::remove(sine);
-        std::this_thread::sleep_for(Milliseconds{500});
-    }
-
-    // 2 more seconds of playing, and then the whole recording since `first`.
-    const std::uint64_t at_event = p.recording.reader().frames_written();
-    std::this_thread::sleep_for(Milliseconds{2'000});
-    const std::uint64_t last = p.recording.reader().frames_written();
-    CHECK(last >= at_event + static_cast<std::uint64_t>(1.5 * kRate));
-    CHECK(p.recording.reader().starts() == 1);
-    const std::vector<float> samples = recorded_from(p.recording, first, last - first);
-    REQUIRE(samples.size() == last - first);
-    const GapCheck check = check_no_gap(samples, 500);
-    CAPTURE(check.crossings, check.widest, check.narrowest);
-    CHECK(check.ok);
+    const Watched watched = watch(p);
+    const std::string what = disturb(p, sine);
+    const double behind_ms = behind_real_time(p, Milliseconds{2'000});
+    ks::test::report_measurement(what + ", playback behind real time", behind_ms, "ms",
+                                 kBehindLimitMs);
+    CHECK(behind_ms <= kBehindLimitMs);
+    check_played_on(p, watched, true);
 }
 
 TEST_CASE("Restart: descriptors and processes don't leak", "[restart]") {
