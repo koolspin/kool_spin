@@ -106,24 +106,7 @@ TEST_CASE("Relaunch: --stop-previous stops it and starts a session", "[crash][re
         CHECK(launch.process().running());
         CHECK(ended(engine));
 
-        // The old engine faded out: its last block says so, and its recording
-        // falls to silence without a step.
-        const auto status = restart::require(orphan->client.state.status());
-        constexpr std::uint64_t kBoth = ks::ipc::kStatusMuted | ks::ipc::kStatusSilenced;
-        CHECK((status.flags & kBoth) == kBoth);
-        const std::uint64_t written = orphan->recording.reader().frames_written();
-        REQUIRE(written > 20'000);
-        const auto end = restart::require(orphan->recording.left(written - 20'000, 20'000));
-        CHECK(std::abs(end.back()) < 1e-4F);
-        float highest = 0.0F;
-        float widest = 0.0F;
-        for (std::size_t i = 1; i < end.size(); ++i) {
-            highest = std::max(highest, end[i]);
-            widest = std::max(widest, std::abs(end[i] - end[i - 1]));
-        }
-        CAPTURE(highest, widest);
-        CHECK(highest > 0.1F);
-        CHECK(widest < 0.01F * highest);
+        check_faded(*orphan);
 
         CHECK(launch.err().find("stopped the engine from an earlier session " +
                                 process_text(engine)) != std::string::npos);

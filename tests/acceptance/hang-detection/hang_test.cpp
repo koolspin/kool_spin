@@ -386,24 +386,22 @@ TEST_CASE("Hang: an unresponsive control thread with a playing deck is left runn
     p.play(0);
     REQUIRE(playing_deck(p.client, 0, 0.2 * kRate).has_value());
 
+    // From before the control thread stops.
+    const Watched watched = watch(p);
+
     REQUIRE(log_says(p.session, "ks-engine control thread not answering", Milliseconds{20'000}));
-    const std::uint64_t first = p.recording.reader().frames_written();
     // Three more ping limits, with the deck playing the whole time.
     std::this_thread::sleep_for(Milliseconds{(3 * 3 * 200) + 1'000});
-    const std::uint64_t last = p.recording.reader().frames_written();
     CHECK(p.session.engine() == pid);
     CHECK(log_count(p.session, "control thread not answering") == 1);
     CHECK(log_count(p.session, "restarting ks-engine") == 0);
     CHECK(p.session.process().running());
 
-    // The audio carried on without a gap.
-    REQUIRE(last > first);
-    const std::vector<float> samples = recorded_from(p.recording, first, last - first);
-    REQUIRE(samples.size() == last - first);
-    const GapCheck check = check_no_gap(samples, 200);
-    CAPTURE(check.crossings, check.widest, check.narrowest);
-    CHECK(check.ok);
-    CHECK(p.recording.reader().starts() == 1);
+    // The audio carries on, and has had no gap. It may not be recorded: an
+    // engine that was freewheeling when its control thread stopped does so for
+    // good.
+    CHECK(renders(p, std::uint64_t{2} * kRate));
+    check_played_on(p, watched);
 
     // The supervisor still answers its clients.
     // (ask() skips notifications, such as the DecodeEnded that is waiting.)

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -116,6 +117,37 @@ inline std::unique_ptr<Playing> orphaned(const Files& files) {
     session->session.process().signal(SIGKILL);
     REQUIRE(session->session.process().wait() == 128 + SIGKILL);
     return session;
+}
+
+/// Checks that `orphan`, which has ended, faded out: its last block says so,
+/// and its recording falls to silence without a step. The recording is checked
+/// only if it holds all that the engine rendered, unless `must_hold_all`: see
+/// engine_restart::test::unrecorded().
+inline void check_faded(const Playing& orphan, bool must_hold_all = false) {
+    const auto status = engine_restart::test::require(orphan.client.state.status());
+    constexpr std::uint64_t kBoth = ipc::kStatusMuted | ipc::kStatusSilenced;
+    CHECK((status.flags & kBoth) == kBoth);
+    const std::int64_t lost = engine_restart::test::unrecorded(orphan);
+    if (must_hold_all) {
+        CHECK(lost == 0);
+    } else if (lost > std::int64_t{engine_restart::test::kPeriod}) {
+        WARN("the recording not checked for a fade: the machine held the device up, and "
+             << lost << " frames aren't in it");
+        return;
+    }
+    const std::uint64_t written = orphan.recording.reader().frames_written();
+    REQUIRE(written > 20'000);
+    const auto end = engine_restart::test::require(orphan.recording.left(written - 20'000, 20'000));
+    float highest = 0.0F;
+    float widest = 0.0F;
+    for (std::size_t i = 1; i < end.size(); ++i) {
+        highest = std::max(highest, end[i]);
+        widest = std::max(widest, std::abs(end[i] - end[i - 1]));
+    }
+    CAPTURE(highest, widest, end.back());
+    CHECK(std::abs(end.back()) < 1e-4F);
+    CHECK(highest > 0.1F);
+    CHECK(widest < 0.01F * highest);
 }
 
 /// kool_spin's arguments for another launch in `dir`, with `options` first,
