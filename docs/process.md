@@ -63,8 +63,17 @@ CI's runners are shared machines, and its macOS runners are virtual ones. A chec
 - **Where they run:** only under `tools/hardware.sh`, which sets `KS_HARDWARE=1`. Everywhere else they skip themselves, whatever `ctest`'s filters: in CI, in build loops, and in any build with a sanitizer. The guardrails `guardrail.hardware_tests_skip_by_default` and `guardrail.hardware_tests_run_when_asked` prove it.
 - **Running them:** `tools/hardware.sh <machine>` builds `release`, runs the `[hardware]` tests one at a time through the `hardware` test preset, and adds what they measured to `docs/hardware/<machine>.md`, with the commit, the machine, its power source, and its load. It refuses to run on battery. Run it on an idle machine, plugged in, with nothing else building or playing.
 - **The reference machines** are the maintainer's: the Linux desktop, the MacBook, and the Linux laptop with the Inpulse 500 where the audio path matters (roadmap, **Test hardware**).
-- **In a spec,** such a criterion is tagged `[hardware]`, and names its limit and its machines. A build loop writes its test, which it can't check, and leaves the criterion unticked, like a `[manual]` one. Before the pull request is merged, the maintainer runs `tools/hardware.sh` on each machine, or has Claude run it on the Linux desktop, commits the results, and ticks the criterion with the measurement.
+- **In a spec,** such a criterion is tagged `[hardware]`, and names its limit and its machines. A build loop writes its test, which it can't check, and leaves the criterion unticked, like a `[manual]` one. Before the pull request is opened, the maintainer runs `tools/hardware.sh` on each machine, or has Claude run it on the Linux desktop, commits the results, and ticks the criterion with the measurement (see **One CI run per pull request**).
 - **The results are protected,** so a slowdown shows up as a diff in review, and a loop can't write them.
+
+## One CI run per pull request
+
+CI's checks take about two hours. They run when a pull request is opened, marked ready for review, or pushed to, and on every push to `main`, but not on a push to any other branch. A push to an open pull request cancels its run and starts the whole run again. So a branch is finished before its pull request is opened:
+- **Push the branch without a pull request** once its local checks pass (`git push -u origin <branch>`, not `gh pr create`).
+- **Finish it there:** the `[hardware]` results from each machine (each one runs `tools/hardware.sh` on the branch's commit, and pushes its results), the `[manual]` checks, and any fixes they call for.
+- **Then open the pull request,** and CI runs once. Adding the `protected-paths-approved` label reruns only the protected-paths check.
+- **Once it's open, batch fixes:** collect them, and push them together.
+- **A pull request opened early is a draft** (`gh pr create --draft`). CI skips a draft, and runs when it's marked ready for review.
 
 ## Running a loop
 
