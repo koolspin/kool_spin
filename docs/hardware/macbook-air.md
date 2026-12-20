@@ -148,3 +148,38 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | journal, an orphan's deck restored off by | 20.6492 ms | 100 ms |
 | orphan stopped, sound missing from its recording | 0 frames | 0 frames |
 | supervisor crash, playback behind real time | -3.75108 ms | 500 ms |
+
+## 2026-12-20T17:23:34Z, afde145
+
+- **Machine:** macOS 26.6 arm64; Apple M5; on mains; load 1.91 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1304 ms | 10000 ms |
+| analysis stop by signal | 12 ms | 100 ms |
+| analysis stop by closing the socket | 12 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.185555 s | 2 s |
+| worker stop while waiting | 23 ms | 100 ms |
+| decode stop by signal | 12 ms | 100 ms |
+| a client killed, playback behind real time | 1.94166 ms | 500 ms |
+| a worker killed, playback behind real time | -3.50895 ms | 500 ms |
+| a file deleted, playback behind real time | -3.49929 ms | 500 ms |
+| device mode, a 1 s script returned after | 1028.59 ms | 3000 ms |
+| device mode, played of a 1 s script | 1034.67 ms | 1250 ms |
+| device mode, late blocks | 0 blocks | 0 blocks |
+| device mode, returned after a stop | 10 ms | 500 ms |
+| miniaudio device, off real time after 500 ms | 5.16087 ms | 50 ms |
+| read stop by signal | 12 ms | 100 ms |
+| read stop by closing the socket | 12 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.0278131 s | 2 s |
+| search p50 over 100,000 files | 1.39308 ms | 20 ms |
+| search p95 over 100,000 files | 5.47946 ms | 20 ms |
+| search slowest over 100,000 files | 7.56967 ms | 20 ms |
+| journal, written once its folder is writable again | 112 ms | 400 ms |
+| journal, a seek written | 191 ms | 400 ms |
+| journal, longest between rewrites while playing | 208 ms | 400 ms |
+| journal, a new session recorded | 3 ms | 400 ms |
+| journal, an orphan's deck restored off by | 15.1105 ms | 100 ms |
+| orphan stopped, sound missing from its recording | 0 frames | 0 frames |
+| supervisor crash, playback behind real time | 0.43962 ms | 500 ms |
