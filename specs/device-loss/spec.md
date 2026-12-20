@@ -126,17 +126,19 @@ The active driver (`active_driver_test.cpp`):
 
 The paced backend and simulated devices (`paced_backend_test.cpp`):
 
-- [ ] `[auto]` At 48 kHz with a 1,024-frame period, over half a second:
-  - at the end, the frame count is within 50 ms of real time, or gets there within the next 100 ms (a busy test runner can wake the paced thread late, and a backend that runs slow or fast never gets there);
+- [ ] `[auto]` At 48 kHz with a 1,024-frame period, over half a second or longer:
+  - after half a second, the frame count gets within 50 ms of real time (a busy machine can wake the paced thread late, and then it catches up; a backend that runs slow or fast never gets there, and the deadline only catches that);
+  - it isn't ahead of real time either: by the time it has stopped, its last period was due;
   - blocks are at most `kMaxBlockFrames`;
   - each block's host time is the first block's plus `frames_to_duration()` of the whole periods before it, plus `frames_to_duration()` of the frames before it in its period (requirement 12, and render-core requirement 17);
   - the first block's host time falls between just before and just after `start()`;
-  - `callbacks()` × the period equals `frames_rendered()`;
-  - the frame count is a wall-clock check (`docs/process.md`): the test runs up to 5 times, and one run must meet it. Every other check holds in every run.
+  - `callbacks()` × the period equals `frames_rendered()`.
 
   (test: "Paced: renders in real time")
+- [ ] `[hardware]` In the same case, the frame count is within 50 ms of real time after 500 ms, on the Linux desktop and the MacBook. (test: "Paced: timing playback")
 - [ ] `[auto]` A backend recording 4,800 frames holds exactly those frames, interleaved, matching what the graph rendered, after rendering more than that. (test: "Paced: records what it plays")
-- [ ] `[auto]` With a start time 200 ms in the past, the first block's host time is that start time, and within 100 ms the frame count has caught up with real time. Catching up is a wall-clock check (`docs/process.md`): up to 5 runs, and one must catch up in time; every other check holds in every run. (test: "Paced: catches up from a start time in the past")
+- [ ] `[auto]` With a start time 200 ms in the past, the first block's host time is that start time, and the frame count catches up with real time. The deadline only catches a hang. (test: "Paced: catches up from a start time in the past")
+- [ ] `[hardware]` In the same case, it has caught up, to within 50 ms, within 100 ms of `start()`, on the Linux desktop and the MacBook. (test: "Paced: timing the catch-up")
 - [ ] `[auto]` After `stop()`, nothing renders for 100 ms, and starting again resumes rendering. Each kind of invalid configuration returns the matching error. (test: "Paced: stop, start, and invalid configurations")
 - [ ] `[auto]` A backend that asks for real-time priority reports `Granted` or `Refused` once started; one that doesn't reports `NotRequested`. (test: "Paced: real-time priority is reported")
 - [ ] `[auto]` Unplugging a simulated device stops the backend playing on it within 50 ms. After a silent loss `lost()` stays false; after a reported one it's true. Plugging the device back in doesn't restart that backend, but a backend opened on it afterwards renders. (test: "Simulated device: unplugging stops the backends on it")
@@ -144,16 +146,21 @@ The paced backend and simulated devices (`paced_backend_test.cpp`):
 The output controller (`output_controller_test.cpp`), polling every 5 ms:
 
 - [ ] `[auto]` A silent loss, with a 200 ms retry interval:
-  - **The sequence:** the device plays for 300 ms, then is unplugged without a report. The controller is `Freewheeling` within 1 s. 300 ms later the device is plugged back in, and the controller is `Playing` again within 2 s. It runs for another 300 ms, then stops.
-  - **The clock** stays within 50 ms of real time from `start()` to `stop()`.
-  - **The position:** every block the graph rendered is within 50 ms of where real time puts it.
-  - **Fade-in marks:** exactly three blocks are marked `resumed`: the first, the first freewheel block, and the first block from the returned device.
+  - **The sequence:** the device plays 300 ms of frames, then is unplugged without a report. The controller freewheels for 300 ms of frames, and stays `Freewheeling`. Then the device is plugged back in, and plays another 300 ms of frames. A device thread held up for longer than the 100 ms stall timeout is a stall, so the controller freewheels, rightly, until it has the device back; what renders meanwhile doesn't count. The deadlines only catch a hang.
+  - **The clock:** each driver's blocks follow on from each other, and the first freewheel block from the lost device's last. After the loss, and again after the return, the rendering catches up to within 50 ms of real time, and when it stops, it isn't ahead.
+  - **Fade-in marks:** three blocks are marked `resumed`: the first, the first freewheel block, and the first block from the returned device. Each takeover that a stall causes can mark one more.
   - **After `stop()`,** nothing renders for 100 ms, and the state is `Stopped`.
-  - **Wall-clock checks** (`docs/process.md`): the clock, the position, and the controller staying in each state for its 300 ms. A device thread held up for longer than the 100 ms stall timeout is a stall, so the controller freewheels, rightly; a run that leaves a state early ends there. The test runs up to 5 times, and one run must pass these checks. Every other check holds in every run.
 
   (test: "Output: a silent device loss keeps the clock running")
+- [ ] `[hardware]` **A silent loss, in real time,** on the Linux desktop and the MacBook: the same sequence, with 300 ms in each state.
+  - The controller is `Freewheeling` within 1 s of the loss, `Playing` within 2 s of the return, and otherwise stays in each state.
+  - The clock stays within 50 ms of real time from `start()` to `stop()`, and so does every block's position.
+  - Exactly three blocks are marked `resumed`.
+
+  (test: "Output: timing a silent device loss")
 - [ ] `[auto]` With a 10 s stall timeout, a reported loss still has the controller `Freewheeling` within 1 s. (test: "Output: a reported loss is noticed at once")
-- [ ] `[auto]` With the device unplugged at `start()`, the controller freewheels at the default format and the frame count keeps up with real time. Once the device is plugged in, it's `Playing` within 2 s. Keeping up is a wall-clock check (`docs/process.md`): up to 5 runs, and one must keep up; every other check holds in every run. (test: "Output: with no device at start, it freewheels until one appears")
+- [ ] `[auto]` With the device unplugged at `start()`, the controller freewheels at the default format from the moment of `start()`, each block following on from the one before, and catches up with real time. Once the device is plugged in, it's `Playing`, at the device's own format. The deadlines only catch a hang. (test: "Output: with no device at start, it freewheels until one appears")
+- [ ] `[hardware]` With the device unplugged at `start()`, the frame count is within 50 ms of real time after 300 ms, and once the device is plugged in, it's `Playing` within 2 s, on the Linux desktop and the MacBook. (test: "Output: timing a start with no device")
 
 Real-time safety (`realtime_test.cpp`):
 
