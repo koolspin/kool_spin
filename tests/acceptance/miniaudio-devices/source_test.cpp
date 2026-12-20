@@ -7,8 +7,8 @@
 #include <ks/engine/output_controller.h>
 #include <ks/engine/render_core.h>
 
+#include "hardware.h"
 #include "test_support.h"
-#include "wall_clock.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -40,7 +40,6 @@ using ks::engine::test::seconds_off;
 using ks::engine::test::SilentGraph;
 using ks::engine::test::TimePoint;
 using ks::engine::test::wait_until;
-using ks::engine::test::within_tolerance;
 
 using std::chrono::milliseconds;
 using Created = std::expected<std::unique_ptr<MiniaudioDeviceSource>, BackendError>;
@@ -59,6 +58,19 @@ OutputDevice null_device() {
     REQUIRE(listed.has_value());
     REQUIRE(listed->devices.size() == 1);
     return listed->devices.front();
+}
+
+/// A source of the null backend's device.
+std::unique_ptr<MiniaudioDeviceSource> null_source() {
+    Created created = MiniaudioDeviceSource::create(MiniaudioSourceConfig{
+        .backends = MiniaudioBackends::Null,
+        .channels = 2,
+        .sample_rate = kRate,
+        .period_frames = kPeriod,
+    });
+    CAPTURE(error_text(created));
+    REQUIRE(created.has_value());
+    return std::move(*created);
 }
 
 /// Polls every 5 ms for `duration`. Returns whether the controller stayed in
@@ -162,54 +174,60 @@ TEST_CASE("Miniaudio source: resolving and opening the device", "[miniaudio-devi
     }
 }
 
-TEST_CASE("Output: playing through a miniaudio device", "[miniaudio-devices][wall-clock]") {
-    // Every check holds in every try, except that the device kept up with
-    // real time, which one try must show (tests/acceptance/wall_clock.h).
-    const ks::test::WallClock result = ks::test::on_time_in_one_try([](int number) {
-        CAPTURE(number);
-        SilentGraph graph;
-        RenderCore core{graph};
-        const Created created = MiniaudioDeviceSource::create(MiniaudioSourceConfig{
-            .backends = MiniaudioBackends::Null,
-            .channels = 2,
-            .sample_rate = kRate,
-            .period_frames = kPeriod,
-        });
-        CAPTURE(error_text(created));
-        REQUIRE(created.has_value());
-        OutputController controller{core, **created, OutputConfig{}};
+TEST_CASE("Output: playing through a miniaudio device", "[miniaudio-devices]") {
+    SilentGraph graph;
+    RenderCore core{graph};
+    const std::unique_ptr<MiniaudioDeviceSource> source = null_source();
+    OutputController controller{core, *source, OutputConfig{}};
 
-        const TimePoint started = Clock::now();
-        controller.start();
-        REQUIRE(controller.state() == OutputState::Playing);
-        // A device thread woken late enough counts as a stall, and the
-        // controller freewheels until it calls back again.
-        const bool kept_playing =
-            poll_in_state(controller, OutputState::Playing, milliseconds{500});
+    const TimePoint started = Clock::now();
+    controller.start();
+    REQUIRE(controller.state() == OutputState::Playing);
 
-        // A busy test runner can wake the device's thread late, so it gets up
-        // to 100 ms to catch up. One that runs slow or fast never does.
-        const bool in_time = wait_until(
-            [&core, &controller, started] {
-                controller.poll();
-                return within_tolerance(core.frames_rendered(), kRate, Clock::now() - started);
-            },
-            milliseconds{100});
-        const std::uint64_t frames_checked = core.frames_rendered();
-        const TimePoint checked = Clock::now();
-        const std::string missed =
-            kept_playing && in_time
-                ? std::string{}
-                : ks::test::concat(kept_playing ? "" : "stalled, ", frames_checked, " frames, ",
-                                   seconds_off(frames_checked, kRate, checked - started), " s off");
+    // The device plays 500 ms. A machine that holds its thread up for long
+    // enough makes it a lost one, and the controller freewheels until it has
+    // it back: what's rendered meanwhile doesn't count. 30 s is a hang.
+    std::uint64_t on_device = 0;
+    std::uint64_t last = core.frames_rendered();
+    CHECK(wait_until(
+        [&] {
+            const bool was_playing = controller.state() == OutputState::Playing;
+            controller.poll();
+            const std::uint64_t now = core.frames_rendered();
+            if (was_playing && controller.state() == OutputState::Playing) {
+                on_device += now - last;
+            }
+            last = now;
+            return on_device >= kRate / 2;
+        },
+        milliseconds{30'000}));
+    // Never faster than real time.
+    const std::uint64_t rendered = core.frames_rendered();
+    const std::chrono::duration<double> elapsed = Clock::now() - started;
+    CAPTURE(on_device, rendered, elapsed.count());
+    CHECK(static_cast<double>(rendered) / kRate <= elapsed.count() + 0.05);
 
-        controller.stop();
-        REQUIRE(controller.state() == OutputState::Stopped);
-        const std::uint64_t frames = core.frames_rendered();
-        std::this_thread::sleep_for(milliseconds{100});
-        CHECK(core.frames_rendered() == frames);
-        return missed;
-    });
-    CAPTURE(result.late);
-    CHECK(result.on_time);
+    controller.stop();
+    REQUIRE(controller.state() == OutputState::Stopped);
+    const std::uint64_t frames = core.frames_rendered();
+    std::this_thread::sleep_for(milliseconds{100});
+    CHECK(core.frames_rendered() == frames);
+}
+
+TEST_CASE("Output: timing a miniaudio device", "[miniaudio-devices][hardware]") {
+    ks::test::hardware_test_only();
+    SilentGraph graph;
+    RenderCore core{graph};
+    const std::unique_ptr<MiniaudioDeviceSource> source = null_source();
+    OutputController controller{core, *source, OutputConfig{}};
+
+    const TimePoint started = Clock::now();
+    controller.start();
+    REQUIRE(controller.state() == OutputState::Playing);
+    CHECK(poll_in_state(controller, OutputState::Playing, milliseconds{500}));
+    const std::uint64_t frames = core.frames_rendered();
+    const double off_ms = seconds_off(frames, kRate, Clock::now() - started) * 1'000.0;
+    ks::test::report_measurement("miniaudio device, off real time after 500 ms", off_ms, "ms",
+                                 static_cast<double>(ks::engine::test::kTimingTolerance.count()));
+    CHECK(off_ms <= static_cast<double>(ks::engine::test::kTimingTolerance.count()));
 }

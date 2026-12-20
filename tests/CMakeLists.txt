@@ -93,10 +93,8 @@ ks_add_test(ks_harness_tests
         harness/signals_test.cpp
         harness/tracks_test.cpp
     LIBRARIES ks::harness)
-# The harness's private headers, such as script_lexer.h, and wall_clock.h for
-# the device-mode test.
-target_include_directories(ks_harness_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/apps/harness ${PROJECT_SOURCE_DIR}/tests/acceptance)
+# The harness's private headers, such as script_lexer.h.
+target_include_directories(ks_harness_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/apps/harness)
 
 ks_add_test(ks_ipc_tests
     SOURCES

@@ -147,7 +147,8 @@ The tests are in `tests/acceptance/miniaudio-devices/`, on miniaudio's null back
   - a second `open()` reports the first one's sample rate and channel count.
 
   (test: "Miniaudio source: resolving and opening the device")
-- [ ] `[auto]` **The output controller on a real backend:** with a source on the null device, `start()` is `Playing`. Over 500 ms it stays `Playing`, and the frame count is within 50 ms of real time, or gets there within the next 100 ms. After `stop()` the state is `Stopped`, and nothing renders for 100 ms. Staying `Playing` and the frame count are wall-clock checks (`docs/process.md`): a device thread woken late enough is a stall. The test runs up to 5 times, and one run must pass them; every other check holds in every run. (test: "Output: playing through a miniaudio device")
+- [ ] `[auto]` **The output controller on a real backend:** with a source on the null device, `start()` is `Playing`, and 500 ms of frames render while it's `Playing`, no faster than real time. A machine that holds the device's thread up for long enough makes the controller freewheel until it has the device back, and what renders meanwhile doesn't count. After `stop()` the state is `Stopped`, and nothing renders for 100 ms. The deadline only catches a hang. (test: "Output: playing through a miniaudio device")
+- [ ] `[hardware]` **In real time:** in the same case, it stays `Playing` over 500 ms, and the frame count is then within 50 ms of real time, on the Linux desktop and the MacBook. (test: "Output: timing a miniaudio device")
 - [ ] `[auto]` **Channel order:** for every `MiniaudioBackends` value, with channel counts 0, 2, 4, and `kMaxOutputChannels`, and with and without a device ID, `miniaudio_device_config()` gives:
   - the format, channel count, sample rate, period, device ID, performance profile, and callback sizing of requirement 18;
   - the blank map it was given as the channel map, unchanged;

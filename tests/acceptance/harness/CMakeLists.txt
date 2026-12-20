@@ -104,13 +104,11 @@ ks_acceptance_test(ks-harness.render EXIT 0
     COMMAND ${ks_harness} --out "${CMAKE_CURRENT_BINARY_DIR}/render.wav" "${data}/short.harness")
 # Late blocks can make it exit 3: a sanitizer's overhead or a busy machine
 # can make a block take longer to render than it lasts. The report shows
-# nothing else that exits 3 happened. "Device: playing a script on the null
-# backend" checks for late blocks.
+# nothing else that exits 3 happened. "Device: timing a script", in the
+# hardware tier, checks for late blocks.
 ks_acceptance_test(ks-harness.null-device EXIT "0|3"
     EXPECT
         [[NULL Playback Device]]
         [[^Samples: 0 non-finite, ]]
         [[^Commands: 2 sent, 2 read, 0 rejected, 0 delayed$]]
     COMMAND ${ks_harness} --backend null --rate 48000 --period 512 "${data}/short.harness")
-# It plays in real time, so its exit code depends on the machine keeping up.
-set_property(TEST ks-harness.null-device APPEND PROPERTY LABELS wall-clock)

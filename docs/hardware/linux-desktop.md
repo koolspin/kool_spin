@@ -148,3 +148,38 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | journal, an orphan's deck restored off by | 21.4834 ms | 100 ms |
 | orphan stopped, sound missing from its recording | 0 frames | 0 frames |
 | supervisor crash, playback behind real time | 3.13393 ms | 500 ms |
+
+## 2026-12-20T07:12:27Z, 662abcf
+
+- **Machine:** Linux 6.8.0-155-generic x86_64; AMD Ryzen 7 7840HS w/ Radeon 780M Graphics; on mains (no battery); load 0.61 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1787 ms | 10000 ms |
+| analysis stop by signal | 10 ms | 100 ms |
+| analysis stop by closing the socket | 10 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.104048 s | 2 s |
+| worker stop while waiting | 20 ms | 100 ms |
+| decode stop by signal | 10 ms | 100 ms |
+| a client killed, playback behind real time | -2.61343 ms | 500 ms |
+| a worker killed, playback behind real time | -1.74831 ms | 500 ms |
+| a file deleted, playback behind real time | -2.53632 ms | 500 ms |
+| device mode, a 1 s script returned after | 1033.45 ms | 3000 ms |
+| device mode, played of a 1 s script | 1034.67 ms | 1250 ms |
+| device mode, late blocks | 0 blocks | 0 blocks |
+| device mode, returned after a stop | 20 ms | 500 ms |
+| miniaudio device, off real time after 500 ms | 3.26653 ms | 50 ms |
+| read stop by signal | 30 ms | 100 ms |
+| read stop by closing the socket | 31 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.0275361 s | 2 s |
+| search p50 over 100,000 files | 2.16225 ms | 20 ms |
+| search p95 over 100,000 files | 8.17761 ms | 20 ms |
+| search slowest over 100,000 files | 11.387 ms | 20 ms |
+| journal, written once its folder is writable again | 114 ms | 400 ms |
+| journal, a seek written | 213 ms | 400 ms |
+| journal, longest between rewrites while playing | 207 ms | 400 ms |
+| journal, a new session recorded | 3 ms | 400 ms |
+| journal, an orphan's deck restored off by | 21.1524 ms | 100 ms |
+| orphan stopped, sound missing from its recording | 0 frames | 0 frames |
+| supervisor crash, playback behind real time | -1.80404 ms | 500 ms |
