@@ -38,9 +38,12 @@ Tasks 1 and 2 add the method as pure functions with their own tests, unused by t
   - Four features were compared by eye, on tracks found at 138 BPM or more: the onset on alternate beats (weaker over stronger), `A(p) / A(2p)`, `A(p/2) / A(p)`, and `(A(p) + A(3p)) / (A(2p) + A(4p))`. None separates the doubled tracks from the right ones, alone or in the pairs looked at.
   - The one idea scored: halve the tempo if `A(p/2)` isn't above 0 and `A(p) + A(3p)` is under 0.75 of `A(2p) + A(4p)`, at two settings, from 138 BPM up and from 160 up. Both lowered the tuning half's Accuracy1 at 60–180, and the first the synthetic scores too (table below), so the other runs were skipped. The user's range (requirement 16) is what settles these tracks.
   - The same 493 of 661 acceptance tests pass in `debug`, and the usual one other test fails in the sandbox (see pass 1's note). For tasks 5 and 6: `ks_bpm_eval` prints tracks in order, and its track lines show the grid's BPM, so a scratch build that reports a feature's value as the BPM (within 10 to 1,000) puts it beside the annotation in one 28 s run.
-- [ ] 5. **Tuning: frequency bands** (requirement 8, second lead). (advances: **The tuning half**)
+- [x] 5. **Tuning: frequency bands** (requirement 8, second lead). (advances: **The tuning half**)
   - The detection function split into bands, each with its own autocorrelation, combined before the score. It must still stream, give bit-identical results for any block size, and leave qm-dsp unchanged, so the bands need detection functions of our own, or filtered copies of the mono mix with a `DetectionFunction` each. The prototype's six bands gave about 1 point at 60–175 and nothing at 90–180, so expect to revert it. If it's kept, note what it adds to the analysis time.
   - If the kept change would exceed about 200 lines, commit the band split first, unused, as a task of its own added here.
+  - Pass 5: tried and reverted; the source is unchanged. Six bands (split at 200, 400, 800, 1,600, and 3,200 Hz), each with an onset function of our own: the sum of the rises in the magnitudes of the band's bins from one window to the next. qm-dsp's `getSpectrumMagnitude()` gives the magnitudes after each window, so the bands need no FFT of their own. Each band's autocorrelation was normalized, and their mean replaced the whole signal's, or was averaged half and half with it, before the score. The grid was still fitted to the whole signal's onsets.
+  - Four settings were scored: plain magnitudes or `log(1 + magnitude)`, each with the bands alone or half and half. The best, plain and half and half, gained 0.64 points of Accuracy1 at 60–180, under the 1.00 needed, and lost 0.32 of Accuracy2. All four lost Accuracy2 (table below), so the runs at 60–175 were skipped.
+  - The same 493 of 661 acceptance tests pass in `debug`, and the usual one other test fails in the sandbox (see pass 1's note).
 - [ ] 6. **Tuning: a lead from the tuning half's own errors** (requirement 8, third lead). (advances: **The tuning half**)
   - Sort the tracks still wrong into groups (twice, half, just outside the range, two or four thirds, other), and try the most promising idea that tasks 4 and 5 didn't. Say in the note why it was chosen. If nothing is worth trying, say so with the groups' counts, and tick it.
 
@@ -68,6 +71,10 @@ The runs, each at 60–175 and at 60–180 (`--range`):
 | The method (task 3) | 81.65 | 84.49 | 96.52 | 96.52 | 85.42 | 89.58 | 100.00 | 85.42 | 89.58 | yes |
 | Halved by rule, from 138 BPM up (task 4) | not run | 83.54 | not run | 96.52 | not run | 83.33 | 100.00 (60–180) | not run | 83.33 | no |
 | Halved by rule, from 160 BPM up (task 4) | not run | 84.18 | not run | 96.52 | not run | not run | not run | not run | not run | no |
+| Six bands, plain, alone (task 5) | not run | 84.49 | not run | 95.57 | not run | not run | not run | not run | not run | no |
+| Six bands, plain, half and half (task 5) | not run | 85.13 | not run | 96.20 | not run | 89.58 | 100.00 (60–180) | not run | 89.58 | no |
+| Six bands, log, alone (task 5) | not run | 81.96 | not run | 92.41 | not run | not run | not run | not run | not run | no |
+| Six bands, log, half and half (task 5) | not run | 84.81 | not run | 95.25 | not run | not run | not run | not run | not run | no |
 
 ## Decisions
 
