@@ -32,6 +32,7 @@
 // refused. Whatever the script says, it exits as soon as the process that
 // started it has gone.
 
+#include <ks/analysis/versions.h>
 #include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/child_process.h>
 #include <ks/ipc/connection.h>
@@ -220,9 +221,9 @@ msg::Analysis fake_analysis(double bpm) {
     return msg::Analysis{.hash_low = 1,
                          .hash_high = 2,
                          .hash_version = 2,
-                         .beats_version = 1,
-                         .loudness_version = 1,
-                         .waveform_version = 1,
+                         .beats_version = ks::analysis::kBeatsVersion,
+                         .loudness_version = ks::analysis::kLoudnessVersion,
+                         .waveform_version = ks::analysis::kWaveformVersion,
                          .sample_rate = 44'100,
                          .frames = 441'000,
                          .has_grid = true,
