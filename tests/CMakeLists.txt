@@ -130,6 +130,12 @@ ks_add_test(ks_library_tests
 # ks::library's private backups.h, reading.h, and walk.h.
 target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/library)
 
+ks_add_test(ks_analysis_tests
+    SOURCES analysis/tempo_test.cpp
+    LIBRARIES ks::analysis)
+# ks::analysis's private headers, such as tempo.h.
+target_include_directories(ks_analysis_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/analysis)
+
 ks_add_test(ks_library_app_tests
     SOURCES
         library_app/options_test.cpp
