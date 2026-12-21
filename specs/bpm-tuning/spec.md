@@ -114,7 +114,7 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 - [x] `[hardware]` **One analysis stays quick:** a 6-minute track in under 10 s, the existing limit, on the Linux desktop and the MacBook. (test: `tests/acceptance/analysis-job/worker_test.cpp`, "Worker: analysis time")
 - [x] `[manual]` **The held-out half,** run once, after the loop: Accuracy1 at 60–180 within 6 points of the tuning half's, and Accuracy2 within 3, which is about twice the standard error of the difference between halves of this size. A larger drop means the tuning fitted its own tracks, and the last tuning changes are reconsidered.
 - [ ] `[auto]` **The default range** is 65 to 140, and `ks_bpm_eval`'s is 60 to 175. (tests: `tests/acceptance/analysis-job/analyzer_test.cpp`, "Analysis: folding a grid"; "BPM tuning: the evaluation's range")
-- [ ] `[manual]` **The golden values and the baselines** are recorded (requirement 15), and the nightly job passes against the new GiantSteps baseline on a `stress` dispatch.
+- [x] `[manual]` **The golden values and the baselines** are recorded (requirement 15), and the nightly job passes against the new GiantSteps baseline on a `stress` dispatch.
 - [x] `[manual]` **By ear and eye:** the maintainer runs `ks-library analyze-file` on a few tracks of their own whose tempos they know, hip-hop and drum and bass among them.
 
 ## Results

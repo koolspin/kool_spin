@@ -57,11 +57,11 @@ None of these departs from the spec. The first five are recorded in the plan's d
 
 - [x] `[manual]` **The held-out half, run once** (2026-12-21): Accuracy1 91.01% at 60–180, where 78.49% was needed, and Accuracy2 97.68%, where 93.52% was. Recorded in the spec's "Results".
 - [x] **The golden values and both baselines** recorded at version 2.
-- [ ] `[manual]` **The nightly GiantSteps job** passing against its new baseline, on a `stress` dispatch.
+- [x] `[manual]` **The nightly GiantSteps job** passing against its new baseline, on a `stress` dispatch (2026-12-21, run 50867424326, at `cb7bf24`): Accuracy1 85.63% and Accuracy2 97.13%, the baseline's own. Every test also passed ten times over, on Linux `tsan` and macOS `release`.
 - [x] `[hardware]` **"Worker: analysis time"** (2026-12-21), where the limit is 10 s: 1.77 s on the Linux desktop, and 1.35 s on the MacBook. Every other `[hardware]` test passed on both.
 - [x] `[manual]` **By ear and eye** (2026-12-21), on tracks of the maintainer's own. Most were right, every hip-hop track among them; a reggae track was shown at twice its tempo, and a soca track above 150 BPM at half, as the default range has it (the spec's "Results"). The maintainer has no drum and bass to try, and accepted the check without it.
 - [x] **`CLAUDE.md` and the roadmap** updated for this step.
-- [ ] **macOS:** the synthetic gate has to pass there too (`[auto]` "What held still holds"). CI on the pull request checks it.
+- [ ] **macOS:** the synthetic gate has to pass there too (`[auto]` "What held still holds"). It passed in the `stress` run's macOS `release` job; CI on the pull request checks it in `debug` and `release`.
 
 ## Learnings worth adding to `CLAUDE.md`
 
@@ -83,6 +83,6 @@ The loop's commits (`c713d13` to `db3c06f`) touch no protected file. These need 
 - The commit that records the held-out half: the spec's "Results".
 - The commit that records version 2's values: "Analysis: golden results", both baselines, and the spec's "Results".
 - The two hardware tier commits: `docs/hardware/`.
-- The commit that closes out the documents: `CLAUDE.md`, the roadmap, and the spec's "Results".
+- The commits that close out the documents: `CLAUDE.md`, the roadmap, and the spec's criteria and "Results".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
