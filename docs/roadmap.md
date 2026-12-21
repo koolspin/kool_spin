@@ -159,6 +159,7 @@ Goal: see the decks.
 - Library browser backed by the database.
 - Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
 - Health check shown before playing.
+- A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
 
 Exit criteria:
 
