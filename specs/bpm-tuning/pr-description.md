@@ -33,7 +33,7 @@ The default BPM range is also now 65 to 140, the maintainer's choice, made befor
 - **In the loop's sandbox (the finishing pass), Linux:** the complete `debug`, `asan`, and `rtsan` suites (1,096, 1,091, and 1,093 tests) each fail the same 169 tests, by name, and nothing else. The sandbox blocks the Unix sockets that those tests need. All 19 BPM tests pass in `debug`, and "the tuning half" and "slow tracks" ran on the audio rather than skipping. `asan` reports nothing, and `rtsan` only the two reports that its canary guardrail provokes on purpose. `tools/lint.sh` is clean.
 - **Outside the sandbox, by the maintainer** (2026-12-21, at `db3c06f`, on the Linux desktop): all three suites pass with no failures, the 169 included. Nothing in `src/`, `tests/`, or the build files has changed since.
 - **Fuzzing:** `ks_tempo_fuzz` (3,000 inputs) and `ks_analyzer_fuzz` last ran, clean, in pass 3. The source hasn't changed since.
-- **Not run by the loop:** `tsan`, the full `release` suite, anything on macOS, and the `[hardware]` tests.
+- **Not run by the loop:** `tsan`, the full `release` suite, anything on macOS, and the `[hardware]` tests. Since then, outside the sandbox, `tsan` and `release` have passed at `af9dc0c`, and the `[hardware]` tests on both machines.
 
 ## Deviations and choices
 
@@ -58,9 +58,9 @@ None of these departs from the spec. The first five are recorded in the plan's d
 - [x] `[manual]` **The held-out half, run once** (2026-12-21): Accuracy1 91.01% at 60–180, where 78.49% was needed, and Accuracy2 97.68%, where 93.52% was. Recorded in the spec's "Results".
 - [x] **The golden values and both baselines** recorded at version 2.
 - [ ] `[manual]` **The nightly GiantSteps job** passing against its new baseline, on a `stress` dispatch.
-- [ ] `[hardware]` **"Worker: analysis time":** a 6-minute track in under 10 s, on the Linux desktop and the MacBook, through `tools/hardware.sh`.
-- [ ] `[manual]` **By ear and eye:** `ks-library analyze-file` on a few tracks whose tempos are known, hip-hop and drum and bass among them. At the default range, drum and bass at 174 BPM is shown at 87.
-- [ ] **`CLAUDE.md` and the roadmap** updated for this step.
+- [x] `[hardware]` **"Worker: analysis time"** (2026-12-21), where the limit is 10 s: 1.77 s on the Linux desktop, and 1.35 s on the MacBook. Every other `[hardware]` test passed on both.
+- [ ] `[manual]` **By ear and eye:** run on 2026-12-21, on tracks of the maintainer's own. Most were right; a reggae track was shown at twice its tempo, and a soca track's true tempo isn't settled (the spec's "Results"). The maintainer has no drum and bass to try.
+- [x] **`CLAUDE.md` and the roadmap** updated for this step.
 - [ ] **macOS:** the synthetic gate has to pass there too (`[auto]` "What held still holds"). CI on the pull request checks it.
 
 ## Learnings worth adding to `CLAUDE.md`
@@ -82,5 +82,7 @@ The loop's commits (`c713d13` to `db3c06f`) touch no protected file. These need 
 - The commit after the handoff, "a halved grid can be half a beat off": the spec's "Out of scope", and the roadmap.
 - The commit that records the held-out half: the spec's "Results".
 - The commit that records version 2's values: "Analysis: golden results", both baselines, and the spec's "Results".
+- The two hardware tier commits: `docs/hardware/`.
+- The commit that closes out the documents: `CLAUDE.md`, the roadmap, and the spec's "Results".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

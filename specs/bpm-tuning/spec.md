@@ -111,7 +111,7 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 - [ ] `[auto]` **Beats follow a changing tempo:** on click tracks of 2 minutes that drift from 120 to 126 and from 110 to 130 BPM, wander by ±2% every 30 s, and step from 120 to 128, at least 95% of the beats lie within 20 ms of a click, and at least 95% of the clicks have a beat. (test: "BPM tuning: beats follow a changing tempo")
 - [ ] `[auto]` **The version is raised:** `kBeatsVersion` is 2. (test: "BPM tuning: the version")
 - [ ] `[auto]` **What held still holds:** every analysis-job test passes, block sizes and silence included, and the synthetic gate passes against its committed baseline on Linux and macOS. (tests: `tests/acceptance/analysis-job/`, "BPM: the synthetic set")
-- [ ] `[hardware]` **One analysis stays quick:** a 6-minute track in under 10 s, the existing limit, on the Linux desktop and the MacBook. (test: `tests/acceptance/analysis-job/worker_test.cpp`, "Worker: analysis time")
+- [x] `[hardware]` **One analysis stays quick:** a 6-minute track in under 10 s, the existing limit, on the Linux desktop and the MacBook. (test: `tests/acceptance/analysis-job/worker_test.cpp`, "Worker: analysis time")
 - [x] `[manual]` **The held-out half,** run once, after the loop: Accuracy1 at 60–180 within 6 points of the tuning half's, and Accuracy2 within 3, which is about twice the standard error of the difference between halves of this size. A larger drop means the tuning fitted its own tracks, and the last tuning changes are reconsidered.
 - [ ] `[auto]` **The default range** is 65 to 140, and `ks_bpm_eval`'s is 60 to 175. (tests: `tests/acceptance/analysis-job/analyzer_test.cpp`, "Analysis: folding a grid"; "BPM tuning: the evaluation's range")
 - [ ] `[manual]` **The golden values and the baselines** are recorded (requirement 15), and the nightly job passes against the new GiantSteps baseline on a `stress` dispatch.
@@ -127,6 +127,15 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 | Accuracy2 | 96.52% | 97.68% | 93.52% |
 
 It passes: the gain isn't fitted to the tuning tracks. It scores higher, not lower, at least partly because it has fewer slow tracks, which the analyzer tends to find at twice their tempo: 23 of its 345 are annotated under 100 BPM, against 37 of 316. Of the 31 tracks still wrong, 18 are at twice their tempo, 5 at half, 3 at four thirds, 1 at two thirds, and 4 others. At 60–175, from the new GiantSteps baseline, its Accuracy1 is 89.28%, against the tuning half's 81.65%. Having been looked at, this half can't serve as a held-out set for later tuning.
+
+**Analysis time,** on 2026-12-21, for a 6-minute track, where the limit is 10 s: 1.77 s on the Linux desktop and 1.35 s on the MacBook, about the same as version 1's. Every other `[hardware]` test passed on both (`docs/hardware/`).
+
+**By ear,** on 2026-12-21, the maintainer ran `ks-library analyze-file` on tracks of their own, at the default range, 65–140. Most were right. Two weren't:
+
+- **A reggae track** of about 70 BPM was shown at 139.24, twice its tempo, which fits the range.
+- **A soca track** was shown at 77.68 BPM, where the maintainer puts it at about 140. Twice 77.68 is 155.36. So either its tempo is about 155, and only the range halves it, or the analyzer found a wrong tempo. That isn't settled.
+
+The maintainer has no drum and bass, so none was tried by ear; the synthetic set has some. Correcting a track's tempo by hand is in the roadmap's Phase 3.
 
 ## Out of scope
 
