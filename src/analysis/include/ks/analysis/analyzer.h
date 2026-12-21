@@ -3,10 +3,11 @@
 
 /// @file
 /// The analyzers, run on one pass over a track's samples
-/// (specs/analysis-job/spec.md requirements 2 to 10; ADR 0004 §8): qm-dsp's
-/// beat tracker and a grid fitted to its beats, libebur128's loudness, and a
-/// 3-band waveform summary. Nothing here includes qm-dsp or libebur128, and
-/// nothing here runs on an audio thread.
+/// (specs/analysis-job/spec.md requirements 2 to 10; ADR 0004 §8): a grid
+/// fitted to the whole track's onsets (specs/bpm-tuning/spec.md requirements
+/// 1 to 4) and the beats qm-dsp's tracker finds at its tempo, libebur128's
+/// loudness, and a 3-band waveform summary. Nothing here includes qm-dsp or
+/// libebur128, and nothing here runs on an audio thread.
 
 #include <ks/analysis/results.h>
 

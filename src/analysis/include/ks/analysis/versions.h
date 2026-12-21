@@ -11,8 +11,10 @@
 
 namespace ks::analysis {
 
-/// The beats, and the grid fitted to them.
-inline constexpr std::uint32_t kBeatsVersion = 1;
+/// The grid, and the beats at its tempo. Version 2 chooses one tempo from the
+/// whole track, and fits the grid to its onsets (specs/bpm-tuning/spec.md);
+/// version 1 fitted it to the beats.
+inline constexpr std::uint32_t kBeatsVersion = 2;
 /// Integrated loudness, loudness range, and true peak.
 inline constexpr std::uint32_t kLoudnessVersion = 1;
 /// The 3-band waveform summary.

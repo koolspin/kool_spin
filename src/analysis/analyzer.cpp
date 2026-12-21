@@ -6,6 +6,8 @@
 #include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/messages.h>
 
+#include "grid_fit.h"
+#include "tempo.h"
 #include <dsp/onsets/DetectionFunction.h>
 #include <dsp/tempotracking/TempoTrackV2.h>
 #include <ebur128.h>
@@ -26,7 +28,9 @@ namespace ks::analysis {
 
 namespace {
 
-// Requirement 5: the beat tracker, as Mixxx's analyzer uses qm-dsp.
+// Requirement 5: qm-dsp's detection function, configured as Mixxx's analyzer
+// does, and its beat tracker, given one tempo for the whole track
+// (specs/bpm-tuning/spec.md requirements 1 to 4).
 
 /// The detection function's step, in frames: 512 at 44.1 kHz.
 std::size_t step_of(std::uint32_t rate) noexcept {
@@ -43,8 +47,9 @@ std::size_t window_of(std::uint32_t rate) noexcept {
     return window;
 }
 
-/// The fewest detection-function values the tracker can use: it estimates
-/// the tempo over frames of 512 values, 128 apart, and needs two of them.
+/// A track with fewer detection-function values, about 7.4 s, has no beats
+/// and no grid. (It's what qm-dsp's own tempo estimate needs, which is no
+/// longer used.)
 constexpr std::size_t kMinTrackedSteps = 512 + 128 + 1;
 
 /// Beats are kept from this many steps before the first value of the
@@ -57,11 +62,6 @@ constexpr double kMusicThreshold = 0.01;
 
 /// A grid needs at least this many beats.
 constexpr std::size_t kMinGridBeats = 4;
-
-/// The most an interval between beats may differ from a whole number of
-/// estimated periods, in periods, within a run of beats the grid is fitted
-/// to.
-constexpr double kMaxPeriodError = 0.25;
 
 // Requirement 10: the waveform's crossovers.
 
@@ -155,98 +155,6 @@ bool in_range(double value, double low, double high) noexcept {
     return value >= low && value <= high;
 }
 
-/// The median of `values`, which isn't empty.
-double median(std::vector<double> values) {
-    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
-    std::ranges::nth_element(values, middle);
-    return *middle;
-}
-
-/// The constant grid fitted to `beats` (requirement 6), or none.
-std::optional<Grid> fit_grid(std::span<const std::uint64_t> beats, std::uint32_t rate,
-                             std::uint64_t frames) {
-    if (beats.size() < kMinGridBeats) {
-        return std::nullopt;
-    }
-    std::vector<double> intervals;
-    intervals.reserve(beats.size() - 1);
-    for (std::size_t i = 1; i < beats.size(); ++i) {
-        intervals.push_back(static_cast<double>(beats[i] - beats[i - 1]));
-    }
-    const double estimate = median(std::move(intervals));
-    if (!(estimate > 0.0)) {
-        return std::nullopt;
-    }
-
-    // Number each beat by the estimated periods since the one before it, so
-    // that the estimate's error doesn't add up along the track. An interval
-    // that isn't close to a whole number of periods, at least one, breaks
-    // the beats into runs: the tracker sometimes moves from the beat to the
-    // off-beat. The grid is fitted to the longest run.
-    std::vector<std::pair<double, double>> points;
-    std::vector<std::pair<double, double>> run;
-    double number = 0.0;
-    run.emplace_back(number, static_cast<double>(beats.front()));
-    for (std::size_t i = 1; i < beats.size(); ++i) {
-        const double periods = static_cast<double>(beats[i] - beats[i - 1]) / estimate;
-        const double whole = std::round(periods);
-        if (whole < 1.0 || std::abs(periods - whole) > kMaxPeriodError) {
-            if (run.size() > points.size()) {
-                points = run;
-            }
-            run.clear();
-            number = 0.0;
-        } else {
-            number += whole;
-        }
-        run.emplace_back(number, static_cast<double>(beats[i]));
-    }
-    if (run.size() > points.size()) {
-        points = std::move(run);
-    }
-    if (points.size() < kMinGridBeats) {
-        return std::nullopt;
-    }
-
-    // Least squares: frame = first + number * period.
-    const auto n = static_cast<double>(points.size());
-    double sum_x = 0.0;
-    double sum_y = 0.0;
-    for (const auto& [x, y] : points) {
-        sum_x += x;
-        sum_y += y;
-    }
-    const double mean_x = sum_x / n;
-    const double mean_y = sum_y / n;
-    double sxx = 0.0;
-    double sxy = 0.0;
-    for (const auto& [x, y] : points) {
-        sxx += (x - mean_x) * (x - mean_x);
-        sxy += (x - mean_x) * (y - mean_y);
-    }
-    if (!(sxx > 0.0)) {
-        return std::nullopt;
-    }
-    const double period = sxy / sxx;
-    const double intercept = mean_y - (period * mean_x);
-    if (!(period > 0.0) || !std::isfinite(intercept)) {
-        return std::nullopt;
-    }
-    const double bpm = 60.0 * rate / period;
-    if (!in_range(bpm, ipc::kMinAnalysisBpm, ipc::kMaxAnalysisBpm)) {
-        return std::nullopt;
-    }
-    // The earliest beat of the grid at or after frame 0.
-    double first = std::fmod(intercept, period);
-    if (first < 0.0) {
-        first += period;
-    }
-    if (!in_range(first, 0.0, static_cast<double>(frames))) {
-        return std::nullopt;
-    }
-    return Grid{.bpm = bpm, .first_beat = first};
-}
-
 /// A loudness in dB, or none if it's not finite or below `lowest`; above
 /// `highest`, `highest`.
 std::optional<double> bounded(double value, double lowest, double highest) noexcept {
@@ -336,18 +244,35 @@ struct Analyzer::State {
         loudness_chunk.clear();
     }
 
-    /// The beats, trimmed to where there is music (requirement 5).
-    std::vector<std::uint64_t> beats() {
-        // The windows that run past the end, filled with zeros, until every
-        // frame is in at least one.
+    /// Runs the detection function on the windows that run past the end,
+    /// filled with zeros, until every frame is in at least one.
+    void complete_detection() {
         const std::uint64_t windows_needed = (frames + step - 1) / step;
         while (detection.size() < windows_needed) {
             pending.resize(window, 0.0);
             next_window();
         }
+    }
+
+    /// The grid fitted to the whole track's onsets, however many beats it
+    /// has, or none if the track is too short or has no tempo.
+    [[nodiscard]] std::optional<Grid> grid() const {
         if (detection.size() < kMinTrackedSteps) {
-            return {};
+            return std::nullopt;
         }
+        const double steps_per_second = static_cast<double>(rate) / static_cast<double>(step);
+        const std::vector<double> found = onsets(detection, steps_per_second);
+        const std::optional<double> period =
+            choose_tempo(autocorrelation(found, steps_per_second), steps_per_second);
+        if (!period) {
+            return std::nullopt;
+        }
+        return fit_grid(found, *period, steps_per_second, step, frames);
+    }
+
+    /// The beats at the tempo `bpm`, trimmed to where there is music
+    /// (requirement 5).
+    [[nodiscard]] std::vector<std::uint64_t> beats(double bpm) const {
         const double largest = *std::ranges::max_element(detection);
         if (!(largest > 0.0)) {
             return {};
@@ -366,9 +291,9 @@ struct Analyzer::State {
         const std::size_t to = last_music + kMusicMargin;
 
         TempoTrackV2 tracker{static_cast<float>(rate), static_cast<int>(step)};
-        std::vector<double> beat_period(detection.size(), 0.0);
-        std::vector<double> tempi;
-        tracker.calculateBeatPeriod(detection, beat_period, tempi);
+        // The same period, in steps, throughout.
+        const std::vector<double> beat_period(detection.size(),
+                                              60.0 * rate / (bpm * static_cast<double>(step)));
         std::vector<double> found;
         tracker.calculateBeats(detection, beat_period, found);
 
@@ -467,8 +392,13 @@ Analysis Analyzer::finish() {
     }
     Analysis result;
     result.frames = state.frames;
-    result.beats = state.beats();
-    result.grid = fit_grid(result.beats, state.rate, state.frames);
+    state.complete_detection();
+    if (const std::optional<Grid> grid = state.grid()) {
+        result.beats = state.beats(grid->bpm);
+        if (result.beats.size() >= kMinGridBeats) {
+            result.grid = grid;
+        }
+    }
     result.loudness = state.measured();
     result.waveform =
         Waveform{.frames_per_point = state.frames_per_point, .points = std::move(state.waveform)};

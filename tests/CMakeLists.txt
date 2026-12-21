@@ -132,6 +132,7 @@ target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/li
 
 ks_add_test(ks_analysis_tests
     SOURCES
+        analysis/analyzer_test.cpp
         analysis/grid_fit_test.cpp
         analysis/tempo_test.cpp
     LIBRARIES ks::analysis)
