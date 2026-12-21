@@ -26,6 +26,7 @@ target_link_libraries(ks_analysis_results
 
 add_library(ks_analysis STATIC
     analyzer.cpp
+    grid_fit.cpp
     tempo.cpp)
 add_library(ks::analysis ALIAS ks_analysis)
 
