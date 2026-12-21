@@ -13,7 +13,7 @@ The analyzer now chooses one tempo from the whole track, and fits one grid to th
 | Synthetic | Accuracy2 | 100.00% | 100.00% | 100% |
 | Synthetic | Grid, 60–175 | 41.67% | 85.42% | 83% |
 
-The three tuning leads were tried, none earned its place, and the method keeps the spec's constants. **The held-out half hasn't been run,** so these GiantSteps scores are only for the tracks that the method was developed on.
+The three tuning leads were tried, none earned its place, and the method keeps the spec's constants. The held-out half, run once after the loop, scores higher than the tuning half: Accuracy1 91.01% at 60–180, and Accuracy2 97.68%. So the gain isn't fitted to the tracks that the method was developed on.
 
 The default BPM range is also now 65 to 140, the maintainer's choice, made before the loop.
 
@@ -56,7 +56,7 @@ None of these departs from the spec. The first five are recorded in the plan's d
 
 ## Still to do by the maintainer (requirement 15)
 
-- [ ] `[manual]` **The held-out half, run once:** Accuracy1 at 60–180 within 6 points of the tuning half's (at least 78.49%), and Accuracy2 within 3 (at least 93.52%). Record both in the spec. If it falls short, there are no tuning changes to reconsider, since none was kept: the question would be the method itself.
+- [x] `[manual]` **The held-out half, run once** (2026-12-21): Accuracy1 91.01% at 60–180, where 78.49% was needed, and Accuracy2 97.68%, where 93.52% was. Recorded in the spec's "Results".
 - [ ] `[manual]` **The golden values and both baselines** recorded at version 2, and the nightly GiantSteps job passing against its new baseline on a `stress` dispatch.
 - [ ] `[hardware]` **"Worker: analysis time":** a 6-minute track in under 10 s, on the Linux desktop and the MacBook, through `tools/hardware.sh`.
 - [ ] `[manual]` **By ear and eye:** `ks-library analyze-file` on a few tracks whose tempos are known, hip-hop and drum and bass among them. At the default range, drum and bass at 174 BPM is shown at 87.
@@ -80,5 +80,6 @@ The loop's commits (`c713d13` to `db3c06f`) touch no protected file. These need 
 - `5450154`: this feature's acceptance tests.
 - `ff45950`: the spec's additions after planning, and the analysis tests that follow the versions.
 - The commit after the handoff, "a halved grid can be half a beat off": the spec's "Out of scope", and the roadmap.
+- The commit that records the held-out half: the spec's "Results".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

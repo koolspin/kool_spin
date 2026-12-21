@@ -112,10 +112,21 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 - [ ] `[auto]` **The version is raised:** `kBeatsVersion` is 2. (test: "BPM tuning: the version")
 - [ ] `[auto]` **What held still holds:** every analysis-job test passes, block sizes and silence included, and the synthetic gate passes against its committed baseline on Linux and macOS. (tests: `tests/acceptance/analysis-job/`, "BPM: the synthetic set")
 - [ ] `[hardware]` **One analysis stays quick:** a 6-minute track in under 10 s, the existing limit, on the Linux desktop and the MacBook. (test: `tests/acceptance/analysis-job/worker_test.cpp`, "Worker: analysis time")
-- [ ] `[manual]` **The held-out half,** run once, after the loop: Accuracy1 at 60–180 within 6 points of the tuning half's, and Accuracy2 within 3, which is about twice the standard error of the difference between halves of this size. A larger drop means the tuning fitted its own tracks, and the last tuning changes are reconsidered.
+- [x] `[manual]` **The held-out half,** run once, after the loop: Accuracy1 at 60–180 within 6 points of the tuning half's, and Accuracy2 within 3, which is about twice the standard error of the difference between halves of this size. A larger drop means the tuning fitted its own tracks, and the last tuning changes are reconsidered.
 - [ ] `[auto]` **The default range** is 65 to 140, and `ks_bpm_eval`'s is 60 to 175. (tests: `tests/acceptance/analysis-job/analyzer_test.cpp`, "Analysis: folding a grid"; "BPM tuning: the evaluation's range")
 - [ ] `[manual]` **The golden values and the baselines** are recorded (requirement 15), and the nightly job passes against the new GiantSteps baseline on a `stress` dispatch.
 - [ ] `[manual]` **By ear and eye:** the maintainer runs `ks-library analyze-file` on a few tracks of their own whose tempos they know, hip-hop and drum and bass among them.
+
+## Results
+
+**The held-out half,** run once, on 2026-12-21, after the loop, on the Linux desktop, with the analyzer at `kBeatsVersion` 2 (its code as at `db3c06f`), at 60–180:
+
+| Score | Tuning half (316) | Held-out half (345) | Needed |
+|---|---|---|---|
+| Accuracy1, 60–180 | 84.49% | 91.01% | 78.49% |
+| Accuracy2 | 96.52% | 97.68% | 93.52% |
+
+It passes: the gain isn't fitted to the tuning tracks. It scores higher, not lower, at least partly because it has fewer slow tracks, which the analyzer tends to find at twice their tempo: 23 of its 345 are annotated under 100 BPM, against 37 of 316. Of the 31 tracks still wrong, 18 are at twice their tempo, 5 at half, 3 at four thirds, 1 at two thirds, and 4 others. Its score at 60–175 comes with the new GiantSteps baseline (requirement 15). Having been looked at, this half can't serve as a held-out set for later tuning.
 
 ## Out of scope
 
