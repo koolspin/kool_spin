@@ -31,9 +31,13 @@ Tasks 1 and 2 add the method as pure functions with their own tests, unused by t
   - Besides the usual checks, run the analyzer's fuzz target: `cmake --preset fuzz && cmake --build --preset fuzz --target ks_analyzer_fuzz && ctest --preset fuzz -R ks_analyzer_fuzz`.
   - Record the scores in the table below, as "the method". If they miss an acceptance target, compare with the spec's prototype figures and look for a mistake in the method before changing any constant.
   - Pass 3: done as described, with no constant changed; the scores, in the table, are within 0.33 points of the prototype's. 493 of 661 acceptance tests pass in `debug`, all 19 BPM ones among them, "BPM tuning: …" included: the 168 that fail are the same ones that start `kool_spin`. Both fuzz targets pass. The usual one other test fails in the sandbox (see pass 1's note). `Analyzer::State::grid()` finds the grid before the beats, and `beats()` takes its BPM; for tasks 4 to 6, the detection function is still the only input to both.
-- [ ] 4. **Tuning: tracks found at twice their tempo** (requirement 8, first lead). (advances: **The tuning half**, **Slow tracks aren't doubled**)
+- [x] 4. **Tuning: tracks found at twice their tempo** (requirement 8, first lead). (advances: **The tuning half**, **Slow tracks aren't doubled**)
   - From the tuning half's track lines, list the tracks whose found tempo is about twice the annotated one, and look for what separates them from tracks that are right: for example, the autocorrelation at the period against that at twice the period, or the onsets on alternate beats. The spec found that only moving the weight's centre swaps this error for halved tempos.
   - Keep or revert by the rule in **Measuring**, below.
+  - Pass 4: tried and reverted; the source is unchanged. At 60–180, 49 tracks are wrong: 29 at twice their tempo, 6 at half, 3 found just above the range and folded, and 11 others (task 6's groups). Of the 29, 18 are annotated at 84 to 88 BPM, and 68 more tracks annotated at 169 to 175 are found there and right.
+  - Four features were compared by eye, on tracks found at 138 BPM or more: the onset on alternate beats (weaker over stronger), `A(p) / A(2p)`, `A(p/2) / A(p)`, and `(A(p) + A(3p)) / (A(2p) + A(4p))`. None separates the doubled tracks from the right ones, alone or in the pairs looked at.
+  - The one idea scored: halve the tempo if `A(p/2)` isn't above 0 and `A(p) + A(3p)` is under 0.75 of `A(2p) + A(4p)`, at two settings, from 138 BPM up and from 160 up. Both lowered the tuning half's Accuracy1 at 60–180, and the first the synthetic scores too (table below), so the other runs were skipped. The user's range (requirement 16) is what settles these tracks.
+  - The same 493 of 661 acceptance tests pass in `debug`, and the usual one other test fails in the sandbox (see pass 1's note). For tasks 5 and 6: `ks_bpm_eval` prints tracks in order, and its track lines show the grid's BPM, so a scratch build that reports a feature's value as the BPM (within 10 to 1,000) puts it beside the annotation in one 28 s run.
 - [ ] 5. **Tuning: frequency bands** (requirement 8, second lead). (advances: **The tuning half**)
   - The detection function split into bands, each with its own autocorrelation, combined before the score. It must still stream, give bit-identical results for any block size, and leave qm-dsp unchanged, so the bands need detection functions of our own, or filtered copies of the mono mix with a `DetectionFunction` each. The prototype's six bands gave about 1 point at 60–175 and nothing at 90–180, so expect to revert it. If it's kept, note what it adds to the analysis time.
   - If the kept change would exceed about 200 lines, commit the band split first, unused, as a task of its own added here.
@@ -62,6 +66,8 @@ The runs, each at 60–175 and at 60–180 (`--range`):
 | Version 1 (planning pass) | 37.66 | 37.97 | 56.96 | 56.96 | 64.58 | 64.58 | 100.00 | 41.67 | 41.67 | – |
 | The spec's prototype, for comparison | 81.33 | 84.81 | 96.52 | – | 85.42 | – | 100.00 | 85.42 | – | – |
 | The method (task 3) | 81.65 | 84.49 | 96.52 | 96.52 | 85.42 | 89.58 | 100.00 | 85.42 | 89.58 | yes |
+| Halved by rule, from 138 BPM up (task 4) | not run | 83.54 | not run | 96.52 | not run | 83.33 | 100.00 (60–180) | not run | 83.33 | no |
+| Halved by rule, from 160 BPM up (task 4) | not run | 84.18 | not run | 96.52 | not run | not run | not run | not run | not run | no |
 
 ## Decisions
 
