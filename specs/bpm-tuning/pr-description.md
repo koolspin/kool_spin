@@ -49,6 +49,7 @@ None of these departs from the spec. The first five are recorded in the plan's d
 ## Things to know at review
 
 - **Slow tracks are still doubled in a wide range.** At 65–140 the range prevents it ("BPM tuning: slow tracks" passes). At 60–180 most of what's wrong is a slow track at twice its tempo. The tuning tasks found no fix, so it rests on the user's range (requirement 16).
+- **A halved grid can be half a beat off.** When a tempo is halved to fit the range, the grid keeps its earliest line, which may be an off-beat: 4 of 8 synthetic slow tracks found doubled were shown that way at 65–140, and version 1 had all 8 right. The BPM scores don't show it. The simple fix, starting on the stronger line, moves halved drum and bass onto the snare, so it's a known limit for now. The spec's "Out of scope" has the measurements, and the roadmap has the control that corrects it. Nothing plays from the grid yet.
 - **"Analysis: golden results" is looser until version 2's values are recorded:** it checks the beats and the grid against the fixture's truth instead of exactly (requirement 11).
 - **The committed baselines are still version 1's.** The synthetic gate passes against its own, because it fails only on a drop, but neither guards the new scores until they're recorded.
 - **A tempo that jumps far partway through a track** gets less exact beats than in version 1, as the spec accepts.
@@ -78,5 +79,6 @@ The loop's commits (`c713d13` to `db3c06f`) touch no protected file. These need 
 - `a94b841`: the default range in ADR 0004 and two earlier specs, `ks_bpm_eval --part` and its own range, and "Analysis: golden results" between versions.
 - `5450154`: this feature's acceptance tests.
 - `ff45950`: the spec's additions after planning, and the analysis tests that follow the versions.
+- The commit after the handoff, "a halved grid can be half a beat off": the spec's "Out of scope", and the roadmap.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

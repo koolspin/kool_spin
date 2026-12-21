@@ -122,6 +122,11 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 - **The setting itself,** and the page it's on (requirement 16).
 - **Variable grids,** and tracks whose tempo jumps far partway through, such as 90 to 140 BPM: such a track gets one tempo, and its beats are less exact than version 1's. Variable grids would need the beats found again, with a new `kBeatsVersion`.
 - **Downbeats and bars.**
+- **Which beats a halved grid keeps.** `fold()` halves a tempo above the range and keeps the first beat, the earliest line of the grid as found. So of the two ways to keep every other line, it takes the one that starts first, whichever is right. A slow track found at twice its tempo can be shown with the right BPM and its lines half a beat off. (Added after the loop, 2026-12-21, by the maintainer's decision: a known limit.)
+  - **How often:** the synthetic tracks `downtempo-1` and `-2`, found at twice their tempo, were each started at four points in the beat. At 65–140, 4 of the 8 were shown half a beat off; version 1, which found their true tempo, had all 8 right. The scores don't show it: GiantSteps has no beat positions, and the synthetic set's own two start where it doesn't happen.
+  - **Starting on the stronger of the first two lines isn't the answer.** It put all 8 right, but it would have moved all 35 halved drum and bass cases (`two-step-1` to `-7`, 165 to 176 BPM, at five starting points each) from the kick to the snare, which was 2.6 to 2.9 times as strong.
+  - **Nor is a margin.** On the tuning half, the stronger alternate lines collect 1.63 times as much onset as the weaker at the median of 30 slow tracks found doubled, and 1.21 times at the median of 110 fast tracks found right. With a margin of 1.5, 16 of the 30 would be decided, and 31 of the 110.
+  - **What's left to try,** as a step of its own: the onsets of the kick's frequencies alone. It needs real tracks whose beat positions are known, and it would raise `kBeatsVersion`. Until then, the DJ moves the grid in the app (roadmap, Phase 3).
 - **A tempo chosen by genre tag,** or by asking the user. Correcting a grid by hand comes with the UI.
 - **Machine-learned tempo models:** they would need a dependency and an ADR.
 - **Changing the evaluation's scores or sets.**

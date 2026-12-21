@@ -160,6 +160,7 @@ Goal: see the decks.
 - Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
 - Health check shown before playing.
 - A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
+- Moving a track's grid by half a beat, as shown: a tempo halved to fit the range can leave the grid's lines on the off-beats, and the analyzer can't tell (`specs/bpm-tuning/spec.md`, "Out of scope").
 
 Exit criteria:
 
