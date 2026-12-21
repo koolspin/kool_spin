@@ -352,7 +352,7 @@ TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
     // version they were recorded at. At another, whose values aren't recorded
     // yet, they're checked against the fixture's own tempo and first beat
     // (specs/bpm-tuning/spec.md requirement 11).
-    constexpr std::uint32_t kRecordedBeatsVersion = 1;
+    constexpr std::uint32_t kRecordedBeatsVersion = 2;
     struct Golden {
         double bpm = 0.0;
         double first_beat = 0.0;
@@ -368,8 +368,8 @@ TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
         std::array<WaveformPoint, 3> points{};
     };
     // The fixture is at 126 BPM, with its first beat at 0.1 s: frame 4,410.
-    const Golden golden{.bpm = 125.991079,
-                        .first_beat = 4'419.555556,
+    const Golden golden{.bpm = 125.988541,
+                        .first_beat = 4'447.085322,
                         .beats = 63,
                         .first = 4'608,
                         .last = 1'306'624,

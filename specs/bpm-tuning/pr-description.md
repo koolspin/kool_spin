@@ -50,14 +50,14 @@ None of these departs from the spec. The first five are recorded in the plan's d
 
 - **Slow tracks are still doubled in a wide range.** At 65–140 the range prevents it ("BPM tuning: slow tracks" passes). At 60–180 most of what's wrong is a slow track at twice its tempo. The tuning tasks found no fix, so it rests on the user's range (requirement 16).
 - **A halved grid can be half a beat off.** When a tempo is halved to fit the range, the grid keeps its earliest line, which may be an off-beat: 4 of 8 synthetic slow tracks found doubled were shown that way at 65–140, and version 1 had all 8 right. The BPM scores don't show it. The simple fix, starting on the stronger line, moves halved drum and bass onto the snare, so it's a known limit for now. The spec's "Out of scope" has the measurements, and the roadmap has the control that corrects it. Nothing plays from the grid yet.
-- **"Analysis: golden results" is looser until version 2's values are recorded:** it checks the beats and the grid against the fixture's truth instead of exactly (requirement 11).
-- **The committed baselines are still version 1's.** The synthetic gate passes against its own, because it fails only on a drop, but neither guards the new scores until they're recorded.
+- **The baselines and golden values are version 2's,** recorded after the loop on the Linux desktop. All 661 GiantSteps tracks at 60–175: Accuracy1 85.63% (version 1: 36.76%), and Accuracy2 97.13% (54.01%). The golden beats are the same as version 1's; its grid moved from 125.9911 to 125.9885 BPM, and its first beat by 28 frames.
 - **A tempo that jumps far partway through a track** gets less exact beats than in version 1, as the spec accepts.
 
 ## Still to do by the maintainer (requirement 15)
 
 - [x] `[manual]` **The held-out half, run once** (2026-12-21): Accuracy1 91.01% at 60–180, where 78.49% was needed, and Accuracy2 97.68%, where 93.52% was. Recorded in the spec's "Results".
-- [ ] `[manual]` **The golden values and both baselines** recorded at version 2, and the nightly GiantSteps job passing against its new baseline on a `stress` dispatch.
+- [x] **The golden values and both baselines** recorded at version 2.
+- [ ] `[manual]` **The nightly GiantSteps job** passing against its new baseline, on a `stress` dispatch.
 - [ ] `[hardware]` **"Worker: analysis time":** a 6-minute track in under 10 s, on the Linux desktop and the MacBook, through `tools/hardware.sh`.
 - [ ] `[manual]` **By ear and eye:** `ks-library analyze-file` on a few tracks whose tempos are known, hip-hop and drum and bass among them. At the default range, drum and bass at 174 BPM is shown at 87.
 - [ ] **`CLAUDE.md` and the roadmap** updated for this step.
@@ -81,5 +81,6 @@ The loop's commits (`c713d13` to `db3c06f`) touch no protected file. These need 
 - `ff45950`: the spec's additions after planning, and the analysis tests that follow the versions.
 - The commit after the handoff, "a halved grid can be half a beat off": the spec's "Out of scope", and the roadmap.
 - The commit that records the held-out half: the spec's "Results".
+- The commit that records version 2's values: "Analysis: golden results", both baselines, and the spec's "Results".
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

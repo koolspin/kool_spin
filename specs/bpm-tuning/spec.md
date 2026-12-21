@@ -126,7 +126,7 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 | Accuracy1, 60–180 | 84.49% | 91.01% | 78.49% |
 | Accuracy2 | 96.52% | 97.68% | 93.52% |
 
-It passes: the gain isn't fitted to the tuning tracks. It scores higher, not lower, at least partly because it has fewer slow tracks, which the analyzer tends to find at twice their tempo: 23 of its 345 are annotated under 100 BPM, against 37 of 316. Of the 31 tracks still wrong, 18 are at twice their tempo, 5 at half, 3 at four thirds, 1 at two thirds, and 4 others. Its score at 60–175 comes with the new GiantSteps baseline (requirement 15). Having been looked at, this half can't serve as a held-out set for later tuning.
+It passes: the gain isn't fitted to the tuning tracks. It scores higher, not lower, at least partly because it has fewer slow tracks, which the analyzer tends to find at twice their tempo: 23 of its 345 are annotated under 100 BPM, against 37 of 316. Of the 31 tracks still wrong, 18 are at twice their tempo, 5 at half, 3 at four thirds, 1 at two thirds, and 4 others. At 60–175, from the new GiantSteps baseline, its Accuracy1 is 89.28%, against the tuning half's 81.65%. Having been looked at, this half can't serve as a held-out set for later tuning.
 
 ## Out of scope
 
