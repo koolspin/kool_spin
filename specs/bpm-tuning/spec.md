@@ -115,7 +115,7 @@ The tests are in `tests/acceptance/bpm-tuning/`, except where noted. None starts
 - [x] `[manual]` **The held-out half,** run once, after the loop: Accuracy1 at 60–180 within 6 points of the tuning half's, and Accuracy2 within 3, which is about twice the standard error of the difference between halves of this size. A larger drop means the tuning fitted its own tracks, and the last tuning changes are reconsidered.
 - [ ] `[auto]` **The default range** is 65 to 140, and `ks_bpm_eval`'s is 60 to 175. (tests: `tests/acceptance/analysis-job/analyzer_test.cpp`, "Analysis: folding a grid"; "BPM tuning: the evaluation's range")
 - [ ] `[manual]` **The golden values and the baselines** are recorded (requirement 15), and the nightly job passes against the new GiantSteps baseline on a `stress` dispatch.
-- [ ] `[manual]` **By ear and eye:** the maintainer runs `ks-library analyze-file` on a few tracks of their own whose tempos they know, hip-hop and drum and bass among them.
+- [x] `[manual]` **By ear and eye:** the maintainer runs `ks-library analyze-file` on a few tracks of their own whose tempos they know, hip-hop and drum and bass among them.
 
 ## Results
 
@@ -130,12 +130,12 @@ It passes: the gain isn't fitted to the tuning tracks. It scores higher, not low
 
 **Analysis time,** on 2026-12-21, for a 6-minute track, where the limit is 10 s: 1.77 s on the Linux desktop and 1.35 s on the MacBook, about the same as version 1's. Every other `[hardware]` test passed on both (`docs/hardware/`).
 
-**By ear,** on 2026-12-21, the maintainer ran `ks-library analyze-file` on tracks of their own, at the default range, 65–140. Most were right. Two weren't:
+**By ear,** on 2026-12-21, the maintainer ran `ks-library analyze-file` on tracks of their own, at the default range, 65–140. Most were right, every hip-hop track among them. Two weren't shown at their own tempo:
 
 - **A reggae track** of about 70 BPM was shown at 139.24, twice its tempo, which fits the range.
-- **A soca track** was shown at 77.68 BPM, where the maintainer puts it at about 140. Twice 77.68 is 155.36. So either its tempo is about 155, and only the range halves it, or the analyzer found a wrong tempo. That isn't settled.
+- **A soca track** whose tempo is above 150 BPM was shown at 77.68, half of 155.36, because the range ends at 140.
 
-The maintainer has no drum and bass, so none was tried by ear; the synthetic set has some. Correcting a track's tempo by hand is in the roadmap's Phase 3.
+The maintainer has no drum and bass, so none was tried by ear, and accepted the criterion without it; the synthetic set has some. Correcting a track's tempo by hand is in the roadmap's Phase 3.
 
 ## Out of scope
 

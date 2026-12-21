@@ -59,7 +59,7 @@ None of these departs from the spec. The first five are recorded in the plan's d
 - [x] **The golden values and both baselines** recorded at version 2.
 - [ ] `[manual]` **The nightly GiantSteps job** passing against its new baseline, on a `stress` dispatch.
 - [x] `[hardware]` **"Worker: analysis time"** (2026-12-21), where the limit is 10 s: 1.77 s on the Linux desktop, and 1.35 s on the MacBook. Every other `[hardware]` test passed on both.
-- [ ] `[manual]` **By ear and eye:** run on 2026-12-21, on tracks of the maintainer's own. Most were right; a reggae track was shown at twice its tempo, and a soca track's true tempo isn't settled (the spec's "Results"). The maintainer has no drum and bass to try.
+- [x] `[manual]` **By ear and eye** (2026-12-21), on tracks of the maintainer's own. Most were right, every hip-hop track among them; a reggae track was shown at twice its tempo, and a soca track above 150 BPM at half, as the default range has it (the spec's "Results"). The maintainer has no drum and bass to try, and accepted the check without it.
 - [x] **`CLAUDE.md` and the roadmap** updated for this step.
 - [ ] **macOS:** the synthetic gate has to pass there too (`[auto]` "What held still holds"). CI on the pull request checks it.
 
