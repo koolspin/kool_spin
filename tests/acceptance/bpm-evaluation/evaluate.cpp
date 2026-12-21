@@ -237,6 +237,13 @@ std::expected<std::vector<Annotation>, std::string> read_annotations(const fs::p
     return annotations;
 }
 
+Part part_of(const Annotation& annotation) {
+    constexpr std::string_view kTuningDigits = "01234567";
+    return !annotation.md5.empty() && kTuningDigits.contains(annotation.md5.front())
+               ? Part::Tuning
+               : Part::HeldOut;
+}
+
 std::string usage() {
     return "usage: ks_bpm_eval [options] synthetic\n"
            "       ks_bpm_eval [options] giantsteps <audio-folder>\n"
@@ -252,7 +259,9 @@ std::string usage() {
            "  --write <file>     write the results, in the baseline's format\n"
            "  --range <lo>-<hi>  the range the grids are folded into (default:\n"
            "                     60-175)\n"
-           "  --only <name>      analyze only this track; repeatable\n";
+           "  --only <name>      analyze only this track; repeatable\n"
+           "  --part <part>      analyze only this half of giantsteps: tuning or\n"
+           "                     held-out (specs/bpm-tuning/spec.md)\n";
 }
 
 namespace {
@@ -277,6 +286,11 @@ std::optional<std::string> take_option(std::string_view arg, std::string_view va
             return range.error();
         }
         options.range = *range;
+    } else if (arg == "--part") {
+        if (value != "tuning" && value != "held-out") {
+            return std::format("--part takes tuning or held-out, not {}", value);
+        }
+        options.part = value == "tuning" ? Part::Tuning : Part::HeldOut;
     } else {
         if (value.empty()) {
             return "--only needs a track's name";
@@ -314,11 +328,26 @@ std::optional<std::string> take_operands(std::span<const std::string_view> opera
     return std::nullopt;
 }
 
+/// What's wrong with options that can't be used together, if anything.
+std::optional<std::string> conflict(const Options& options) {
+    const bool compared = options.baseline || options.write;
+    if (!options.only.empty() && compared) {
+        return "--only can't be used with --baseline or --write: a part of a set can't be compared";
+    }
+    if (options.part && options.set != Options::Set::GiantSteps) {
+        return "--part takes a half of giantsteps only";
+    }
+    if (options.part && (!options.only.empty() || compared)) {
+        return "--part can't be used with --only, --baseline, or --write";
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::expected<Options, std::string> parse_options(std::span<const std::string_view> args) {
     Options options;
-    options.range = analysis::kDefaultBpmRange;
+    options.range = kEvaluationRange;
     options.jobs = std::clamp(std::thread::hardware_concurrency(), 1U, kMaxJobs);
     if (!args.empty() && args.front() == "--help") {
         if (args.size() != 1) {
@@ -336,7 +365,7 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
             continue;
         }
         if (arg != "--jobs" && arg != "--baseline" && arg != "--write" && arg != "--range" &&
-            arg != "--only") {
+            arg != "--only" && arg != "--part") {
             return std::unexpected{std::format("unknown option {}", arg)};
         }
         if (arg != "--only" && !seen.insert(arg).second) {
@@ -352,10 +381,8 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
     if (auto problem = take_operands(operands, options)) {
         return std::unexpected{*std::move(problem)};
     }
-    if (!options.only.empty() && (options.baseline || options.write)) {
-        return std::unexpected{
-            std::string{"--only can't be used with --baseline or --write: a part of a set "
-                        "can't be compared"}};
+    if (auto problem = conflict(options)) {
+        return std::unexpected{*std::move(problem)};
     }
     return options;
 }
@@ -387,7 +414,7 @@ std::expected<std::vector<Item>, std::string> collect_items(const Options& optio
             return std::unexpected{annotations.error()};
         }
         for (const Annotation& annotation : *annotations) {
-            if (annotation.tempo) {
+            if (annotation.tempo && (!options.part || part_of(annotation) == *options.part)) {
                 items.push_back(Item{.name = annotation.name,
                                      .annotated = *annotation.tempo,
                                      .source = options.audio / (annotation.name + ".mp3")});
@@ -488,6 +515,29 @@ int report_comparison(const Results& baseline, const Results& results, std::ostr
 
 } // namespace
 
+std::expected<Evaluation, std::string> evaluate(const Options& options, const fs::path& data) {
+    const auto items = collect_items(options, data);
+    if (!items) {
+        return std::unexpected{items.error()};
+    }
+    const std::vector<Outcome> outcomes = analyze_all(*items, options.jobs);
+    std::vector<std::string> failures;
+    std::vector<TrackResult> tracks;
+    tracks.reserve(items->size());
+    for (std::size_t n = 0; n < items->size(); ++n) {
+        const Item& item = std::span{*items}[n];
+        const Outcome& outcome = std::span{outcomes}[n];
+        if (outcome.failure) {
+            failures.push_back(std::format("{}: {}", item.name, *outcome.failure));
+        }
+        tracks.push_back(score(item, outcome, options.range));
+    }
+    return Evaluation{.results =
+                          tally(options.set == Options::Set::Synthetic ? "synthetic" : "giantsteps",
+                                analysis::kBeatsVersion, options.range, std::move(tracks)),
+                      .failures = std::move(failures)};
+}
+
 int run(std::span<const std::string_view> args, const fs::path& data, std::ostream& out,
         std::ostream& err) {
     const auto parsed = parse_options(args);
@@ -500,11 +550,6 @@ int run(std::span<const std::string_view> args, const fs::path& data, std::ostre
         out << usage();
         return 0;
     }
-    const auto items = collect_items(options, data);
-    if (!items) {
-        err << "ks_bpm_eval: " << items.error() << '\n';
-        return 2;
-    }
     // The baseline is read before the run, so that a damaged one costs
     // nothing.
     const auto baseline = read_baseline(options);
@@ -512,23 +557,16 @@ int run(std::span<const std::string_view> args, const fs::path& data, std::ostre
         err << "ks_bpm_eval: " << baseline.error() << '\n';
         return 2;
     }
-
-    const std::vector<Outcome> outcomes = analyze_all(*items, options.jobs);
-    int status = 0;
-    std::vector<TrackResult> tracks;
-    tracks.reserve(items->size());
-    for (std::size_t n = 0; n < items->size(); ++n) {
-        const Item& item = std::span{*items}[n];
-        const Outcome& outcome = std::span{outcomes}[n];
-        if (outcome.failure) {
-            err << "failed " << item.name << ": " << *outcome.failure << '\n';
-            status = 1;
-        }
-        tracks.push_back(score(item, outcome, options.range));
+    const auto evaluation = evaluate(options, data);
+    if (!evaluation) {
+        err << "ks_bpm_eval: " << evaluation.error() << '\n';
+        return 2;
     }
-    const Results results =
-        tally(options.set == Options::Set::Synthetic ? "synthetic" : "giantsteps",
-              analysis::kBeatsVersion, options.range, std::move(tracks));
+    for (const std::string& failure : evaluation->failures) {
+        err << "failed " << failure << '\n';
+    }
+    int status = evaluation->failures.empty() ? 0 : 1;
+    const Results& results = evaluation->results;
     out << format_results(results);
     print_range_table(results, out);
     if (*baseline && report_comparison(**baseline, results, out, err) != 0) {

@@ -7,6 +7,7 @@
 
 #include <ks/analysis/grid.h>
 #include <ks/analysis/results.h>
+#include <ks/analysis/versions.h>
 #include <ks/ipc/analysis_segment.h>
 
 #include "analysis_support.h"
@@ -317,14 +318,15 @@ TEST_CASE("Analysis: bad samples count as silence", "[analysis-job][analyzer]") 
 
 TEST_CASE("Analysis: folding a grid", "[analysis-job][analyzer]") {
     REQUIRE(kDefaultBpmRange.valid());
-    CHECK(kDefaultBpmRange == BpmRange{.low = 60.0, .high = 175.0});
+    CHECK(kDefaultBpmRange == BpmRange{.low = 65.0, .high = 140.0});
     struct Case {
         double bpm;
         double folded;
     };
-    const Case one = GENERATE(Case{60.0, 60.0}, Case{70.0, 70.0}, Case{140.0, 140.0},
-                              Case{175.0, 175.0}, Case{59.9, 119.8}, Case{29.0, 116.0},
-                              Case{20.0, 80.0}, Case{175.1, 87.55}, Case{400.0, 100.0});
+    const Case one =
+        GENERATE(Case{65.0, 65.0}, Case{70.0, 70.0}, Case{130.0, 130.0}, Case{140.0, 140.0},
+                 Case{64.9, 129.8}, Case{29.0, 116.0}, Case{20.0, 80.0}, Case{140.1, 70.05},
+                 Case{174.0, 87.0}, Case{400.0, 100.0});
     CAPTURE(one.bpm);
     const Grid folded =
         ks::analysis::fold(Grid{.bpm = one.bpm, .first_beat = 1'234.5}, kDefaultBpmRange);
@@ -345,6 +347,12 @@ TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
     // same in the debug and release builds on Linux. A change here means a
     // change in an analyzer's output, and its version raised
     // (<ks/analysis/versions.h>).
+    //
+    // The beats and the grid are compared with the recorded ones only at the
+    // version they were recorded at. At another, whose values aren't recorded
+    // yet, they're checked against the fixture's own tempo and first beat
+    // (specs/bpm-tuning/spec.md requirement 11).
+    constexpr std::uint32_t kRecordedBeatsVersion = 1;
     struct Golden {
         double bpm = 0.0;
         double first_beat = 0.0;
@@ -386,15 +394,29 @@ TEST_CASE("Analysis: golden results", "[analysis-job][analyzer]") {
     // The fixture's own tempo and first beat, for whoever records the values.
     CAPTURE(found.grid->bpm, found.grid->first_beat, test::kDrumsBpm,
             test::kDrumsFirstBeatSeconds * 44100.0);
-    CHECK_THAT(found.grid->bpm, WithinAbs(golden.bpm, 0.001));
-    CHECK_THAT(found.grid->first_beat, WithinAbs(golden.first_beat, 0.001));
-
     REQUIRE(!found.beats.empty());
     CAPTURE(found.beats.size(), found.beats.front(), found.beats.back());
-    CHECK(found.beats.size() == golden.beats);
-    CHECK(found.beats.front() == golden.first);
-    CHECK(found.beats.back() == golden.last);
-    CHECK(std::accumulate(found.beats.begin(), found.beats.end(), std::uint64_t{0}) == golden.sum);
+    if (ks::analysis::kBeatsVersion == kRecordedBeatsVersion) {
+        CHECK_THAT(found.grid->bpm, WithinAbs(golden.bpm, 0.001));
+        CHECK_THAT(found.grid->first_beat, WithinAbs(golden.first_beat, 0.001));
+        CHECK(found.beats.size() == golden.beats);
+        CHECK(found.beats.front() == golden.first);
+        CHECK(found.beats.back() == golden.last);
+        CHECK(std::accumulate(found.beats.begin(), found.beats.end(), std::uint64_t{0}) ==
+              golden.sum);
+    } else {
+        CHECK(octave_of(found.grid->bpm, test::kDrumsBpm, 0.05).has_value());
+        // The fixture's lines, two for each beat, since the tempo may be
+        // found at twice the true one.
+        const double anchor = test::kDrumsFirstBeatSeconds * drums.rate;
+        const double spacing = 0.5 * 60.0 / test::kDrumsBpm * drums.rate;
+        const auto close = std::ranges::count_if(found.beats, [&](std::uint64_t beat) {
+            return lattice_distance(static_cast<double>(beat), anchor, spacing) <=
+                   0.02 * drums.rate;
+        });
+        CAPTURE(close);
+        CHECK(static_cast<double>(close) >= 0.95 * static_cast<double>(found.beats.size()));
+    }
 
     REQUIRE(found.loudness.integrated.has_value());
     REQUIRE(found.loudness.true_peak.has_value());

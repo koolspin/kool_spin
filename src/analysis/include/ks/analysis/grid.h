@@ -30,9 +30,10 @@ struct BpmRange {
     friend bool operator==(const BpmRange&, const BpmRange&) = default;
 };
 
-/// The range a grid is folded into by default, until step 7's evaluation
-/// chooses one (requirement 7).
-inline constexpr BpmRange kDefaultBpmRange{.low = 60.0, .high = 175.0};
+/// The range a grid is folded into until the user sets their own
+/// (requirement 7): the maintainer's choice, so that hip-hop isn't shown at
+/// twice its tempo (specs/bpm-tuning/spec.md requirement 13).
+inline constexpr BpmRange kDefaultBpmRange{.low = 65.0, .high = 140.0};
 
 /// `grid` with its BPM doubled while it's below `range.low`, and halved while
 /// it's above `range.high`. A BPM in the range isn't changed, and the first

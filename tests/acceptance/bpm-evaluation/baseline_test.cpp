@@ -6,6 +6,7 @@
 
 #include "bpm_support.h"
 #include "results.h"
+#include "scoring.h"
 #include <catch2/catch_test_macros.hpp>
 
 #include <format>
@@ -59,7 +60,7 @@ Results synthetic_results() {
                     .accuracy2 = false,
                     .grid = false},
     };
-    return tally("synthetic", 1, analysis::kDefaultBpmRange, std::move(made));
+    return tally("synthetic", 1, kEvaluationRange, std::move(made));
 }
 
 TEST_CASE("BPM: results round trip", "[bpm-evaluation]") {
@@ -98,7 +99,7 @@ TEST_CASE("BPM: results round trip", "[bpm-evaluation]") {
 }
 
 TEST_CASE("BPM: comparing with a baseline", "[bpm-evaluation]") {
-    const Results baseline = tally("giantsteps", 1, analysis::kDefaultBpmRange, tracks(10, 5));
+    const Results baseline = tally("giantsteps", 1, kEvaluationRange, tracks(10, 5));
     REQUIRE(baseline.accuracy1 == 5000);
 
     SECTION("the same") {
@@ -131,7 +132,7 @@ TEST_CASE("BPM: comparing with a baseline", "[bpm-evaluation]") {
               std::vector<std::string>{"regression: grid dropped by 1.01 points"});
     }
     SECTION("tracks that changed") {
-        const Results run = tally("giantsteps", 1, analysis::kDefaultBpmRange, tracks(10, 6));
+        const Results run = tally("giantsteps", 1, kEvaluationRange, tracks(10, 6));
         const Comparison comparison = compare(baseline, run);
         CHECK(comparison.improved);
         CHECK(comparison.regressions.empty());
@@ -153,7 +154,7 @@ TEST_CASE("BPM: comparing with a baseline", "[bpm-evaluation]") {
         run = baseline;
         run.range = {.low = 87.5, .high = 175.0};
         CHECK(compare(baseline, run).incomparable == "its range is 60-175");
-        run = tally("giantsteps", 1, analysis::kDefaultBpmRange, tracks(11, 5));
+        run = tally("giantsteps", 1, kEvaluationRange, tracks(11, 5));
         CHECK(compare(baseline, run).incomparable == "its tracks aren't the run's");
         run = baseline;
         run.tracks.back().name = "9999.LOFI";
