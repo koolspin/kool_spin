@@ -6,6 +6,7 @@ Build a small, solid core first, and add features only on top of something alrea
 - Reliability and process model: [ADR 0002](adr/0002-reliability-and-process-model.md). The music keeps playing through any failure short of a kernel panic or power loss.
 - Engine threading, IPC, and memory: [ADR 0003](adr/0003-engine-threading-ipc-and-memory.md).
 - Library and analysis: [ADR 0004](adr/0004-library-and-analysis.md).
+- Desktop UI, and audio on Linux: [ADR 0005](adr/0005-desktop-ui.md).
 - Development workflow: `docs/process.md` (written in Phase 0). Each feature goes through spec, acceptance tests, plan, build loop, pull request, and review. Risky core code is built interactively; well-specified breadth work is built by Ralph loops.
 
 Exit criteria are tagged `[auto]` (CI or a loop can verify it) or `[manual]` (needs the maintainer and real hardware). A build loop is done when all of its `[auto]` criteria pass.
@@ -154,9 +155,9 @@ Exit criteria:
 
 Goal: see the decks.
 
-**How it's built:** interactively for the waveform renderer and its sync to the visual play position. Loops for the library browser and the other views.
+**How it's built:** interactively for the PipeWire backend, the UI process, the waveform renderer and its sync to the visual play position, and anything specific to macOS. Loops for the deck views, the library browser, and settings and corrections. [ADR 0005](adr/0005-desktop-ui.md) decides the design, and §11 lists the steps.
 
-- `ks-ui`: a Qt 6.8+ Qt Quick process that hosts the library component.
+- `ks-ui`: a Qt 6.12 Qt Quick process that hosts the library component.
 - Deck views: scrolling 3-band waveform rendered on the GPU (`QQuickRhiItem`), track overview, beat-grid overlay, transport controls.
 - Library browser backed by the database.
 - Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
@@ -164,11 +165,10 @@ Goal: see the decks.
 - A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
 - Correct a track's tempo: halve, double, or enter it. The correction is the track's own, and stands whatever the range: one range can't suit every track, and some tempos are found wrong in ways that halving and doubling don't fix.
 - Moving a track's grid by half a beat, as shown: a tempo halved to fit the range can leave the grid's lines on the off-beats, and the analyzer can't tell (`specs/bpm-tuning/spec.md`, "Out of scope").
-- Linux audio setup, found in Phase 2's full-load check, where every item below had to be done by hand on the Linux laptop. The first two come before anything else in this phase ships.
-  - The JACK backend connects only the chosen device's ports. miniaudio's JACK backend connects every playback port in the graph, so with a laptop's own sound card on, main and cue would also play through its speakers. Turning the other cards' profiles off is the only workaround today.
-  - The default backend agrees with ADR 0001. ADR 0001 says JACK through PipeWire by default, but `--backend system` takes miniaudio's order, which picks PulseAudio on Ubuntu. Through PulseAudio, PipeWire runs the Inpulse 500 at 48 kHz, resamples, and gives the engine 384-frame periods whatever `--period` asks for. Either the code or the ADR changes.
-  - The engine asks for its own period and rate, rather than the user forcing PipeWire's graph with `pw-metadata` (`clock.force-rate`, `clock.force-quantum`), for example with `PIPEWIRE_LATENCY` in the engine's environment, and without `pw-jack`, for example by loading PipeWire's `libjack` itself. PipeWire switches to 44.1 kHz only if that rate is in its `default.clock.allowed-rates`, which by default holds only 48 kHz. Either users change that setting, or the engine accepts resampling.
-  - A decision on real-time priority. ADR 0003 §15 rules out rtkit, so the engine needs `RLIMIT_RTPRIO` of 70 or more. On Ubuntu that means joining the `pipewire` group and logging in again; without it, `ks-play health` shows `realtime=0`. Options are a package that sets the limit, a small helper that asks rtkit (an amendment to ADR 0003), or at least the health check above, giving the user the exact fix.
+- Linux audio setup, found in Phase 2's full-load check, where it had to be done by hand on the Linux laptop. It comes before anything else in this phase ships. ADR 0005 §1 and §2 decide it: our own PipeWire backend, by default.
+  - It plays through the chosen device only. miniaudio's JACK backend connects every playback port in the graph, so main and cue would also play through a laptop's own speakers.
+  - It asks for its own period and rate, without `pw-jack`, `pw-metadata`, or a change to PipeWire's settings.
+  - It gets real-time priority on a stock Ubuntu, through PipeWire's own real-time module. If it can't, the health check gives the user the exact fix.
 
 Exit criteria:
 
@@ -204,7 +204,7 @@ Deferred by ADR 0003:
 - a fallback audio device during device loss;
 - a new supervisor adopting a running engine after a supervisor crash;
 - tracks longer than the 2 GiB cap, held compressed in memory;
-- native CoreAudio and JACK backends, if Phase 3 finds miniaudio's timing too coarse for the waveform playhead.
+- a native CoreAudio backend, if Phase 3 finds miniaudio's timing too coarse for the waveform playhead.
 
 ## Open design questions
 

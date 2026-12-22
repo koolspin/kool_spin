@@ -1,6 +1,6 @@
 # ADR 0003: Engine threading, IPC, and memory
 
-- **Status:** Accepted
+- **Status:** Accepted; amended by [ADR 0005](0005-desktop-ui.md) (desktop UI, and audio on Linux)
 - **Date:** 2026-11-09
 
 ## Context
@@ -100,7 +100,7 @@ Phase 4 adds MIDI and controller-script threads. They send to the audio thread t
 
 - **The supervisor is the hub.** Every socket connects to the supervisor. The engine has exactly one socket, to the supervisor, and trusts no other peer.
 - **Connecting.**
-  - Child processes inherit one end of a `socketpair()` when they're started, so they need no socket files.
+  - Child processes inherit one end of a `socketpair()` when they're started, so they need no socket files. The UI is the exception: it connects as an external client does (ADR 0005 §3).
   - External clients (`ks-play`, test harnesses) connect to a socket in a per-user directory, created with mode 0700: `$XDG_RUNTIME_DIR/kool_spin/` on Linux and `$TMPDIR/kool_spin/` on macOS.
   - The supervisor checks that a client has the same user ID (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
 - **The supervisor creates every segment** and passes it as a file descriptor (`SCM_RIGHTS`) to each process that needs it. It keeps its own descriptor until the segment is no longer needed. Segments therefore outlive any child, and the supervisor can give the engine everything again after a restart (section 11).
@@ -251,7 +251,7 @@ Phase 4 adds MIDI and controller-script threads. They send to the audio thread t
   2. It polls the device list for the device's return, because miniaudio doesn't report arrivals.
   3. When the device is back, it reopens it.
   4. Once the device is calling back, the control thread makes it the active driver and stops the freewheel driver, and the output fades back in.
-- **Real-time priority:** no rtkit, which would bring D-Bus into the engine.
+- **Real-time priority:** our code doesn't use rtkit or D-Bus. (Amended by ADR 0005 §2: on Linux, PipeWire's own real-time module may ask rtkit for the audio thread's priority. It was no rtkit at all, which would bring D-Bus into the engine.)
   - The freewheel thread asks for `SCHED_FIFO` at 70 on Linux, which needs `RLIMIT_RTPRIO`, and for a time-constraint policy on macOS.
   - Device threads start with whatever priority their backend gives them. At a device's first callback, its thread records its handle (`core::current_thread()`); the control thread then reads the thread's scheduling, and if it isn't real-time, asks for it as the freewheel thread does. A thread that's already real-time, such as JACK's or Core Audio's, isn't touched. The handle is dropped before the device closes.
   - The health check reports when the active driver's thread doesn't have real-time priority after asking.
@@ -298,4 +298,4 @@ The [roadmap](../roadmap.md) lists each part's contents and exit criteria.
 - **Resuming at the crash position:** the decks would jump back by the downtime. Extrapolating matches device loss and keeps beatmatched decks together.
 - **Adopting a running engine after a supervisor crash:** deferred (section 12).
 - **Bit-exact golden files across platforms:** needs `-ffp-contract=off` everywhere and identical math libraries, which is fragile.
-- **rtkit for real-time priority on Linux:** brings D-Bus into the engine.
+- **rtkit for real-time priority on Linux:** brings D-Bus into the engine. (Accepted since, through PipeWire's module: ADR 0005 §2.)

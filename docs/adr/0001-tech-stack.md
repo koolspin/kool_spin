@@ -1,6 +1,6 @@
 # ADR 0001: Language, frameworks, and license
 
-- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model), [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory), and [ADR 0004](0004-library-and-analysis.md) (library and analysis)
+- **Status:** Accepted; amended by [ADR 0002](0002-reliability-and-process-model.md) (reliability and process model), [ADR 0003](0003-engine-threading-ipc-and-memory.md) (engine threading, IPC, and memory), [ADR 0004](0004-library-and-analysis.md) (library and analysis), and [ADR 0005](0005-desktop-ui.md) (desktop UI, and audio on Linux)
 - **Date:** 2026-11-08
 
 ## Context
@@ -24,8 +24,8 @@ kool_spin runs as several processes (supervisor, engine, UI, workers), and each 
 | Language | C++23, limited to features supported by Clang ≥ 20, AppleClang, and GCC ≥ 13 | Ecosystem, reviewer expertise, and real-time safety tooling (below). |
 | Build | CMake ≥ 3.28, Ninja, `CMakePresets.json` | |
 | Dependencies | vcpkg manifest mode, pinned baseline, for everything except Qt | Same versions on Linux, macOS, and CI. Add a dependency only when a phase needs it. |
-| UI | Qt 6.8 LTS or later, Qt Quick/QML, in the UI process only; waveforms as `QQuickRhiItem` | GPU rendering via Metal on macOS and Vulkan/OpenGL on Linux. Installed with the Qt installer or aqtinstall: Ubuntu 24.04 ships Qt 6.4, which is too old. |
-| Audio I/O | miniaudio, behind our own `AudioBackend` interface, in the engine process | Linux: JACK API through PipeWire by default, ALSA `hw:` for exclusive access. macOS: CoreAudio. Device-change notifications support ADR 0002's device-loss handling. |
+| UI | Qt 6.12 LTS, Qt Quick/QML, in the UI process only; waveforms as `QQuickRhiItem` | GPU rendering via Metal on macOS and Vulkan/OpenGL on Linux. Installed with the Qt installer or aqtinstall: Ubuntu 24.04 ships Qt 6.4, which is too old. |
+| Audio I/O | miniaudio, behind our own `AudioBackend` interface, in the engine process | Linux: our own PipeWire backend by default, on libpipewire loaded at run time (ADR 0005 §1; it was the JACK API through PipeWire); ALSA `hw:` for exclusive access. macOS: CoreAudio. Device-change notifications support ADR 0002's device-loss handling. |
 | Decoding | FFmpeg (libavformat, libavcodec, libswresample), in worker processes only | libswresample converts decoded audio to interleaved stereo float. It doesn't change the sample rate: tracks stay at the file's rate (ADR 0003 §9). |
 | Tags and cover art | TagLib 2.x, in worker processes only | |
 | Database | SQLite (WAL mode, FTS5) with SQLiteCpp | Hand-written SQL and versioned migrations; no ORM. One process owns the database. |

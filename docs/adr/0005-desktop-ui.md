@@ -163,7 +163,7 @@ Horizontal, stacked waveforms: one row for each deck, across the full width, at 
 
 One pull request each. A step built by a loop gets its spec and acceptance tests interactively first (`docs/process.md`).
 
-0. **This ADR,** with its amendments to ADRs 0001 to 0004, the roadmap, and `CLAUDE.md`. Interactive.
+0. **This ADR,** with its amendments to ADRs 0001 to 0003, the roadmap, and `CLAUDE.md`. Interactive.
 1. **Audio on Linux,** in two parts. Interactive.
    - **1a, the backend:** devices, playing, latency, and loss. Its first check is the Inpulse 500's 4 channels, and its last a cable pull.
    - **1b, by default:** PipeWire as the default, real-time priority, and the health check. Closes the roadmap's Linux audio items.
