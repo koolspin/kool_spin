@@ -128,6 +128,8 @@ Exit criteria:
 
 ## Phase 2: Library and analysis
 
+**Status:** complete on 2026-12-22.
+
 Goal: find any track instantly, and give every track a trustworthy beat grid.
 
 **How it's built:** interactively for specs and acceptance tests, the supervisor's library jobs, and the BPM evaluation. Loops for the schema and migrations, search, scanner, analysis workers, and BPM tuning against the protected evaluation set. [ADR 0004](adr/0004-library-and-analysis.md) decides the design, and §11 lists the steps.
@@ -141,12 +143,12 @@ Goal: find any track instantly, and give every track a trustworthy beat grid.
 
 Exit criteria:
 
-- [ ] `[auto]` Search over a synthetic 100k-track library returns in under 20 ms at p95.
-- [ ] `[auto]` Rescanning an unchanged 10k-track library takes seconds, not minutes.
+- [x] `[auto]` Search over a synthetic 100k-track library returns in under 20 ms at p95. *"Search: timing 100000 files" (step 5, pull request #84), in the hardware tier, over a deterministic generated library (`tests/acceptance/search/generator.h`): 8.9 ms at p95 on the Linux desktop and 5.5 ms on the MacBook, on 2026-12-21. In CI, `SearchResults::steps` checks that every search uses its index.*
+- [x] `[auto]` Rescanning an unchanged 10k-track library takes seconds, not minutes. *"Scanner: timing a rescan of 10,000 unchanged files" (step 4, pull request #83), in the hardware tier: 0.030 s on the Linux desktop and 0.023 s on the MacBook, against a limit of 2 s, on 2026-12-21. In CI, "Scanner: a rescan of 10,000 unchanged files" checks that the rescan opens none of them.*
 - [x] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions. *"BPM: the synthetic set" on every pull request, and the nightly job "BPM / GiantSteps" (step 7a; `specs/bpm-evaluation/spec.md`): `ks_bpm_eval` fails if a score drops more than one point below its committed baseline. Recorded on 2026-12-18: Accuracy1 64.58%, Accuracy2 100%, and grid 41.67% on the synthetic set; Accuracy1 36.76% and Accuracy2 54.01% on GiantSteps. Recorded again on 2026-12-21, after the analyzer was tuned (step 7b; `specs/bpm-tuning/spec.md`): Accuracy1 85.42%, Accuracy2 100%, and grid 85.42% on the synthetic set; Accuracy1 85.63% and Accuracy2 97.13% on GiantSteps.*
-- [ ] `[auto]` A worker crashing on a malformed file flags that file, and the scan continues. Tag parsing is fuzzed.
+- [x] `[auto]` A worker crashing on a malformed file flags that file, and the scan continues. Tag parsing is fuzzed. *"ks-library scan: a worker crash flags its file" and "Scanner: refused files are flagged" (step 4): the other files are stored, the crashed one is flagged and not asked for again until it changes, and the scan exits 0. "ks-library analyze: a worker crash flags its track" (step 6b) does the same for analysis. Tag parsing is fuzzed by `ks_tag_reader_fuzz` (step 3a) and `ks_end_tags_fuzz` (step 3b), and the library's messages, analysis segment, and cache files by `ks_socket_protocol_fuzz`, `ks_analysis_segment_fuzz`, and `ks_analysis_cache_fuzz`.*
 - [x] `[auto]` Killing the database-owning process mid-write leaves the database consistent. *"Library: killed mid-write", "Library: killed mid-migration", and "Library: killed mid-backup" (step 2, pull request #77): a writer killed with `SIGKILL` at random moments leaves a database that passes `PRAGMA integrity_check`, with every transaction all there or not at all, and no damaged backup, on Linux and macOS.*
-- [ ] `[manual]` Scanning and analysis at full load cause no audio underruns during playback.
+- [x] `[manual]` Scanning and analysis at full load cause no audio underruns during playback. *Confirmed by the maintainer on 2026-12-22 on Linux and macOS, on the Inpulse 500 at 128 frames and 44.1 kHz, with real libraries. A script drove `ks-play` as in Phase 1b's soak (4 decks, a reload every 2 minutes, the crossfader every 5 s) through five phases: 2 minutes of the decks alone; `ks-library scan --full`; `ks-library analyze --all` for up to an hour; a minute with the decks paused, when the pool grew to 4 workers; and 3 minutes with the decks playing again while analysis ran, when it fell back to 1 as the running jobs finished (ADR 0004 §3). No phase had a late block, and no `ks-play` command failed. On a Linux laptop, through JACK via PipeWire: the scan read 485 files in 5 s, and analysis finished all 485 tracks in 13 minutes with 1 worker; the engine's peak render load was 0.495 of a period, and its log had no late block. On a MacBook, through CoreAudio: the scan read 3,077 files in 35 s, and analysis did 2,948 of 3,076 tracks in the hour with 1 worker; the peak render load was 0.034. The Linux run needed setup by hand, listed under Phase 3.*
 
 ## Phase 3: Desktop UI
 
@@ -162,6 +164,11 @@ Goal: see the decks.
 - A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
 - Correct a track's tempo: halve, double, or enter it. The correction is the track's own, and stands whatever the range: one range can't suit every track, and some tempos are found wrong in ways that halving and doubling don't fix.
 - Moving a track's grid by half a beat, as shown: a tempo halved to fit the range can leave the grid's lines on the off-beats, and the analyzer can't tell (`specs/bpm-tuning/spec.md`, "Out of scope").
+- Linux audio setup, found in Phase 2's full-load check, where every item below had to be done by hand on the Linux laptop. The first two come before anything else in this phase ships.
+  - The JACK backend connects only the chosen device's ports. miniaudio's JACK backend connects every playback port in the graph, so with a laptop's own sound card on, main and cue would also play through its speakers. Turning the other cards' profiles off is the only workaround today.
+  - The default backend agrees with ADR 0001. ADR 0001 says JACK through PipeWire by default, but `--backend system` takes miniaudio's order, which picks PulseAudio on Ubuntu. Through PulseAudio, PipeWire runs the Inpulse 500 at 48 kHz, resamples, and gives the engine 384-frame periods whatever `--period` asks for. Either the code or the ADR changes.
+  - The engine asks for its own period and rate, rather than the user forcing PipeWire's graph with `pw-metadata` (`clock.force-rate`, `clock.force-quantum`), for example with `PIPEWIRE_LATENCY` in the engine's environment, and without `pw-jack`, for example by loading PipeWire's `libjack` itself. PipeWire switches to 44.1 kHz only if that rate is in its `default.clock.allowed-rates`, which by default holds only 48 kHz. Either users change that setting, or the engine accepts resampling.
+  - A decision on real-time priority. ADR 0003 §15 rules out rtkit, so the engine needs `RLIMIT_RTPRIO` of 70 or more. On Ubuntu that means joining the `pipewire` group and logging in again; without it, `ks-play health` shows `realtime=0`. Options are a package that sets the limit, a small helper that asks rtkit (an amendment to ADR 0003), or at least the health check above, giving the user the exact fix.
 
 Exit criteria:
 

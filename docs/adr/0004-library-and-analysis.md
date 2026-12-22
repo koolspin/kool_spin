@@ -230,7 +230,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
    Interactive, since all of it is protected. Then a loop tunes the analyzer against it. Closes: the baseline, and CI failing on regressions. (Amended in step 7a, as steps 3 and 6 were split:)
    - **7a, the evaluation:** everything above, and both baselines for the analyzer as it is. Interactive.
    - **7b, tuning:** a loop changes the analyzer against the evaluation, with a spec of its own, and the default BPM range is chosen from its results.
-8. **Closeout:** the maintainer's full-load check on the Inpulse 500 (section 3).
+8. **Closeout:** the maintainer's full-load check on the Inpulse 500 (section 3). Done on 2026-12-22, on Linux and macOS, with no late blocks; `docs/roadmap.md` has the numbers.
 
 ## Consequences
 
