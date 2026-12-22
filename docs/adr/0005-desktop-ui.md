@@ -1,6 +1,6 @@
 # ADR 0005: Desktop UI, and audio on Linux
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 
 ## Context
