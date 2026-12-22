@@ -70,7 +70,7 @@ endforeach()
 # A stand-in for ks-worker whose library jobs do what the file they read says.
 # Without --library, it becomes the real one.
 add_executable(ks_fake_analysis_worker fake_analysis_worker.cpp)
-target_link_libraries(ks_fake_analysis_worker PRIVATE ks::ipc ks::warnings)
+target_link_libraries(ks_fake_analysis_worker PRIVATE ks::analysis_results ks::ipc ks::warnings)
 target_compile_definitions(ks_fake_analysis_worker PRIVATE
     KS_WORKER_PATH="$<TARGET_FILE:ks-worker>")
 add_dependencies(ks_fake_analysis_worker ks-worker)

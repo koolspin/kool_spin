@@ -3,6 +3,7 @@
 // line, a damaged baseline, and GiantSteps files, offline.
 
 #include "bpm_support.h"
+#include "evaluate.h"
 #include "results.h"
 #include "synthetic.h"
 #include <catch2/catch_test_macros.hpp>
@@ -54,6 +55,12 @@ TEST_CASE("BPM: the command line", "[bpm-evaluation]") {
         {"--only", "nothing-1", "synthetic"},
         {"--only", "clicks-1", "--write", baseline, "synthetic"},
         {"--only", "clicks-1", "--baseline", baseline, "synthetic"},
+        {"--part", "tuning", "synthetic"},
+        {"--part", "both", "giantsteps", scratch.path().string()},
+        {"--part", "tuning", "--part", "held-out", "giantsteps", scratch.path().string()},
+        {"--part", "tuning", "--only", "1030011.LOFI", "giantsteps", scratch.path().string()},
+        {"--part", "tuning", "--baseline", baseline, "giantsteps", scratch.path().string()},
+        {"--part", "tuning", "--write", baseline, "giantsteps", scratch.path().string()},
         {"synthetic", "--jobs"},
         {"--help", "synthetic"},
     };
@@ -72,6 +79,32 @@ TEST_CASE("BPM: the command line", "[bpm-evaluation]") {
     CHECK(help.status == 0);
     CHECK(help.out.starts_with("usage: ks_bpm_eval"));
     CHECK(help.err.empty());
+}
+
+TEST_CASE("BPM: the halves of GiantSteps", "[bpm-evaluation]") {
+    // specs/bpm-tuning/spec.md requirement 12.
+    const auto of = [](const char* md5) {
+        return part_of(Annotation{.name = "1.LOFI", .tempo = 120.0, .md5 = md5});
+    };
+    CHECK(of("00000000000000000000000000000000") == Part::Tuning);
+    CHECK(of("7fffffffffffffffffffffffffffffff") == Part::Tuning);
+    CHECK(of("80000000000000000000000000000000") == Part::HeldOut);
+    CHECK(of("ffffffffffffffffffffffffffffffff") == Part::HeldOut);
+
+    // An empty folder: every track of the half fails, and none of the other
+    // half is looked for.
+    const TempDir scratch;
+    const auto tuning =
+        run_eval(scratch.path(), {"--part", "tuning", "giantsteps", scratch.path().string()});
+    CHECK(tuning.status == 1);
+    CHECK(lines_of(tuning.out).at(4) == "tracks 316");
+    CHECK(lines_of(tuning.err).size() == 316);
+    CHECK(tuning.err.find("failed 1030011.LOFI: ") == std::string::npos);
+    const auto held_out =
+        run_eval(scratch.path(), {"--part", "held-out", "giantsteps", scratch.path().string()});
+    CHECK(held_out.status == 1);
+    CHECK(lines_of(held_out.out).at(4) == "tracks 345");
+    CHECK(held_out.err.find("failed 1030011.LOFI: ") != std::string::npos);
 }
 
 TEST_CASE("BPM: a damaged baseline is refused", "[bpm-evaluation]") {

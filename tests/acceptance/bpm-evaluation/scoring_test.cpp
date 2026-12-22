@@ -35,10 +35,10 @@ TEST_CASE("BPM: Accuracy1 and Accuracy2", "[bpm-evaluation]") {
 
     // The tempo scored is the grid's, folded into the range.
     const std::optional<double> scored =
-        scored_tempo(analysis::Grid{.bpm = 240.0, .first_beat = 0.0}, analysis::kDefaultBpmRange);
+        scored_tempo(analysis::Grid{.bpm = 240.0, .first_beat = 0.0}, kEvaluationRange);
     CHECK(scored == std::optional{120.0});
     CHECK(accuracy1(scored, 120.0));
-    CHECK(!scored_tempo(std::nullopt, analysis::kDefaultBpmRange).has_value());
+    CHECK(!scored_tempo(std::nullopt, kEvaluationRange).has_value());
 }
 
 TEST_CASE("BPM: the grid score", "[bpm-evaluation]") {

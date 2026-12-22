@@ -13,6 +13,13 @@
 
 namespace ks::bpm_evaluation {
 
+/// The range the scores are taken at unless --range says otherwise, and the
+/// baselines are recorded at. It isn't the app's default range, 65 to 140
+/// (<ks/analysis/grid.h>): that shows a track above about 145 BPM at half its
+/// tempo, so it could never be right by Accuracy1
+/// (specs/bpm-tuning/spec.md requirement 13).
+inline constexpr analysis::BpmRange kEvaluationRange{.low = 60.0, .high = 175.0};
+
 /// How far a tempo may be from the annotated one: 4%.
 inline constexpr double kTempoTolerance = 0.04;
 /// How far a grid's tempo may be from the true one for the grid score: 0.1%.

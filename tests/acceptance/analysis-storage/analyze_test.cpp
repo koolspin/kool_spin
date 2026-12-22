@@ -7,6 +7,7 @@
 
 #include <ks/library/analyze.h>
 
+#include <ks/analysis/versions.h>
 #include <ks/library/analyses.h>
 #include <ks/library/analysis_cache.h>
 #include <ks/library/database.h>
@@ -128,6 +129,11 @@ std::vector<fs::path> cache_files(const fs::path& cache) {
     std::ranges::sort(found);
     return found;
 }
+
+/// This build's versions.
+constexpr std::uint32_t kBeats = ks::analysis::kBeatsVersion;
+constexpr std::uint32_t kLoudness = ks::analysis::kLoudnessVersion;
+constexpr std::uint32_t kWaveform = ks::analysis::kWaveformVersion;
 
 /// The versions with beats, loudness, and waveform as given.
 library::AnalyzerVersions versions(std::uint32_t beats, std::uint32_t loudness,
@@ -293,7 +299,9 @@ TEST_CASE("Analysis storage: which tracks need analyzing", "[analysis-storage]")
 
     // Each analyzer's version raised in turn: every track, each time.
     for (const library::AnalyzerVersions& raised :
-         {versions(2, 1, 1), versions(2, 2, 1), versions(2, 2, 2)}) {
+         {versions(kBeats + 1, kLoudness, kWaveform),
+          versions(kBeats + 1, kLoudness + 1, kWaveform),
+          versions(kBeats + 1, kLoudness + 1, kWaveform + 1)}) {
         CAPTURE(raised.beats, raised.loudness, raised.waveform);
         lib.analyst().clear_asks();
         const library::AnalyzeReport report = lib.analyze(with_versions(kA3, raised));
@@ -425,7 +433,7 @@ TEST_CASE("Analysis storage: refused tracks are flagged", "[analysis-storage]") 
     CHECK(third.counts == counts(2, 0, 0, 0, 0, 2));
     CHECK(lib.analyst().asks().empty());
 
-    const library::AnalyzerVersions raised = versions(1, 2, 1);
+    const library::AnalyzerVersions raised = versions(kBeats, kLoudness + 1, kWaveform);
     const library::AnalyzeReport fourth = lib.analyze(with_versions(kA4, raised));
     CHECK(fourth.whole);
     CHECK(fourth.counts == counts(2, 2, 0, 0, 0, 0));

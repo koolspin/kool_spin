@@ -143,7 +143,7 @@ Exit criteria:
 
 - [ ] `[auto]` Search over a synthetic 100k-track library returns in under 20 ms at p95.
 - [ ] `[auto]` Rescanning an unchanged 10k-track library takes seconds, not minutes.
-- [x] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions. *"BPM: the synthetic set" on every pull request, and the nightly job "BPM / GiantSteps" (step 7a; `specs/bpm-evaluation/spec.md`): `ks_bpm_eval` fails if a score drops more than one point below its committed baseline. Recorded on 2026-12-18: Accuracy1 64.58%, Accuracy2 100%, and grid 41.67% on the synthetic set; Accuracy1 36.76% and Accuracy2 54.01% on GiantSteps.*
+- [x] `[auto]` A BPM accuracy baseline is recorded, and CI fails on regressions. *"BPM: the synthetic set" on every pull request, and the nightly job "BPM / GiantSteps" (step 7a; `specs/bpm-evaluation/spec.md`): `ks_bpm_eval` fails if a score drops more than one point below its committed baseline. Recorded on 2026-12-18: Accuracy1 64.58%, Accuracy2 100%, and grid 41.67% on the synthetic set; Accuracy1 36.76% and Accuracy2 54.01% on GiantSteps. Recorded again on 2026-12-21, after the analyzer was tuned (step 7b; `specs/bpm-tuning/spec.md`): Accuracy1 85.42%, Accuracy2 100%, and grid 85.42% on the synthetic set; Accuracy1 85.63% and Accuracy2 97.13% on GiantSteps.*
 - [ ] `[auto]` A worker crashing on a malformed file flags that file, and the scan continues. Tag parsing is fuzzed.
 - [x] `[auto]` Killing the database-owning process mid-write leaves the database consistent. *"Library: killed mid-write", "Library: killed mid-migration", and "Library: killed mid-backup" (step 2, pull request #77): a writer killed with `SIGKILL` at random moments leaves a database that passes `PRAGMA integrity_check`, with every transaction all there or not at all, and no damaged backup, on Linux and macOS.*
 - [ ] `[manual]` Scanning and analysis at full load cause no audio underruns during playback.
@@ -159,6 +159,9 @@ Goal: see the decks.
 - Library browser backed by the database.
 - Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
 - Health check shown before playing.
+- A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
+- Correct a track's tempo: halve, double, or enter it. The correction is the track's own, and stands whatever the range: one range can't suit every track, and some tempos are found wrong in ways that halving and doubling don't fix.
+- Moving a track's grid by half a beat, as shown: a tempo halved to fit the range can leave the grid's lines on the off-beats, and the analyzer can't tell (`specs/bpm-tuning/spec.md`, "Out of scope").
 
 Exit criteria:
 

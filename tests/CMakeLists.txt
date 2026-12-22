@@ -130,6 +130,28 @@ ks_add_test(ks_library_tests
 # ks::library's private backups.h, reading.h, and walk.h.
 target_include_directories(ks_library_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/library)
 
+ks_add_test(ks_analysis_tests
+    SOURCES
+        analysis/analyzer_test.cpp
+        analysis/grid_fit_test.cpp
+        analysis/tempo_test.cpp
+    LIBRARIES ks::analysis)
+# ks::analysis's private headers, such as tempo.h.
+target_include_directories(ks_analysis_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/analysis)
+
+# The tempo and the grid, on detection functions long enough to have beats,
+# which the analyzer's own fuzz target never makes (specs/bpm-tuning/spec.md
+# requirement 5). At about 45 inputs a second under the fuzz preset, 3,000 take
+# about a minute.
+include(KsFuzz)
+ks_add_fuzz_target(ks_tempo_fuzz
+    SOURCES analysis/tempo_fuzz.cpp
+    RUNS 3000
+    LIBRARIES ks::analysis)
+if(TARGET ks_tempo_fuzz)
+    target_include_directories(ks_tempo_fuzz PRIVATE ${PROJECT_SOURCE_DIR}/src/analysis)
+endif()
+
 ks_add_test(ks_library_app_tests
     SOURCES
         library_app/options_test.cpp

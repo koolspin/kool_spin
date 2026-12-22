@@ -50,9 +50,12 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
      --jobs <n>         tracks analyzed at once, 1 to 64 (default: the logical cores)
      --baseline <file>  compare with this baseline (requirement 14)
      --write <file>     write the results, in the baseline's format
-     --range <lo>-<hi>  the range the grids are folded into (default: kDefaultBpmRange)
+     --range <lo>-<hi>  the range the grids are folded into (default: 60-175)
      --only <name>      analyze only this track; repeatable
+     --part <part>      analyze only this half of giantsteps: tuning or held-out
    ```
+   (Amended in step 7b, `specs/bpm-tuning/spec.md`, requirements 12 and 13: `--part`, and a default range of the evaluation's own, `kEvaluationRange`, since the app's default is now 65 to 140.)
+
    A missing or unknown command or option, a repeated option other than `--only`, a value out of range, a `--range` that isn't `valid()`, an `--only` that names no track of the set, and an audio folder that isn't a directory are usage errors: one line on standard error starting `ks_bpm_eval: `, nothing on standard output, and status 2. `--only` with `--baseline` or `--write` is a usage error, since a part of a set can't be compared.
 
    A run prints, on standard output, its results in the results file's format (requirement 14), then the range table (requirement 22), then, with `--baseline`, the comparison (requirement 15).
@@ -104,7 +107,7 @@ Measure how often the analyzer finds a track's tempo, on two sets of tracks with
     One `track` line for each scored track, in name order, tempos with two decimals, and each `a1`, `a2`, and `grid` `1` or `0`. A results file is written whole, to a temporary file renamed into place.
 15. **Comparing:** with `--baseline`, after its own results, the program prints, for each score, `<score>: <baseline> -> <run> (<difference>)`, then a line for each track whose Accuracy1, Accuracy2, or grid changed: `better <name>` if it's now right by more of them, `worse <name>` by fewer, and `changed <name>` by as many. The run **fails** (status 1, with `regression: <score> dropped by <n> points` on standard error) if any score is more than 1.00 point below the baseline's. It also fails, without comparing, if the baseline isn't for the same set, its range differs from the run's, or its scored tracks aren't the same names. A different `beats-version` is only noted: `the baseline is for beats version <n>`. An improvement passes, and prints `improved: record it with --write` (ADR 0004 §9: recording it needs the maintainer's label).
 16. **A baseline file that's damaged** (a missing or repeated line, a field that doesn't parse, a percentage outside 0 to 100, a track line out of order, a line after the last track or a last line without its newline, or scores that aren't its tracks' scores) is refused with a line on standard error naming the line, and status 2. The baselines are the repository's own files, not outside input, so the reader is tested but not fuzzed.
-17. **The two baselines,** `baseline/synthetic.txt` and `baseline/giantsteps.txt`, are written by `--write`, in `release` on the Linux desktop, at `kDefaultBpmRange`, and committed in this step.
+17. **The two baselines,** `baseline/synthetic.txt` and `baseline/giantsteps.txt`, are written by `--write`, in `release` on the Linux desktop, at 60 to 175 (`kEvaluationRange`), and committed in this step.
 
 ### CI
 
