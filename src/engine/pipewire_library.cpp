@@ -7,6 +7,7 @@
 #include <charconv>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -31,12 +32,15 @@ std::unexpected<BackendError> no_backend(std::string message) {
         BackendError{.kind = BackendError::Kind::NoBackend, .message = std::move(message)}};
 }
 
-/// The major version in "1.0.5", or 0.
-int major_version(std::string_view version) noexcept {
-    int major = 0;
-    const auto [end, error] =
-        std::from_chars(std::to_address(version.begin()), std::to_address(version.end()), major);
-    return error == std::errc{} ? major : 0;
+/// The major and minor versions in "1.0.5"; 0 for one that isn't there.
+std::pair<int, int> parse_version(std::string_view version) noexcept {
+    std::pair<int, int> parsed{0, 0};
+    const char* const last = std::to_address(version.end());
+    const auto [end, error] = std::from_chars(std::to_address(version.begin()), last, parsed.first);
+    if (error == std::errc{} && end != last && *end == '.') {
+        std::from_chars(std::next(end), last, parsed.second);
+    }
+    return parsed;
 }
 
 /// Looks functions up, and remembers the first that isn't there.
@@ -77,7 +81,7 @@ std::expected<Loaded, BackendError> load(const std::string& path) {
     find(f.get_library_version, "pw_get_library_version");
     if (find.missing() == nullptr) {
         const std::string version = f.get_library_version();
-        if (major_version(version) < 1) {
+        if (parse_version(version).first < 1) {
             return no_backend(
                 std::format("PipeWire {} is too old: 1.0 or later is needed", version));
         }
@@ -120,6 +124,18 @@ std::expected<Loaded, BackendError> load(const std::string& path) {
 std::expected<std::string, BackendError> check_pipewire_library(const std::string& path) {
     return load(path).transform(
         [](const Loaded& loaded) { return std::string{loaded.functions.get_library_version()}; });
+}
+
+const char* pipewire_client_config(std::string_view version) noexcept {
+    return parse_version(version) >= std::pair{1, 4} ? "client.conf" : "client-rt.conf";
+}
+
+void keep_dbus_loaded() noexcept {
+    // RTLD_NODELETE outlasts the handle.
+    if (void* const dbus = ::dlopen("libdbus-1.so.3", RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
+        dbus != nullptr) {
+        ::dlclose(dbus);
+    }
 }
 
 std::expected<const PipeWireFunctions*, BackendError> pipewire_functions() {

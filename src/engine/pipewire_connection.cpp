@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pipewire_connection.h"
 
+#include "pipewire_library.h"
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/audio/type-info.h>
 #include <spa/pod/iter.h>
@@ -232,15 +233,17 @@ std::expected<void, BackendError> PipeWireConnection::open() {
         return failure(BackendError::Kind::NoBackend,
                        std::format("PipeWire couldn't be set up: {}", last_error()));
     }
-    // client.conf doesn't raise the audio thread's priority: the output
-    // controller does (requirement 16).
+    // Its real-time module raises the audio thread's priority, now if the user
+    // may have it, and otherwise a few milliseconds later, through rtkit.
+    const char* const config = pipewire_client_config(f.get_library_version());
     const std::array items{
-        spa_dict_item{.key = PW_KEY_CONFIG_NAME, .value = "client.conf"},
+        spa_dict_item{.key = PW_KEY_CONFIG_NAME, .value = config},
         spa_dict_item{.key = PW_KEY_APP_NAME, .value = "kool_spin"},
     };
     const spa_dict properties{
         .flags = 0, .n_items = std::uint32_t{items.size()}, .items = items.data()};
     context_ = f.context_new(f.thread_loop_get_loop(loop_), f.properties_new_dict(&properties), 0);
+    keep_dbus_loaded();
     if (context_ == nullptr) {
         return failure(BackendError::Kind::NoBackend,
                        std::format("PipeWire couldn't be set up: {}", last_error()));

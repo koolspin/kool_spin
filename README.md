@@ -41,6 +41,12 @@ build/debug/src/apps/tone/ks-tone                    # first backend that works
 build/debug/src/apps/tone/ks-tone --backend alsa     # or pulseaudio, jack, coreaudio
 ```
 
+## Audio on Linux
+
+kool_spin plays through PipeWire (1.0 or later), and needs no setup on a stock Ubuntu: PipeWire gets the audio thread real-time priority through rtkit. If PipeWire can't be used, it plays through PulseAudio, ALSA, or JACK, and the log says why.
+
+If the log says that the audio thread isn't real-time, run `sudo usermod -aG pipewire $USER`, then log out and in again.
+
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).

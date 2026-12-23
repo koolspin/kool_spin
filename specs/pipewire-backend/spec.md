@@ -121,3 +121,5 @@ The tests are in `tests/acceptance/pipewire-backend/`, and run on Linux unless a
 ## Open questions
 
 None.
+
+Amended by the maintainer on 2026-12-23, in step 1b (`specs/pipewire-default/spec.md` requirements 1 to 7): the connection uses the configuration that loads PipeWire's real-time module (requirement 16), and on Linux, `system` is PipeWire if it can be used (requirement 17).

@@ -43,7 +43,9 @@ struct ThreadScheduling {
     bool operator==(const ThreadScheduling&) const = default;
 };
 
-/// `thread`'s scheduling, which must be a thread that hasn't ended.
+/// `thread`'s scheduling, which must be a thread that hasn't ended. On Linux,
+/// it's the kernel's own answer, whoever set it
+/// (specs/pipewire-default/spec.md requirement 8).
 [[nodiscard]] ThreadScheduling read_scheduling(pthread_t thread) noexcept;
 
 /// Asks for real-time priority for `thread`: SCHED_FIFO at kRealtimePriority

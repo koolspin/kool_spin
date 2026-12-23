@@ -214,3 +214,8 @@ None. The maintainer approved these on 2026-11-27, with the spec:
 5. **The load threshold:** 0.7, over 10 s (requirement 10).
 6. **A 5 s grace** before sleep is allowed again (requirement 22).
 7. **App Nap and Low Power Mode** wait for the Qt UI (Phase 3).
+
+Amended by the maintainer on 2026-12-23, in Phase 3 step 1b (`specs/pipewire-default/spec.md` requirements 8 to 11):
+- **Requirement 5:** on Linux, the scheduling is read from the kernel, not with `pthread_getschedparam()`, and again at every health pass. The engine still asks for the priority once for each device.
+- **Requirement 6:** the check looks only at the device's thread. While the engine freewheels, it's unknown.
+- **Requirement 13:** on Linux, the real-time warning says how to fix it, if `RLIMIT_RTPRIO` is below 70.

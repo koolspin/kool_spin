@@ -9,6 +9,7 @@
 
 #include <expected>
 #include <string>
+#include <string_view>
 
 namespace ks::engine {
 
@@ -22,5 +23,16 @@ inline constexpr const char* kPipeWireLibrary = "libpipewire-0.3.so.0";
 /// before the other functions.
 [[nodiscard]] std::expected<std::string, BackendError>
 check_pipewire_library(const std::string& path);
+
+/// The configuration for clients that loads PipeWire's real-time module, in
+/// PipeWire `version`, such as "1.0.5": client-rt.conf, which 1.4 merged into
+/// client.conf (specs/pipewire-default/spec.md requirement 7).
+[[nodiscard]] const char* pipewire_client_config(std::string_view version) noexcept;
+
+/// Keeps libdbus in memory if PipeWire's real-time module has loaded it, once
+/// a context has been created. The module is unloaded with its context, and
+/// libdbus with it, which would leak libdbus's globals at each reconnection.
+/// Never loads it.
+void keep_dbus_loaded() noexcept;
 
 } // namespace ks::engine

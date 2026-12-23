@@ -2,6 +2,7 @@
 #include <ks/engine_app/health.h>
 
 #include <ks/engine/audio_events.h>
+#include <ks/engine/thread_priority.h>
 #include <ks/ipc/log.h>
 #include <ks/ipc/state.h>
 
@@ -156,6 +157,17 @@ std::string_view policy_name(std::uint64_t policy) noexcept {
     default:
         return "unknown";
     }
+}
+
+/// How to get real-time priority, on Linux, if the limit is what's wrong
+/// (specs/pipewire-default/spec.md requirement 11).
+std::string_view realtime_fix([[maybe_unused]] std::uint64_t rtprio_limit) noexcept {
+#ifdef __linux__
+    if (rtprio_limit < std::uint64_t{engine::kRealtimePriority}) {
+        return ". To fix it, run \"sudo usermod -aG pipewire $USER\", then log out and in again";
+    }
+#endif
+    return {};
 }
 
 /// One check's outcome in a pass.
@@ -352,8 +364,9 @@ std::vector<engine::EventLine> HealthMonitor::pass(Clock::time_point now,
               .failing = !realtime,
               .warning =
                   std::format("health: the audio thread isn't real-time ({}); RLIMIT_RTPRIO "
-                              "is {}, and 70 is needed",
-                              policy_name(readings.policy), limit_text(readings.rtprio_limit)),
+                              "is {}, and 70 is needed{}",
+                              policy_name(readings.policy), limit_text(readings.rtprio_limit),
+                              realtime_fix(readings.rtprio_limit)),
               .name = "real-time priority"},
         Check{.bit = ipc::kHealthMemory,
               .known = readings.process_lock != ipc::kProcessLockNone ||

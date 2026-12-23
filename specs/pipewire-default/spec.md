@@ -69,16 +69,16 @@ On a stock Ubuntu, `kool_spin` plays through PipeWire with a real-time audio thr
 
 The tests are in `tests/acceptance/pipewire-default/`, and use step 1a's private PipeWire. Those marked *privileged* skip themselves where the hard `RLIMIT_RTPRIO` is below 95, and run in CI.
 
-- [ ] `[auto]` **PipeWire first:** with a private PipeWire and two sinks, `system` lists PipeWire's sinks and plays on the one asked for, with no warning; so does `kool_spin` without `--backend`. (test: "System backend: PipeWire comes first")
-- [ ] `[auto]` **Falling back:** with an unusable library, with no daemon, and with no sinks, listing and creating both use the fallback, the null backend here, and give the reason. (test: "System backend: falling back")
-- [ ] `[auto]` **Not falling back:** a daemon stopped by `SIGSTOP`, and a device number that isn't listed, are failures. (test: "System backend: failures that don't fall back")
+- [x] `[auto]` **PipeWire first:** with a private PipeWire and two sinks, `system` lists PipeWire's sinks and plays on the one asked for, with no warning; so does `kool_spin` without `--backend`. (test: "System backend: PipeWire comes first")
+- [x] `[auto]` **Falling back:** with an unusable library, with no daemon, and with no sinks, listing and creating both use the fallback, the null backend here, and give the reason. (test: "System backend: falling back")
+- [x] `[auto]` **Not falling back:** a daemon stopped by `SIGSTOP`, and a device number that isn't listed, are failures. (test: "System backend: failures that don't fall back")
 - [ ] `[auto]` **macOS:** `system` is miniaudio's, with no reason given. (test: "System backend: elsewhere")
-- [ ] `[auto]` **PipeWire goes away later:** started through `system`, the engine freewheels when the daemon is killed, and plays again through PipeWire when it returns. (test: "System backend: PipeWire restarts")
+- [x] `[auto]` **PipeWire goes away later:** started through `system`, the engine freewheels when the daemon is killed, and plays again through PipeWire when it returns. (test: "System backend: PipeWire restarts")
 - [ ] `[auto]` **The module raises the thread** (*privileged*): with `RLIMIT_RTPRIO` 95, the audio thread is at the module's own priority, not at our 70. (test: "Real time: PipeWire's module raises the thread")
 - [ ] `[auto]` **The kernel's answer** (*privileged*): after a thread's priority is changed behind glibc's back, by system call, `read_scheduling()` returns the new one. (test: "Real time: reading the kernel's answer")
 - [ ] `[auto]` **Late, and taken away** (*privileged*): with a fake device whose thread is raised only after its first callback, the scheduling becomes real-time at the next reading; once it's lowered, it's reported as lost. (test: "Real time: a priority that comes late or goes")
-- [ ] `[auto]` **Freewheeling:** without a device, the real-time check is unknown, and nothing is logged about it. (test: "Health: real-time priority while freewheeling")
-- [ ] `[auto]` **The fix:** the log line has it when the limit is below 70, and only on Linux. (test: "Health: how to get real-time priority")
+- [x] `[auto]` **Freewheeling:** without a device, the real-time check is unknown, and nothing is logged about it. (test: "Health: real-time priority while freewheeling")
+- [x] `[auto]` **The fix:** the log line has it when the limit is below 70, and only on Linux. (test: "Health: how to get real-time priority")
 - [ ] `[auto]` **Every CI configuration:** all of the above pass in every preset, and the privileged tests ran, rather than being skipped, on Linux.
 - [ ] `[manual]` **Stock settings, on the Linux laptop with the Inpulse 500,** with a `release` build: `prlimit --rtprio=0 kool_spin -- --device <n>`, with no `pw-jack`, `pw-metadata`, or change to PipeWire's settings. `ks-play health` says `realtime=1 policy=rr priority=20`. 4 decks play for 10 minutes while `ks-library scan --full` and `analyze --all` run, with no late blocks.
 - [ ] `[manual]` **Cable pull with the same settings:** nothing plays through the laptop's speakers, the music returns with the cable, `ks-play health` is back at `realtime=1`, and the log has no real-time warning.

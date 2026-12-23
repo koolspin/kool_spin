@@ -5,6 +5,7 @@
 /// Playing a script, into a file or through a device, and the report
 /// (specs/harness/spec.md requirements 17 to 20 and 24 to 29).
 
+#include <ks/engine/audio_backend.h>
 #include <ks/engine/miniaudio_backend.h>
 #include <ks/harness/script.h>
 #include <ks/harness/tracks.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -91,6 +93,9 @@ struct DeviceOptions {
     bool pipewire = false;
     /// PipeWire's name for the device. None: its default device.
     std::optional<std::string> pipewire_node = std::nullopt;
+    /// The device's source, if it has been created already, for `system`: the
+    /// fields above aren't used then.
+    std::shared_ptr<engine::DeviceSource> source = nullptr;
     std::uint32_t sample_rate = 0;
     std::uint32_t channels = 0;
     std::uint32_t period_frames = 0;
