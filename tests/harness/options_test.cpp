@@ -85,6 +85,19 @@ TEST_CASE("parse_options() reads every option", "[harness][options]") {
         CHECK(parsed->channels == std::uint32_t{2});
         CHECK(parsed->period == std::uint32_t{1});
     }
+    SECTION("--backend pipewire") {
+        const auto parsed = parse({"--backend", "pipewire", "--device", "1", "s"});
+        REQUIRE(parsed);
+        CHECK(parsed->pipewire);
+        CHECK_FALSE(parsed->backend);
+        CHECK(parsed->device == std::size_t{1});
+    }
+    SECTION("the last --backend counts") {
+        const auto parsed = parse({"--backend", "pipewire", "--backend", "null", "s"});
+        REQUIRE(parsed);
+        CHECK_FALSE(parsed->pipewire);
+        CHECK(parsed->backend == ks::engine::MiniaudioBackends::Null);
+    }
     SECTION("--list-devices needs no script") {
         const auto parsed = parse({"--list-devices", "--backend", "null"});
         REQUIRE(parsed);
@@ -132,6 +145,7 @@ TEST_CASE("parse_options() refuses bad combinations", "[harness][options]") {
     CHECK(refused({"--check"}));
     CHECK(refused({"--backend", "null"}));
     CHECK(refused({"--out", "o.wav", "--backend", "null", "s"}));
+    CHECK(refused({"--out", "o.wav", "--backend", "pipewire", "s"}));
     CHECK(refused({"--device", "0", "--out", "o.wav", "s"}));
     CHECK(refused({"--out", "o.wav", "--rate", "0", "s"}));
     CHECK(refused({"--channels", "0", "--out", "o.wav", "s"}));

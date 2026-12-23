@@ -7,6 +7,7 @@
 #include <ks/engine/miniaudio_backend.h>
 #include <ks/engine/offline.h>
 #include <ks/engine/output_controller.h>
+#include <ks/engine/pipewire_backend.h>
 #include <ks/engine/render_core.h>
 #include <ks/harness/script.h>
 #include <ks/harness/tracks.h>
@@ -204,10 +205,64 @@ std::string_view state_name(engine::OutputState state) noexcept {
 void print_stream(const engine::StreamInfo& info, std::ostream& out) {
     out << std::format("Backend: {}\n", info.backend);
     out << std::format("Device: {}\n", info.device);
+    if (info.periods == 0) {
+        // PipeWire gives a latency with each block, and no buffer size.
+        out << std::format("Format: {} Hz, {} channels, period {} frames\n", info.sample_rate,
+                           info.channels, info.period_frames);
+        out << "Output latency: known once it plays\n";
+        return;
+    }
     out << std::format("Format: {} Hz, {} channels, period {} frames, {} periods\n",
                        info.sample_rate, info.channels, info.period_frames, info.periods);
     out << std::format("Output latency: {:.3f} ms\n",
                        std::chrono::duration<double, std::milli>(info.output_latency).count());
+}
+
+/// The range of the output latencies the engine reports while it plays, for a
+/// backend that gives one with each block.
+class LatencyRange {
+public:
+    /// Notes a latency; 0 is unknown.
+    void note(std::chrono::nanoseconds latency) noexcept {
+        if (latency > std::chrono::nanoseconds{0}) {
+            lowest_ = std::min(lowest_, latency);
+            highest_ = std::max(highest_, latency);
+        }
+    }
+
+    void print(std::ostream& out) const {
+        using Milliseconds = std::chrono::duration<double, std::milli>;
+        if (highest_ == std::chrono::nanoseconds{0}) {
+            out << "Output latency while playing: unknown\n";
+            return;
+        }
+        out << std::format("Output latency while playing: {:.3f} to {:.3f} ms\n",
+                           Milliseconds{lowest_}.count(), Milliseconds{highest_}.count());
+    }
+
+private:
+    std::chrono::nanoseconds lowest_ = std::chrono::nanoseconds::max();
+    std::chrono::nanoseconds highest_{0};
+};
+
+/// The source for the device that `options` choose.
+std::expected<std::unique_ptr<engine::DeviceSource>, engine::BackendError>
+make_source(const DeviceOptions& options) {
+    if (options.pipewire) {
+        return engine::PipeWireDeviceSource::create(engine::PipeWireSourceConfig{
+            .node_name = options.pipewire_node,
+            .channels = options.channels,
+            .sample_rate = options.sample_rate,
+            .period_frames = options.period_frames,
+        });
+    }
+    return engine::MiniaudioDeviceSource::create(engine::MiniaudioSourceConfig{
+        .backends = options.backends,
+        .device = options.device,
+        .channels = options.channels,
+        .sample_rate = options.sample_rate,
+        .period_frames = options.period_frames,
+    });
 }
 
 /// Polls the controller and prints each change of output state with its
@@ -263,13 +318,7 @@ std::expected<Report, std::string> play_on_device(const Script& script, const Tr
     Player& player = **created;
     const auto core = std::make_unique<engine::RenderCore>(player.engine());
 
-    auto source = engine::MiniaudioDeviceSource::create(engine::MiniaudioSourceConfig{
-        .backends = options.backends,
-        .device = options.device,
-        .channels = options.channels,
-        .sample_rate = options.sample_rate,
-        .period_frames = options.period_frames,
-    });
+    auto source = make_source(options);
     if (!source.has_value()) {
         return std::unexpected{std::move(source.error().message)};
     }
@@ -301,9 +350,13 @@ std::expected<Report, std::string> play_on_device(const Script& script, const Tr
     controller.start();
     watcher.note();
 
+    LatencyRange latency;
     double next_status = kStatusInterval;
     while (true) {
         watcher.poll();
+        if (controller.state() == engine::OutputState::Playing) {
+            latency.note(player.output_latency());
+        }
         player.collect();
         if (stop.load(std::memory_order_relaxed)) {
             report.stopped_early = true;
@@ -346,6 +399,9 @@ std::expected<Report, std::string> play_on_device(const Script& script, const Tr
     player.collect();
     player.fill(report);
     report.device_losses = watcher.losses();
+    if (options.pipewire) {
+        latency.print(out);
+    }
     return report;
 }
 

@@ -150,6 +150,10 @@ public:
     }
 };
 
+/// Writes 60 s of LevelsGraph's levels, on 4 channels, as a 32-bit float WAV
+/// file at 48 kHz, the private daemon's rate.
+void write_levels(const std::filesystem::path& path);
+
 /// Whether each channel peaks within 0.01 dB of LevelsGraph's level for it.
 [[nodiscard]] bool has_levels(std::span<const float> peaks);
 

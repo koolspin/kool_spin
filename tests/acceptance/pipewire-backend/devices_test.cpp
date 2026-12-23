@@ -10,13 +10,9 @@
 #include "pipewire_support.h"
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <bit>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <fstream>
-#include <ios>
 #include <memory>
 #include <string>
 #include <vector>
@@ -40,6 +36,7 @@ using ks::pipewire::test::PrivatePipeWire;
 using ks::pipewire::test::Process;
 using ks::pipewire::test::Recorder;
 using ks::pipewire::test::SinkSpec;
+using ks::pipewire::test::write_levels;
 using Listed = std::expected<std::vector<PipeWireDevice>, BackendError>;
 using Created = std::expected<std::unique_ptr<PipeWireDeviceSource>, BackendError>;
 using Names = std::vector<std::string>;
@@ -54,39 +51,6 @@ const SinkSpec& surround() {
     static const SinkSpec kSink{
         .name = "ks-b-surround", .description = "Surround sink", .positions = "FL FR RL RR"};
     return kSink;
-}
-
-/// Writes 60 s of LevelsGraph's levels, on 4 channels, as a 32-bit float WAV
-/// file at 48 kHz, the private daemon's rate.
-void write_levels(const std::filesystem::path& path) {
-    constexpr std::uint32_t kChannels = 4;
-    constexpr std::uint32_t kRate = 48'000;
-    constexpr std::uint32_t kFrames = kRate * 60;
-    constexpr std::uint32_t kFrameBytes = kChannels * std::uint32_t{sizeof(float)};
-    constexpr std::uint32_t kBytes = kFrames * kFrameBytes;
-    std::ofstream file{path, std::ios::binary};
-    const auto put = [&file](auto value) {
-        const auto bytes = std::bit_cast<std::array<char, sizeof(value)>>(value);
-        file.write(bytes.data(), bytes.size());
-    };
-    file << "RIFF";
-    put(std::uint32_t{36 + kBytes});
-    file << "WAVEfmt ";
-    put(std::uint32_t{16});
-    put(std::uint16_t{3}); // IEEE float
-    put(std::uint16_t{kChannels});
-    put(kRate);
-    put(std::uint32_t{kRate * kFrameBytes});
-    put(std::uint16_t{kFrameBytes});
-    put(std::uint16_t{32});
-    file << "data";
-    put(kBytes);
-    for (std::uint32_t i = 0; i < kFrames; ++i) {
-        for (const float level : {0.1F, 0.2F, 0.3F, 0.4F}) {
-            put(level);
-        }
-    }
-    REQUIRE(file.good());
 }
 
 } // namespace

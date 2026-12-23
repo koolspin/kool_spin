@@ -74,10 +74,13 @@ ks_add_test(ks_engine_tests
         engine/device_loss_test.cpp
         engine/engine_test.cpp
         engine/mixer_test.cpp
+        engine/pipewire_latency_test.cpp
         engine/render_core_test.cpp
         engine/resume_test.cpp
         engine/safety_test.cpp
     LIBRARIES ks::engine)
+# ks::engine's private headers, such as pipewire_latency.h.
+target_include_directories(ks_engine_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/engine)
 
 ks_add_test(ks_harness_tests
     SOURCES
@@ -169,6 +172,7 @@ target_include_directories(ks_hash_check_app_tests PRIVATE acceptance/hash-check
 ks_add_test(ks_engine_app_tests
     SOURCES engine_app/segment_track_test.cpp
             engine_app/keep_awake_test.cpp
+            engine_app/options_test.cpp
     LIBRARIES ks::engine_app)
 
 ks_add_test(ks_supervisor_tests

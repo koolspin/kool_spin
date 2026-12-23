@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -173,6 +174,11 @@ void Player::fill(Report& report) {
     report.commands_read = ack.commands_read;
     report.commands_rejected = ack.rejected;
     report.events_delayed = delayed_;
+}
+
+std::chrono::nanoseconds Player::output_latency() {
+    read_status();
+    return std::chrono::nanoseconds{static_cast<std::int64_t>(status_.output_latency)};
 }
 
 std::uint64_t Player::commands_sent() const noexcept {

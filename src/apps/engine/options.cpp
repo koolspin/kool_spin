@@ -143,16 +143,17 @@ std::expected<void, std::string> add_track(Options& options, std::string_view va
 /// The output options, one of which `arg` is.
 std::expected<void, std::string> apply_output(Options& options, std::string_view arg,
                                               std::string_view value) {
-    if (arg == "--backend" && value == "paced") {
-        if (options.paced || options.backend) {
+    if (arg == "--backend") {
+        if (options.paced || options.pipewire || options.backend) {
             return std::unexpected{std::string{"ks-engine: --backend given twice"}};
         }
-        options.paced = true;
-        return {};
-    }
-    if (arg == "--backend") {
-        if (options.paced) {
-            return std::unexpected{std::string{"ks-engine: --backend given twice"}};
+        if (value == "paced") {
+            options.paced = true;
+            return {};
+        }
+        if (value == "pipewire") {
+            options.pipewire = true;
+            return {};
         }
         const std::optional<engine::MiniaudioBackends> backend = engine::parse_backend(value);
         if (!backend) {
@@ -270,7 +271,7 @@ std::string usage() {
         "\n"
         "Output options:\n"
         "  --backend <name>   the audio backend: system (default), null, pulseaudio,\n"
-        "                     alsa, jack, or coreaudio\n"
+        "                     alsa, jack, coreaudio, or pipewire\n"
         "  --device <n>       a device number from ks-harness --list-devices\n"
         "                     (default: the default device)\n"
         "  --rate <hz>        the sample rate, {} to {} (default: the device's)\n"

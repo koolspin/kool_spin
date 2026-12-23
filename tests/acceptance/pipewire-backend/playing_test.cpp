@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -34,8 +35,10 @@ using ks::pipewire::test::kHang;
 using ks::pipewire::test::LevelsGraph;
 using ks::pipewire::test::Milliseconds;
 using ks::pipewire::test::PrivatePipeWire;
+using ks::pipewire::test::Process;
 using ks::pipewire::test::Recorder;
 using ks::pipewire::test::SinkSpec;
+using ks::pipewire::test::write_levels;
 
 constexpr DriverId kDriver{7};
 constexpr auto kSinkName = "ks-sink";
@@ -119,29 +122,45 @@ TEST_CASE("PipeWire: engine output n is device output n", "[pipewire-backend]") 
         CHECK(peaks.at(3) == 0.0F);
     }
 
-    SECTION("at the engine's level, whatever volume the desktop saved") {
+    SECTION("at the engine's level, whatever volume the desktop saves or sets") {
         pipewire.add_sink(four_channels());
-        const auto source = source_of();
-        {
-            const auto backend = open(*source, core);
-            play(*backend, core);
-            const std::optional<std::string> stream = pipewire.node_id("kool_spin");
-            REQUIRE(stream.has_value());
-            REQUIRE(pipewire.run("wpctl", {"set-volume", stream.value_or(""), "0.25"}).status == 0);
-            // Heard: the volume did change.
+        const auto recorded = [&] {
             Recorder recorder{pipewire, kSinkName, "FL FR RL RR"};
             REQUIRE(recorder.record_for(Milliseconds{200}));
-            CHECK_FALSE(has_levels(recorder.stop()));
+            return recorder.stop();
+        };
+        // Another player with our role, by which WirePlumber saves volumes.
+        const std::filesystem::path wav = pipewire.dir() / "levels.wav";
+        write_levels(wav);
+        {
+            const Process player = PrivatePipeWire::launch(
+                "pw-play", {"--target", kSinkName, "--media-role", "Music", wav.string()},
+                pipewire.dir() / "pw-play.log");
+            REQUIRE(eventually([&] { return pipewire.graph_rate(kSinkName).has_value(); }, kHang));
+            const std::string id = pipewire.node_id("pw-play").value_or("");
+            REQUIRE(pipewire.run("wpctl", {"set-volume", id, "0.25"}).status == 0);
+            // Heard: its volume did change.
+            CHECK_FALSE(has_levels(recorded()));
         }
-        REQUIRE(eventually([&] { return !pipewire.node_id("kool_spin").has_value(); }, kHang));
+        REQUIRE(eventually([&] { return !pipewire.node_id("pw-play").has_value(); }, kHang));
 
+        const auto source = source_of();
         const auto backend = open(*source, core);
         play(*backend, core);
-        Recorder recorder{pipewire, kSinkName, "FL FR RL RR"};
-        REQUIRE(recorder.record_for(Milliseconds{200}));
-        const std::vector<float> peaks = recorder.stop();
-        CAPTURE(peaks);
-        CHECK(has_levels(peaks));
+        const std::vector<float> after_saved = recorded();
+        CAPTURE(after_saved);
+        CHECK(has_levels(after_saved));
+
+        const std::string stream = pipewire.node_id("kool_spin").value_or("");
+        REQUIRE(pipewire.run("wpctl", {"set-volume", stream, "0.25"}).status == 0);
+        const std::vector<float> turned_down = recorded();
+        CAPTURE(turned_down);
+        CHECK(has_levels(turned_down));
+
+        REQUIRE(pipewire.run("wpctl", {"set-mute", stream, "1"}).status == 0);
+        const std::vector<float> muted = recorded();
+        CAPTURE(muted);
+        CHECK(has_levels(muted));
     }
 }
 

@@ -8,13 +8,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <ranges>
 #include <span>
@@ -327,6 +330,37 @@ std::vector<float> Recorder::stop() {
         peak = std::max(peak, std::abs(samples.at(i)));
     }
     return peaks;
+}
+
+void write_levels(const std::filesystem::path& path) {
+    constexpr std::uint32_t kChannels = 4;
+    constexpr std::uint32_t kRate = 48'000;
+    constexpr std::uint32_t kFrames = kRate * 60;
+    constexpr std::uint32_t kFrameBytes = kChannels * std::uint32_t{sizeof(float)};
+    constexpr std::uint32_t kBytes = kFrames * kFrameBytes;
+    std::ofstream file{path, std::ios::binary};
+    const auto put = [&file](auto value) {
+        const auto bytes = std::bit_cast<std::array<char, sizeof(value)>>(value);
+        file.write(bytes.data(), bytes.size());
+    };
+    file << "RIFF";
+    put(std::uint32_t{36 + kBytes});
+    file << "WAVEfmt ";
+    put(std::uint32_t{16});
+    put(std::uint16_t{3}); // IEEE float
+    put(std::uint16_t{kChannels});
+    put(kRate);
+    put(std::uint32_t{kRate * kFrameBytes});
+    put(std::uint16_t{kFrameBytes});
+    put(std::uint16_t{32});
+    file << "data";
+    put(kBytes);
+    for (std::uint32_t i = 0; i < kFrames; ++i) {
+        for (const float level : {0.1F, 0.2F, 0.3F, 0.4F}) {
+            put(level);
+        }
+    }
+    REQUIRE(file.good());
 }
 
 bool has_levels(std::span<const float> peaks) {

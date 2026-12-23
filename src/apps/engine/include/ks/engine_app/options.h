@@ -76,6 +76,10 @@ struct Options {
     /// `--backend paced`: render on a paced backend instead of a device
     /// (requirement 16). `backend` is then empty.
     bool paced = false;
+    /// `--backend pipewire`: play through PipeWire
+    /// (specs/pipewire-backend/spec.md requirement 17). `backend` is then
+    /// empty.
+    bool pipewire = false;
     /// `--start-delay <ms>`: wait this long before building the engine.
     /// Only `--backend paced` accepts it (requirement "test-only options").
     std::optional<std::uint32_t> start_delay_ms;

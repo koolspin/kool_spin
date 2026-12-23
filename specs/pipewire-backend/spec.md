@@ -1,6 +1,6 @@
 # Feature: PipeWire backend
 
-- **Status:** Approved by the maintainer on 2026-12-22. Protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-12-22; requirement 9's volume lock added, with the maintainer's approval, the same day. Protected: build loops can't change it.
 - **Roadmap:** Phase 3 (step 1a of ADR 0005 §11)
 - **Built by:** interactive
 
@@ -20,7 +20,7 @@ Play through PipeWire directly on Linux: choose a sink, play at the music's own 
   - Unplugging: within 4 ms the stream paused, the sink disappeared from the registry, and the stream failed with "target not found" and became unconnected. Music didn't move to another sink.
   - Plugging back in: the sink returned under the same `node.name` with another object ID, and played 9 ms after it appeared.
 - **What a private PipeWire can test.** PipeWire and WirePlumber 0.4 run in a runtime directory of their own, with no D-Bus session, no device monitors, and a 4-channel null sink. They don't touch the machine's own audio. Checked on the Linux desktop: the test program played there at 44.1 kHz in 128-frame periods, and a recording of the sink's monitor had each output's beeps on that channel only. A null sink reports no delay, so latency is only checked on hardware.
-- **WirePlumber's saved settings:** by default, it restores the volume and the target that a stream of the same name last had. `state.restore-props` and `state.restore-target`, set to false on the stream, turn that off.
+- **WirePlumber's saved settings:** by default, it restores the volume and the target that a stream of the same name last had. `state.restore-props` and `state.restore-target`, set to false on the stream, are meant to turn that off, but WirePlumber 0.4 ignores them when a client sets them. It also saves volumes by role before name, so the volume of any `Music` player would be restored to ours. A saved target does no harm: the stream's own `target.object` comes first.
 
 ## Requirements
 
@@ -59,7 +59,8 @@ Play through PipeWire directly on Linux: choose a sink, play at the music's own 
    - forces its rate on PipeWire's graph while it's open (`node.force-rate`);
    - asks for its period with `node.latency`, and renders whatever size PipeWire asks for;
    - isn't remixed (`stream.dont-remix`), and has the sink's own positions, so engine output n is device output n;
-   - doesn't take a saved volume or target (`state.restore-props` and `state.restore-target` are false), so the engine's level reaches the sink unchanged;
+   - doesn't take a saved volume or target (`state.restore-props` and `state.restore-target` are false);
+   - ignores any volume or mute set on it (`channelmix.lock-volumes`), saved or from the desktop's sound settings, so the engine's level always reaches the sink unchanged;
    - is named `kool_spin`, with the role `Music`.
 10. **`info()`** gives the backend `"PipeWire"`, the device's description, and the rate, channels, and period asked for. `periods` and `output_latency` are 0, meaning unknown: the latency comes with each block.
 11. **Each block's `output_latency`** is the time from its host time to its first frame leaving the device, by PipeWire's account: the time of PipeWire's last cycle, plus the delay it reports, plus what's already buffered in the stream, less the block's host time. It's 0 if PipeWire doesn't say, and is kept between 0 and 1 s.
@@ -94,7 +95,7 @@ The tests are in `tests/acceptance/pipewire-backend/`, and run on Linux unless a
 - [ ] `[auto]` **Library versions:** a missing library, one without a function we need, and one older than 1.0 are each `NoBackend`, with a message naming the problem. (test: "PipeWire: a library we can't use")
 - [ ] `[auto]` **Resolving:** a given name, a name that no sink has, no name, and no sinks at all, as in requirement 4. (test: "PipeWire source: resolving the device")
 - [ ] `[auto]` **Choosing the format:** the rate and channels of requirement 7, for sinks that support 44.1 kHz, only 48 kHz, only 96 kHz, and a range; for smaller, larger, and too many channels; and for a second open. (test: "PipeWire source: choosing the format")
-- [ ] `[auto]` **Channel order:** with a different level on each of 4 outputs, a recording of the sink's monitor has each level on its own channel, unchanged to within 0.01 dB. The same holds for a sink whose channels are AUX0 to AUX3. (test: "PipeWire: engine output n is device output n")
+- [ ] `[auto]` **Channel order:** with a different level on each of 4 outputs, a recording of the sink's monitor has each level on its own channel, unchanged to within 0.01 dB. The same holds for a sink whose channels are AUX0 to AUX3, after another `Music` player's volume was turned down, and when ours is turned down or muted. (test: "PipeWire: engine output n is device output n")
 - [ ] `[auto]` **The rate is forced:** with a daemon whose default rate is 48 kHz, playing at 44.1 kHz runs the graph at 44.1 kHz. (test: "PipeWire: the graph runs at our rate")
 - [ ] `[auto]` **Stopping isn't a loss:** started, stopped, and started again, it renders, then doesn't, then does, and is never `lost()`. (test: "PipeWire: stopping isn't a loss")
 - [ ] `[auto]` **The sink goes and returns:** through the output controller, removing the sink while another remains makes it freewheel, and nothing plays on the other sink. Creating the sink again makes it `Playing` again, in the same format. (test: "PipeWire: a sink that goes and returns")
@@ -112,7 +113,7 @@ The tests are in `tests/acceptance/pipewire-backend/`, and run on Linux unless a
 - Following the default sink, or falling back to another one.
 - Choosing a device by name on the command line.
 - WirePlumber 0.5's configuration for the tests. The backend itself doesn't depend on WirePlumber's version.
-- Stopping the user from moving our stream to another sink by hand, or changing its volume, in the desktop's sound settings.
+- Stopping the user from moving our stream to another sink by hand in the desktop's sound settings, or from changing the sink's own volume.
 
 ## Open questions
 
