@@ -1,8 +1,9 @@
 name: Set up the build environment
 description: >
   Installs the compiler toolchain and Ninja, NASM on Linux (FFmpeg's build
-  needs it on x86-64), and vcpkg at the commit pinned by vcpkg.json's
-  builtin-baseline, with a cache for vcpkg's built packages.
+  needs it on x86-64) and PipeWire (its headers, and a daemon for the tests),
+  and vcpkg at the commit pinned by vcpkg.json's builtin-baseline, with a
+  cache for vcpkg's built packages.
 
 inputs:
   llvm-version:
@@ -22,8 +23,15 @@ runs:
           "clang-tidy-${{ inputs.llvm-version }}" \
           "clang-format-${{ inputs.llvm-version }}" \
           "libclang-rt-${{ inputs.llvm-version }}-dev" \
+          libpipewire-0.3-dev \
           nasm \
-          ninja-build
+          ninja-build \
+          pipewire \
+          pipewire-bin \
+          wireplumber
+        # The PipeWire tests skip themselves where it isn't installed. In CI,
+        # that's a failure (specs/pipewire-backend/spec.md).
+        echo "KS_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
 
     - name: Install Ninja (macOS)
       if: runner.os == 'macOS'
