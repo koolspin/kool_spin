@@ -2,6 +2,7 @@
 #include <ks/harness/options.h>
 
 #include <ks/engine/miniaudio_backend.h>
+#include <ks/engine/pipewire_backend.h>
 #include <ks/harness/run.h>
 #include <ks/harness/script.h>
 #include <ks/harness/tracks.h>
@@ -23,6 +24,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace ks::harness {
 namespace {
@@ -77,7 +79,8 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
     }
     if (arg == "--backend") {
         options.backend = engine::parse_backend(value);
-        if (!options.backend) {
+        options.pipewire = value == "pipewire";
+        if (!options.backend && !options.pipewire) {
             return std::unexpected{std::format("ks-harness: unknown backend '{}'", value)};
         }
         return {};
@@ -103,7 +106,7 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
 /// The checks that depend on more than one option.
 std::expected<void, std::string> check_combination(const Options& options) {
     if (options.out) {
-        if (options.backend) {
+        if (options.backend || options.pipewire) {
             return std::unexpected{std::string{"ks-harness: --backend can't be used with --out"}};
         }
         if (options.device) {
@@ -140,7 +143,8 @@ std::string usage() {
         "Options:\n"
         "  --out <file>       render into a 32-bit float WAV file instead of\n"
         "                     playing through a device\n"
-        "  --backend <name>   the audio backend (default: system); not with --out\n"
+        "  --backend <name>   the audio backend: system (default), null, pulseaudio,\n"
+        "                     alsa, jack, coreaudio, or pipewire; not with --out\n"
         "  --device <n>       a device number from --list-devices (default: the\n"
         "                     default device); not with --out\n"
         "  --list-devices     list the backend's output devices and exit\n"
@@ -201,17 +205,60 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
 
 namespace {
 
+/// An output device, whichever backend listed it.
+struct ListedDevice {
+    std::string name;
+    bool is_default = false;
+    /// How miniaudio, or PipeWire, identifies it.
+    std::optional<engine::DeviceKey> key = std::nullopt;
+    std::optional<std::string> pipewire_node = std::nullopt;
+};
+
+struct DeviceList {
+    std::string backend;
+    std::vector<ListedDevice> devices;
+};
+
+/// The output devices of the backend that `options` choose.
+std::expected<DeviceList, engine::BackendError> listed_devices(const Options& options) {
+    DeviceList list;
+    if (options.pipewire) {
+        auto listed = engine::list_pipewire_devices();
+        if (!listed) {
+            return std::unexpected{std::move(listed.error())};
+        }
+        list.backend = "PipeWire";
+        for (engine::PipeWireDevice& device : *listed) {
+            list.devices.push_back({.name = std::move(device.description),
+                                    .is_default = device.is_default,
+                                    .pipewire_node = std::move(device.node_name)});
+        }
+        return list;
+    }
+    auto listed =
+        engine::list_output_devices(options.backend.value_or(engine::MiniaudioBackends::System));
+    if (!listed) {
+        return std::unexpected{std::move(listed.error())};
+    }
+    list.backend = std::move(listed->backend);
+    for (engine::OutputDevice& device : listed->devices) {
+        list.devices.push_back(
+            {.name = std::move(device.name), .is_default = device.is_default, .key = device.key});
+    }
+    return list;
+}
+
 /// --list-devices: the backend's output devices, numbered from 0, with the
 /// default marked, as ks-tone lists them.
-int list_devices(engine::MiniaudioBackends backends, std::ostream& out, std::ostream& err) {
-    const auto list = engine::list_output_devices(backends);
+int list_devices(const Options& options, std::ostream& out, std::ostream& err) {
+    const auto list = listed_devices(options);
     if (!list) {
         err << "ks-harness: the output devices couldn't be listed: " << list.error().message
             << '\n';
         return kExitRuntimeError;
     }
     out << std::format("Output devices on {}:\n", list->backend);
-    for (std::size_t i = 0; const engine::OutputDevice& device : list->devices) {
+    for (std::size_t i = 0; const ListedDevice& device : list->devices) {
         out << std::format("  {}: {}{}\n", i, device.name, device.is_default ? " (default)" : "");
         ++i;
     }
@@ -238,17 +285,19 @@ std::expected<std::string, std::string> read_text(const std::filesystem::path& p
 }
 
 /// Device mode's options from the command line, with --device turned into the
-/// device's key. On failure, returns the exit code, having printed why.
+/// device's key or name. On failure, returns the exit code, having printed why.
 std::expected<DeviceOptions, int> device_options(const Options& options, std::ostream& err) {
     DeviceOptions device{
         .backends = options.backend.value_or(engine::MiniaudioBackends::System),
         .device = std::nullopt,
+        .pipewire = options.pipewire,
+        .pipewire_node = std::nullopt,
         .sample_rate = options.rate.value_or(0),
         .channels = options.channels.value_or(0),
         .period_frames = options.period.value_or(0),
     };
     if (options.device) {
-        const auto list = engine::list_output_devices(device.backends);
+        const auto list = listed_devices(options);
         if (!list) {
             err << "ks-harness: the output devices couldn't be listed: " << list.error().message
                 << '\n';
@@ -260,7 +309,9 @@ std::expected<DeviceOptions, int> device_options(const Options& options, std::os
                                *options.device, list->devices.size());
             return std::unexpected{kExitUsageError};
         }
-        device.device = std::span{list->devices}[*options.device].key;
+        const ListedDevice& chosen = std::span{list->devices}[*options.device];
+        device.device = chosen.key;
+        device.pipewire_node = chosen.pipewire_node;
     }
     return device;
 }
@@ -274,7 +325,7 @@ int run(const Options& options, std::ostream& out, std::ostream& err,
         return kExitOk;
     }
     if (options.list_devices) {
-        return list_devices(options.backend.value_or(engine::MiniaudioBackends::System), out, err);
+        return list_devices(options, out, err);
     }
     if (!options.script) {
         err << "ks-harness: no script given\n\n" << usage();

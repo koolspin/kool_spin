@@ -6,6 +6,7 @@
 #include <ks/engine/miniaudio_backend.h>
 #include <ks/engine/output_controller.h>
 #include <ks/engine/paced_backend.h>
+#include <ks/engine/pipewire_backend.h>
 #include <ks/engine/render_core.h>
 #include <ks/engine/thread_priority.h>
 #include <ks/engine_app/health.h>
@@ -107,6 +108,42 @@ std::string another_engine(std::optional<pid_t> holder) {
                   : std::string{"another engine is running"};
 }
 
+/// --device's entry in the devices a backend listed.
+template <typename Device>
+std::expected<const Device*, StartFailure>
+numbered_device(const std::expected<std::vector<Device>, engine::BackendError>& listed,
+                std::size_t number) {
+    if (!listed) {
+        return failure("the output devices couldn't be listed: " + listed.error().message);
+    }
+    if (number >= listed->size()) {
+        return failure(std::format("ks-engine: device {} isn't listed; the backend lists {}",
+                                   number, listed->size()),
+                       kExitUsageError);
+    }
+    return &(*listed)[number];
+}
+
+/// The output's configuration with --backend pipewire, with --device turned
+/// into the sink's name.
+std::expected<engine::PipeWireSourceConfig, StartFailure> pipewire_config(const Options& options) {
+    engine::PipeWireSourceConfig config{
+        .node_name = std::nullopt,
+        .channels = options.channels.value_or(0),
+        .sample_rate = options.rate.value_or(0),
+        .period_frames = options.period.value_or(0),
+    };
+    if (options.device) {
+        const auto listed = engine::list_pipewire_devices();
+        const auto device = numbered_device(listed, *options.device);
+        if (!device) {
+            return std::unexpected{device.error()};
+        }
+        config.node_name = (*device)->node_name;
+    }
+    return config;
+}
+
 /// The output's configuration from the options, with --device turned into the
 /// device's key.
 std::expected<engine::MiniaudioSourceConfig, StartFailure> source_config(const Options& options) {
@@ -118,16 +155,14 @@ std::expected<engine::MiniaudioSourceConfig, StartFailure> source_config(const O
         .period_frames = options.period.value_or(0),
     };
     if (options.device) {
-        const auto list = engine::list_output_devices(config.backends);
-        if (!list) {
-            return failure("the output devices couldn't be listed: " + list.error().message);
+        const auto listed =
+            engine::list_output_devices(config.backends)
+                .transform([](const engine::OutputDeviceList& list) { return list.devices; });
+        const auto device = numbered_device(listed, *options.device);
+        if (!device) {
+            return std::unexpected{device.error()};
         }
-        if (*options.device >= list->devices.size()) {
-            return failure(std::format("ks-engine: device {} isn't listed; the backend lists {}",
-                                       *options.device, list->devices.size()),
-                           kExitUsageError);
-        }
-        config.device = std::span{list->devices}[*options.device].key;
+        config.device = (*device)->key;
     }
     return config;
 }
@@ -294,7 +329,7 @@ private:
     std::vector<std::unique_ptr<SegmentTrack>> tracks_;
     std::unique_ptr<engine::Engine> engine_;
     std::unique_ptr<engine::RenderCore> core_;
-    std::unique_ptr<engine::MiniaudioDeviceSource> source_;
+    std::unique_ptr<engine::DeviceSource> source_;
     /// With --backend paced: the device it plays on, which is never
     /// unplugged, and its source.
     engine::SimulatedDevice simulated_device_;
@@ -594,6 +629,18 @@ std::expected<engine::DeviceSource*, StartFailure> EngineProcess::make_source() 
         };
         paced_source_ = std::make_unique<engine::PacedDeviceSource>(simulated_device_, config);
         return paced_source_.get();
+    }
+    if (options_->pipewire) {
+        const auto config = pipewire_config(*options_);
+        if (!config) {
+            return std::unexpected{config.error()};
+        }
+        auto source = engine::PipeWireDeviceSource::create(*config);
+        if (!source) {
+            return failure("no audio backend: " + source.error().message);
+        }
+        source_ = std::move(*source);
+        return source_.get();
     }
     std::expected<engine::MiniaudioSourceConfig, StartFailure> config = source_config(*options_);
     if (!config) {

@@ -87,6 +87,10 @@ struct DeviceOptions {
     engine::MiniaudioBackends backends = engine::MiniaudioBackends::System;
     /// None: the default device.
     std::optional<engine::DeviceKey> device = std::nullopt;
+    /// Play through PipeWire: `backends` and `device` aren't used.
+    bool pipewire = false;
+    /// PipeWire's name for the device. None: its default device.
+    std::optional<std::string> pipewire_node = std::nullopt;
     std::uint32_t sample_rate = 0;
     std::uint32_t channels = 0;
     std::uint32_t period_frames = 0;

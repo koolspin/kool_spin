@@ -42,6 +42,9 @@ struct Options {
     std::optional<std::filesystem::path> script;
     std::optional<std::filesystem::path> out;
     std::optional<engine::MiniaudioBackends> backend;
+    /// `--backend pipewire` (specs/pipewire-backend/spec.md requirement 17).
+    /// `backend` is then empty.
+    bool pipewire = false;
     std::optional<std::size_t> device;
     /// 0 is allowed only in device mode.
     std::optional<std::uint32_t> rate;

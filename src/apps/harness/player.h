@@ -15,6 +15,7 @@
 #include <ks/ipc/spsc_ring.h>
 #include <ks/ipc/state.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -77,6 +78,10 @@ public:
     /// frames, and commands read and rejected. stopped_early and
     /// device_losses are left as they were.
     void fill(Report& report);
+
+    /// The output latency of the engine's last block, as its status block
+    /// says; 0 if the output doesn't say.
+    [[nodiscard]] std::chrono::nanoseconds output_latency();
 
     [[nodiscard]] std::uint64_t commands_sent() const noexcept;
     [[nodiscard]] std::uint64_t events_delayed() const noexcept;
