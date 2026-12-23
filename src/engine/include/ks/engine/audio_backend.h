@@ -43,6 +43,8 @@ struct BackendError {
         TooManyChannels,
         /// The device wouldn't start.
         StartFailed,
+        /// The backend lists no device with the number asked for.
+        UnknownDevice,
     };
 
     Kind kind;

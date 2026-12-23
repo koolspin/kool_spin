@@ -110,9 +110,15 @@ PrivatePipeWire::PrivatePipeWire() {
     set_environment("XDG_CONFIG_HOME", home + "/config");
     set_environment("XDG_CACHE_HOME", home + "/cache");
     set_environment("WIREPLUMBER_CONFIG_DIR", manager.string());
+    // Neither D-Bus bus: PipeWire's real-time module would ask the machine's
+    // rtkit, which allows each user only so many requests.
     set_environment("DBUS_SESSION_BUS_ADDRESS", "unix:path=" + home + "/no-bus");
+    set_environment("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=" + home + "/no-bus");
+    // Falling back from PipeWire finds no PulseAudio, and an ALSA that plays
+    // into nothing.
+    set_environment("ALSA_CONFIG_PATH", (config / "asound.conf").string());
     for (const std::string_view name :
-         {"PIPEWIRE_REMOTE", "PIPEWIRE_NODE", "PIPEWIRE_LATENCY", "PIPEWIRE_RATE",
+         {"PULSE_SERVER", "PIPEWIRE_REMOTE", "PIPEWIRE_NODE", "PIPEWIRE_LATENCY", "PIPEWIRE_RATE",
           "PIPEWIRE_QUANTUM", "PIPEWIRE_PROPS", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_CONFIG_NAME",
           "DISPLAY", "WAYLAND_DISPLAY"}) {
         set_environment(std::string{name}, std::nullopt);
