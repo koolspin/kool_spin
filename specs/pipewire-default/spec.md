@@ -74,9 +74,9 @@ The tests are in `tests/acceptance/pipewire-default/`, and use step 1a's private
 - [x] `[auto]` **Not falling back:** a daemon stopped by `SIGSTOP`, and a device number that isn't listed, are failures. (test: "System backend: failures that don't fall back")
 - [ ] `[auto]` **macOS:** `system` is miniaudio's, with no reason given. (test: "System backend: elsewhere")
 - [x] `[auto]` **PipeWire goes away later:** started through `system`, the engine freewheels when the daemon is killed, and plays again through PipeWire when it returns. (test: "System backend: PipeWire restarts")
-- [ ] `[auto]` **The module raises the thread** (*privileged*): with `RLIMIT_RTPRIO` 95, the audio thread is at the module's own priority, not at our 70. (test: "Real time: PipeWire's module raises the thread")
-- [ ] `[auto]` **The kernel's answer** (*privileged*): after a thread's priority is changed behind glibc's back, by system call, `read_scheduling()` returns the new one. (test: "Real time: reading the kernel's answer")
-- [ ] `[auto]` **Late, and taken away** (*privileged*): with a fake device whose thread is raised only after its first callback, the scheduling becomes real-time at the next reading; once it's lowered, it's reported as lost. (test: "Real time: a priority that comes late or goes")
+- [x] `[auto]` **The module raises the thread** (*privileged*): with `RLIMIT_RTPRIO` 95, the audio thread is at the module's own priority, not at our 70. (test: "Real time: PipeWire's module raises the thread")
+- [x] `[auto]` **The kernel's answer** (*privileged*): after a thread's priority is changed behind glibc's back, by system call, `read_scheduling()` returns the new one. (test: "Real time: reading the kernel's answer")
+- [x] `[auto]` **Late, and taken away** (*privileged*): with a fake device whose thread is raised only after its first callback, the scheduling becomes real-time at the next reading; once it's lowered, it's reported as lost. (test: "Real time: a priority that comes late or goes")
 - [x] `[auto]` **Freewheeling:** without a device, the real-time check is unknown, and nothing is logged about it. (test: "Health: real-time priority while freewheeling")
 - [x] `[auto]` **The fix:** the log line has it when the limit is below 70, and only on Linux. (test: "Health: how to get real-time priority")
 - [ ] `[auto]` **Every CI configuration:** all of the above pass in every preset, and the privileged tests ran, rather than being skipped, on Linux.
