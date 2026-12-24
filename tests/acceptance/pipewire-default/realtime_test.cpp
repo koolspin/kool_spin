@@ -178,6 +178,8 @@ TEST_CASE("Real time: a priority that comes late or goes", "[pipewire-default]")
     SimulatedDevice device;
     PacedDeviceSource source{device, PacedConfig{}};
     OutputController controller{core, source, OutputConfig{}};
+    // ThreadSanitizer starts a thread of its own with a program's first one.
+    std::thread{[] {}}.join();
     const std::vector<pid_t> before = threads();
     controller.start();
     REQUIRE(controller.state() == OutputState::Playing);
