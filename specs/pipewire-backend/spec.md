@@ -102,7 +102,7 @@ The tests are in `tests/acceptance/pipewire-backend/`, and run on Linux unless a
 - [x] `[auto]` **PipeWire restarts:** through the output controller, killing the daemon makes it freewheel. Starting a new one makes it `Playing` again. (test: "PipeWire: the daemon restarts")
 - [x] `[auto]` **A daemon that hangs:** with the daemon stopped by `SIGSTOP`, `available()` still returns, listing fails with `OpenFailed`, and the output controller freewheels. After `SIGCONT` it's `Playing` again. (test: "PipeWire: a daemon that doesn't answer")
 - [x] `[auto]` **The engine plays through it:** `kool_spin -- --backend pipewire --device <n>` plays on the private sink, and `ks-engine` isn't linked to `libpipewire`. (test: "PipeWire: ks-engine --backend pipewire")
-- [ ] `[auto]` **Every CI configuration:** all of the above pass in every preset on Linux, and the backend builds and "PipeWire: no daemon" passes on macOS.
+- [x] `[auto]` **Every CI configuration:** all of the above pass in every preset on Linux, and the backend builds and "PipeWire: no daemon" passes on macOS.
 - [x] `[manual]` **Channels on the Inpulse 500** (Linux laptop): `ks-harness --backend pipewire` playing `channels.harness` plays only the low tone through the speakers, and only the high tone, in both ears, through the headphones. Nothing plays through the laptop's speakers.
   Checked by the maintainer on 2026-12-22, with a `release` build: right, with no late blocks and a peak load of 0.233. The audio thread had SCHED_FIFO priority 70. A `debug` build is too slow for this check: its peak load was 1.282, and it glitched.
 - [x] `[manual]` **Latency on the Inpulse 500:** at 44.1 kHz and 128 frames, the blocks' `output_latency` stays between 3 and 10 ms while it plays.
