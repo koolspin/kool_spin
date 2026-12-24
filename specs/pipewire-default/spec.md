@@ -72,7 +72,7 @@ The tests are in `tests/acceptance/pipewire-default/`, and use step 1a's private
 - [x] `[auto]` **PipeWire first:** with a private PipeWire and two sinks, `system` lists PipeWire's sinks and plays on the one asked for, with no warning; so does `kool_spin` without `--backend`. (test: "System backend: PipeWire comes first")
 - [x] `[auto]` **Falling back:** with an unusable library, with no daemon, and with no sinks, listing and creating both use the fallback, the null backend here, and give the reason. (test: "System backend: falling back")
 - [x] `[auto]` **Not falling back:** a daemon stopped by `SIGSTOP`, and a device number that isn't listed, are failures. (test: "System backend: failures that don't fall back")
-- [ ] `[auto]` **macOS:** `system` is miniaudio's, with no reason given. (test: "System backend: elsewhere")
+- [x] `[auto]` **macOS:** `system` is miniaudio's, with no reason given. (test: "System backend: elsewhere")
 - [x] `[auto]` **PipeWire goes away later:** started through `system`, the engine freewheels when the daemon is killed, and plays again through PipeWire when it returns. (test: "System backend: PipeWire restarts")
 - [x] `[auto]` **The module raises the thread** (*privileged*): with `RLIMIT_RTPRIO` 95, the audio thread is at the module's own priority, not at our 70. (test: "Real time: PipeWire's module raises the thread")
 - [x] `[auto]` **The kernel's answer** (*privileged*): after a thread's priority is changed behind glibc's back, by system call, `read_scheduling()` returns the new one. (test: "Real time: reading the kernel's answer")
