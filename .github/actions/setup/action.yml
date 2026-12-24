@@ -2,7 +2,7 @@ name: Set up the build environment
 description: >
   Installs the compiler toolchain and Ninja, NASM on Linux (FFmpeg's build
   needs it on x86-64) and PipeWire (its headers, and a daemon for the tests),
-  and vcpkg at the commit pinned by vcpkg.json's builtin-baseline, with a
+  real-time priority for the tests that ask for it (Linux), and vcpkg at the commit pinned by vcpkg.json's builtin-baseline, with a
   cache for vcpkg's built packages.
 
 inputs:
@@ -32,6 +32,26 @@ runs:
         # The PipeWire tests skip themselves where it isn't installed. In CI,
         # that's a failure (specs/pipewire-backend/spec.md).
         echo "KS_REQUIRE_PIPEWIRE=1" >> "$GITHUB_ENV"
+
+    - name: Allow real-time priority (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        # Raises the hard limit for the runner's process, which every later
+        # step inherits. The soft one stays 0, so only the tests that raise it
+        # themselves get the priority (specs/pipewire-default/spec.md).
+        sudo prlimit --pid "$PPID" --rtprio=0:95
+
+    - name: Check that later steps may use real-time priority (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        echo "RLIMIT_RTPRIO: soft $(ulimit -Sr), hard $(ulimit -Hr)"
+        test "$(ulimit -Sr)" = 0
+        test "$(ulimit -Hr)" = 95
+        # The tests that need it skip themselves where it isn't allowed. In
+        # CI, that's a failure.
+        echo "KS_REQUIRE_REALTIME=1" >> "$GITHUB_ENV"
 
     - name: Install Ninja (macOS)
       if: runner.os == 'macOS'

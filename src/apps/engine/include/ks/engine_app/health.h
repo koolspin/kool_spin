@@ -73,9 +73,9 @@ struct ProcessLock {
 
 /// What the control thread gives a health pass.
 struct HealthReadings {
-    /// Requirement 6: the active driver thread's scheduling, after asking for
-    /// real-time priority (ipc::kPolicy...), its priority, and RLIMIT_RTPRIO's
-    /// soft limit.
+    /// Requirement 6: the device thread's scheduling, after asking for
+    /// real-time priority (ipc::kPolicy...; unknown while there's no device),
+    /// its priority, and RLIMIT_RTPRIO's soft limit.
     std::uint64_t policy = ipc::kPolicyUnknown;
     std::uint64_t priority = 0;
     std::uint64_t rtprio_limit = 0;

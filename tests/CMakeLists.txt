@@ -81,6 +81,9 @@ ks_add_test(ks_engine_tests
     LIBRARIES ks::engine)
 # ks::engine's private headers, such as pipewire_latency.h.
 target_include_directories(ks_engine_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/engine)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(ks_engine_tests PRIVATE engine/pipewire_library_test.cpp)
+endif()
 
 ks_add_test(ks_harness_tests
     SOURCES

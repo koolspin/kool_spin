@@ -165,7 +165,7 @@ Goal: see the decks.
 - A settings page, with the BPM range that tempos are shown in: at least an octave wide, 65 to 140 by default (ADR 0004 §8). Changing it takes effect at once, without analyzing again.
 - Correct a track's tempo: halve, double, or enter it. The correction is the track's own, and stands whatever the range: one range can't suit every track, and some tempos are found wrong in ways that halving and doubling don't fix.
 - Moving a track's grid by half a beat, as shown: a tempo halved to fit the range can leave the grid's lines on the off-beats, and the analyzer can't tell (`specs/bpm-tuning/spec.md`, "Out of scope").
-- Linux audio setup, found in Phase 2's full-load check, where it had to be done by hand on the Linux laptop. It comes before anything else in this phase ships. ADR 0005 §1 and §2 decide it: our own PipeWire backend, by default.
+- Linux audio setup, found in Phase 2's full-load check, where it had to be done by hand on the Linux laptop. It comes before anything else in this phase ships. ADR 0005 §1 and §2 decide it: our own PipeWire backend, by default. **Built in step 1** (`specs/pipewire-backend/spec.md`, `specs/pipewire-default/spec.md`).
   - It plays through the chosen device only. miniaudio's JACK backend connects every playback port in the graph, so main and cue would also play through a laptop's own speakers.
   - It asks for its own period and rate, without `pw-jack`, `pw-metadata`, or a change to PipeWire's settings.
   - It gets real-time priority on a stock Ubuntu, through PipeWire's own real-time module. If it can't, the health check gives the user the exact fix.

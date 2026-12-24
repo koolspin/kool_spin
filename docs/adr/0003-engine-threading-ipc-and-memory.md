@@ -117,7 +117,7 @@ Phase 4 adds MIDI and controller-script threads. They send to the audio thread t
   5. Meanwhile, the control thread maps the segment, locks it, and builds a track object. It hands the object to the audio thread through an internal ring (section 10).
   6. Playback can start before decoding finishes (section 9).
   7. When decoding ends, the supervisor tells the client that asked (`DecodeEnded`), after it has answered the load. A client unloads a deck by asking the supervisor (`UnloadDeck`), which asks the engine's control thread.
-- **Health checks** (ADR 0002 §7; `specs/health-checks/spec.md`). The control thread runs a health pass 100 ms after `Ready`, then once a second. It checks the active driver thread's real-time priority, memory locking (section 9), the power profile and power source, and the highest render load of the last 10 s, which the audio thread keeps with a lock-free maximum and the control thread takes with an exchange.
+- **Health checks** (ADR 0002 §7; `specs/health-checks/spec.md`). The control thread runs a health pass 100 ms after `Ready`, then once a second. It checks the device thread's real-time priority (section 15), memory locking (section 9), the power profile and power source, and the highest render load of the last 10 s, which the audio thread keeps with a lock-free maximum and the control thread takes with an exchange.
   - It writes what it found to a seqlocked health block in the engine-state segment, after the resume slots, which it alone writes, and which a restarted engine starts again from 0 passes. `ks-play health` prints it.
   - It logs a warning when a check starts failing, and a line at info when it's fine again. A failing check never stops the engine.
 
@@ -254,7 +254,8 @@ Phase 4 adds MIDI and controller-script threads. They send to the audio thread t
 - **Real-time priority:** our code doesn't use rtkit or D-Bus. (Amended by ADR 0005 §2: on Linux, PipeWire's own real-time module may ask rtkit for the audio thread's priority. It was no rtkit at all, which would bring D-Bus into the engine.)
   - The freewheel thread asks for `SCHED_FIFO` at 70 on Linux, which needs `RLIMIT_RTPRIO`, and for a time-constraint policy on macOS.
   - Device threads start with whatever priority their backend gives them. At a device's first callback, its thread records its handle (`core::current_thread()`); the control thread then reads the thread's scheduling, and if it isn't real-time, asks for it as the freewheel thread does. A thread that's already real-time, such as JACK's or Core Audio's, isn't touched. The handle is dropped before the device closes.
-  - The health check reports when the active driver's thread doesn't have real-time priority after asking.
+  - The control thread asks once for each device, and reads the priority again at every health pass, from the kernel, because PipeWire's module can raise the thread a few milliseconds later, and rtkit can take the priority back.
+  - The health check reports when the device's thread doesn't have real-time priority after asking. While the engine freewheels, the check is unknown: nothing can be heard then, and rtkit raises only PipeWire's thread.
 
 ### 16. Phase 1 is split in two
 

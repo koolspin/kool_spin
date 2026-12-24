@@ -65,10 +65,10 @@ public:
     [[nodiscard]] std::uint32_t device_sample_rate() const noexcept;
     [[nodiscard]] std::uint32_t device_channels() const noexcept;
 
-    /// The scheduling of the active driver's thread, after asking for
-    /// real-time priority (requirement 6): the device's while Playing, the
-    /// freewheel driver's while Freewheeling or Attaching. None while
-    /// Stopped, or before the thread is known.
+    /// The scheduling that the device's thread has now, once it has been
+    /// asked to be real-time: it may get, or lose, that priority later.
+    /// None unless Playing, since nothing can be heard then
+    /// (specs/pipewire-default/spec.md requirements 9 and 10).
     [[nodiscard]] std::optional<ThreadScheduling> driver_scheduling() const noexcept;
 
     /// How many devices have opened and started so far.
@@ -103,9 +103,9 @@ private:
     /// active or to be adopted; its thread isn't known yet.
     void set_device(std::unique_ptr<AudioBackend> device) noexcept;
 
-    /// Raises the device's thread, and reads the freewheel driver's, once
-    /// they're known.
-    void check_threads() noexcept;
+    /// Asks for real-time priority for the device's thread, unless it has it,
+    /// once the thread is known: once for each device.
+    void raise_device_thread() noexcept;
 
     /// Stops and destroys `backend`, if there is one.
     template <typename Backend>
@@ -122,11 +122,8 @@ private:
     std::unique_ptr<PacedBackend> freewheel_;
     DriverId device_driver_ = kDefaultDriver;
 
-    /// The device's thread's scheduling, once it has been raised; and the
-    /// freewheel driver's, once it has asked. Cleared when they go, so they
-    /// never name a thread that has ended.
-    std::optional<ThreadScheduling> device_scheduling_;
-    std::optional<ThreadScheduling> freewheel_scheduling_;
+    /// Whether raise_device_thread() has asked for the device's thread.
+    bool device_raised_ = false;
     std::uint64_t devices_started_ = 0;
 
     /// The next DriverId to give out. 0 is kDefaultDriver, never given out.

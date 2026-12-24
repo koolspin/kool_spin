@@ -9,20 +9,48 @@
 #include <mach/thread_policy.h>
 #elifdef __linux__
 #include <sched.h>
+#include <sys/types.h>
+
+#include <ctime>
 #endif
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace ks::engine {
 
+#ifdef __linux__
+namespace {
+
+/// The kernel's ID for `thread`, or nothing if it has ended. glibc 2.39 has no
+/// function for it, but a thread's CPU clock carries it: the clock's ID is
+/// the inverse of the thread's, above three bits that say what kind of clock
+/// it is.
+std::optional<pid_t> kernel_id(pthread_t thread) noexcept {
+    clockid_t clock{};
+    if (::pthread_getcpuclockid(thread, &clock) != 0) {
+        return std::nullopt;
+    }
+    return ~(clock >> 3);
+}
+
+} // namespace
+#endif
+
 ThreadScheduling read_scheduling([[maybe_unused]] pthread_t thread) noexcept {
 #ifdef __linux__
-    int policy = 0;
+    // Not pthread_getschedparam(): glibc remembers what it last read or set,
+    // and misses a priority that rtkit sets later.
+    const std::optional<pid_t> id = kernel_id(thread);
+    if (!id) {
+        return {};
+    }
+    int policy = ::sched_getscheduler(*id);
     sched_param param{};
-    if (::pthread_getschedparam(thread, &policy, &param) != 0) {
+    if (policy < 0 || ::sched_getparam(*id, &param) != 0) {
         return {};
     }
 #ifdef SCHED_RESET_ON_FORK

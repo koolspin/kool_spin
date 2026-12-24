@@ -55,7 +55,7 @@ Constraints:
 
 - **Our own backend** on libpipewire's `pw_stream`, behind `AudioBackend` and `DeviceSource`, beside the miniaudio one. The output controller, device loss, and the render core don't change.
 - **Loaded at run time** (`dlopen` of `libpipewire-0.3.so.0`, 1.0 or later), as miniaudio loads its backends, so the engine still starts on a system without PipeWire. Building on Linux needs the headers, from Ubuntu's `libpipewire-0.3-dev`.
-- **The default.** On Linux, `--backend system` tries PipeWire first, and then miniaudio's order, with a warning in the log that says which one it used. `--backend pipewire` names it. macOS stays with miniaudio and Core Audio.
+- **The default.** On Linux, `--backend system` tries PipeWire first, and then miniaudio's order, with a warning in the log that says which one it used. It moves on if PipeWire can't be used or has no sinks, but not if its daemon doesn't answer: what would play then depends on the same daemon, or takes the sound card from it. `--backend pipewire` names it. macOS stays with miniaudio and Core Audio.
 - **The device** is a sink, identified by its `node.name`, which is the same after it's unplugged and plugged back in to the same port. The stream asks for that sink only and never moves to another, so an unplugged device is a loss (ADR 0003 §15), not music from the laptop's speakers.
 - **Channels:** the stream takes the sink's own channel positions, in the sink's order, so engine output n is device output n, as `specs/miniaudio-devices/spec.md` requires.
 - **The rate:** `--rate` if it's given. Otherwise 44.1 kHz if the device supports it, since most music is at that rate, and then 48 kHz, and then the device's own default. The stream forces the rate on PipeWire's graph while it's open. Other applications that play at the same time are resampled, not us.
@@ -65,10 +65,10 @@ Constraints:
 
 ### 2. Real-time priority on Linux
 
-- **PipeWire's real-time module** (`libpipewire-module-rt`, which `client-rt.conf` loads) raises the audio thread. Where the user has permission, through the `pipewire` group, it raises the thread directly, to a higher priority. Otherwise it asks rtkit.
+- **PipeWire's real-time module** (`libpipewire-module-rt`, which `client-rt.conf` loads, and `client.conf` from PipeWire 1.4 on) raises the audio thread. Where the user has permission, through the `pipewire` group, it raises the thread directly, to a higher priority. Otherwise it asks rtkit.
 - **This amends ADR 0003 §15,** which ruled out rtkit because it brings D-Bus into the engine. PipeWire's library makes the call, once, as the stream starts, and not on the audio thread; our code never uses D-Bus. The risk is libdbus's code in the engine's process. The gain is an engine that has real-time priority on a stock Ubuntu.
-- **rtkit's limit:** it only raises a thread in a process that limits how long a real-time thread may run without blocking (`RLIMIT_RTTIME`). An audio thread stuck in a loop would be ended by the kernel before the heartbeat timeout, and the supervisor restarts the engine either way. Step 1 checks this.
-- **The health check reads the kernel's answer.** `read_scheduling()` uses `pthread_getschedparam()`, which in glibc remembers its first answer, so it can miss a priority that rtkit sets later. On Linux it will use the thread's ID with `sched_getscheduler()` instead.
+- **rtkit's limit:** it only raises a thread in a process that limits how long a real-time thread may run without blocking (`RLIMIT_RTTIME`). An audio thread stuck in a loop would be ended by the kernel before the heartbeat timeout, and the supervisor restarts the engine either way. Step 1b checked this: the module sets the limit to 200 ms for the whole process, and a real-time thread that ran that long without blocking was killed with `SIGKILL`, and its process with it. So an engine that can't keep up at all, such as a `debug` build at 128 frames, may be restarted, where it only glitched before. Where the user has permission, the module sets no limit.
+- **The health check reads the kernel's answer.** `read_scheduling()` uses `pthread_getschedparam()`, which in glibc remembers its first answer, so it can miss a priority that rtkit sets later. On Linux it uses the thread's ID with `sched_getscheduler()` instead. It has to: rtkit's answer comes a few milliseconds after the stream's thread starts, and glibc still gave the old one 100 ms later.
 - **If it still fails,** the health check says how to fix it: join the `pipewire` group, and log in again.
 
 ### 3. The UI process
@@ -181,7 +181,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
 
 - **The engine has a second audio path** on Linux, about which we have to know more than miniaudio asked of us. In return, users set nothing up, and the playhead has a measured latency.
 - **CI can't play through PipeWire** without a daemon. Step 1a's spec decides how much a private daemon with a null sink can test. The rest is checked on hardware.
-- **libdbus is loaded in the engine** on Linux.
+- **libdbus is loaded in the engine** on Linux. It stays loaded once PipeWire has loaded it: unloading it with each connection leaked about 700 bytes.
 - **The supervisor grows again:** a third kind of child, and two or three new messages. It stays single-threaded and links only the standard library.
 - **`ks-library` can't scan or analyze while the UI is open.**
 - **CI gets slower:** it installs Qt in the jobs that build the UI, and builds it.

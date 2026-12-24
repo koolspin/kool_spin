@@ -246,8 +246,11 @@ private:
 };
 
 /// The source for the device that `options` choose.
-std::expected<std::unique_ptr<engine::DeviceSource>, engine::BackendError>
+std::expected<std::shared_ptr<engine::DeviceSource>, engine::BackendError>
 make_source(const DeviceOptions& options) {
+    if (options.source) {
+        return options.source;
+    }
     if (options.pipewire) {
         return engine::PipeWireDeviceSource::create(engine::PipeWireSourceConfig{
             .node_name = options.pipewire_node,

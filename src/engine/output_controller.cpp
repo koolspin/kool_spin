@@ -59,7 +59,7 @@ void OutputController::start() {
 
 void OutputController::poll() {
     poll_state();
-    check_threads();
+    raise_device_thread();
 }
 
 void OutputController::poll_state() {
@@ -145,16 +145,10 @@ std::uint32_t OutputController::device_channels() const noexcept {
 }
 
 std::optional<ThreadScheduling> OutputController::driver_scheduling() const noexcept {
-    switch (state_) {
-    case OutputState::Playing:
-        return device_scheduling_;
-    case OutputState::Freewheeling:
-    case OutputState::Attaching:
-        return freewheel_scheduling_;
-    case OutputState::Stopped:
-        break;
+    if (state_ != OutputState::Playing || !device_raised_) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return device_->render_thread().transform(read_scheduling);
 }
 
 std::uint64_t OutputController::devices_started() const noexcept {
@@ -163,30 +157,22 @@ std::uint64_t OutputController::devices_started() const noexcept {
 
 void OutputController::set_device(std::unique_ptr<AudioBackend> device) noexcept {
     device_ = std::move(device);
-    device_scheduling_.reset();
+    device_raised_ = false;
     ++devices_started_;
 }
 
-void OutputController::check_threads() noexcept {
-    if (!device_) {
-        device_scheduling_.reset();
-    } else if (!device_scheduling_) {
-        if (const std::optional<pthread_t> thread = device_->render_thread()) {
-            const StreamInfo& info = device_->info();
-            const std::size_t period =
-                info.period_frames != 0 ? info.period_frames : config_.freewheel_period_frames;
-            const std::uint32_t rate =
-                info.sample_rate != 0 ? info.sample_rate : config_.default_sample_rate;
-            device_scheduling_ = raise_to_realtime(*thread, frames_to_duration(period, rate));
-        }
+void OutputController::raise_device_thread() noexcept {
+    if (!device_ || device_raised_) {
+        return;
     }
-    if (!freewheel_) {
-        freewheel_scheduling_.reset();
-    } else if (!freewheel_scheduling_) {
-        // It asks for its own priority before it names its thread.
-        if (const std::optional<pthread_t> thread = freewheel_->render_thread()) {
-            freewheel_scheduling_ = read_scheduling(*thread);
-        }
+    if (const std::optional<pthread_t> thread = device_->render_thread()) {
+        const StreamInfo& info = device_->info();
+        const std::size_t period =
+            info.period_frames != 0 ? info.period_frames : config_.freewheel_period_frames;
+        const std::uint32_t rate =
+            info.sample_rate != 0 ? info.sample_rate : config_.default_sample_rate;
+        static_cast<void>(raise_to_realtime(*thread, frames_to_duration(period, rate)));
+        device_raised_ = true;
     }
 }
 
@@ -237,7 +223,6 @@ void OutputController::start_freewheel(Clock::time_point start_time) {
     core_->activate(driver);
     if ((*opened)->start()) {
         freewheel_ = std::move(*opened);
-        freewheel_scheduling_.reset();
     }
 }
 

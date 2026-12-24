@@ -8,6 +8,7 @@
 #include <ks/engine/paced_backend.h>
 #include <ks/engine/pipewire_backend.h>
 #include <ks/engine/render_core.h>
+#include <ks/engine/system_backend.h>
 #include <ks/engine/thread_priority.h>
 #include <ks/engine_app/health.h>
 #include <ks/engine_app/options.h>
@@ -144,11 +145,16 @@ std::expected<engine::PipeWireSourceConfig, StartFailure> pipewire_config(const 
     return config;
 }
 
-/// The output's configuration from the options, with --device turned into the
-/// device's key.
+/// The backend that --backend names; `system` if it isn't given.
+engine::MiniaudioBackends backend_of(const Options& options) noexcept {
+    return options.backend.value_or(engine::MiniaudioBackends::System);
+}
+
+/// The output's configuration for a backend of miniaudio's that --backend
+/// names, with --device turned into the device's key.
 std::expected<engine::MiniaudioSourceConfig, StartFailure> source_config(const Options& options) {
     engine::MiniaudioSourceConfig config{
-        .backends = options.backend.value_or(engine::MiniaudioBackends::System),
+        .backends = backend_of(options),
         .device = std::nullopt,
         .channels = options.channels.value_or(0),
         .sample_rate = options.rate.value_or(0),
@@ -249,6 +255,9 @@ private:
     std::expected<void, StartFailure> hold_optional_fds();
     /// The device source for the options: a paced one, or miniaudio's.
     std::expected<engine::DeviceSource*, StartFailure> make_source();
+    /// make_source() for `system`, the default: warns if it falls back from
+    /// PipeWire (specs/pipewire-default/spec.md).
+    std::expected<engine::DeviceSource*, StartFailure> make_system_source();
     /// Sends TrackReleased for each track given and not held by a deck
     /// (requirement 7).
     void release_unheld_tracks();
@@ -642,6 +651,9 @@ std::expected<engine::DeviceSource*, StartFailure> EngineProcess::make_source() 
         source_ = std::move(*source);
         return source_.get();
     }
+    if (backend_of(*options_) == engine::MiniaudioBackends::System) {
+        return make_system_source();
+    }
     std::expected<engine::MiniaudioSourceConfig, StartFailure> config = source_config(*options_);
     if (!config) {
         return std::unexpected{std::move(config.error())};
@@ -651,6 +663,26 @@ std::expected<engine::DeviceSource*, StartFailure> EngineProcess::make_source() 
         return failure("no audio backend: " + source.error().message);
     }
     source_ = std::move(*source);
+    return source_.get();
+}
+
+std::expected<engine::DeviceSource*, StartFailure> EngineProcess::make_system_source() {
+    auto system = engine::create_system_source({
+        .device = options_->device,
+        .channels = options_->channels.value_or(0),
+        .sample_rate = options_->rate.value_or(0),
+        .period_frames = options_->period.value_or(0),
+    });
+    if (!system) {
+        if (system.error().kind == engine::BackendError::Kind::UnknownDevice) {
+            return failure("ks-engine: " + system.error().message, kExitUsageError);
+        }
+        return failure("no audio backend: " + system.error().message);
+    }
+    if (const std::string warning = engine::fallback_warning(system->choice); !warning.empty()) {
+        report(ipc::LogLevel::Warning, warning);
+    }
+    source_ = std::move(system->source);
     return source_.get();
 }
 
