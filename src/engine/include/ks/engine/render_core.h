@@ -104,7 +104,8 @@ public:
     ~RenderCore() = default;
 
     /// Renders `block` if it's valid, `driver` is the active driver, and no
-    /// other driver is rendering: takes the render token, checks the driver,
+    /// other driver is rendering: checks the driver, takes the render token,
+    /// checks the driver again, since activate() may have come in between,
     /// fills the block's channels with silence, runs the graph (with
     /// Block::resumed set) and the safety stage, counts the frames, times the
     /// block, calls the graph's rendered(), and releases the token. Denormals
