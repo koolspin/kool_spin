@@ -40,19 +40,19 @@
       "name": "tsan",
       "displayName": "ThreadSanitizer",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "tsan" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "tsan", "KS_BUILD_UI": "OFF" }
     },
     {
       "name": "rtsan",
       "displayName": "RealtimeSanitizer (Linux only)",
       "inherits": ["base", "linux-only"],
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "rtsan" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "rtsan", "KS_BUILD_UI": "OFF" }
     },
     {
       "name": "fuzz",
       "displayName": "libFuzzer + ASan/UBSan (Linux only)",
       "inherits": ["base", "linux-only"],
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "fuzz" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "KS_SANITIZER": "fuzz", "KS_BUILD_UI": "OFF" }
     }
   ],
   "buildPresets": [
