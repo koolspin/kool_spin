@@ -18,7 +18,11 @@ CMakePresets.json
 cmake/*
 .clang-format
 .clang-tidy
+.qmlformat.ini
+.qmllint.ini
 tools/lint.sh
+tools/qt.sh
+tools/qt-requirements.txt
 vcpkg.json
 
 # Decisions, rules, and approved specs

@@ -2,13 +2,19 @@ name: Set up the build environment
 description: >
   Installs the compiler toolchain and Ninja, NASM on Linux (FFmpeg's build
   needs it on x86-64) and PipeWire (its headers, and a daemon for the tests),
-  real-time priority for the tests that ask for it (Linux), and vcpkg at the commit pinned by vcpkg.json's builtin-baseline, with a
-  cache for vcpkg's built packages.
+  real-time priority for the tests that ask for it (Linux), Qt if the job
+  builds the UI, and vcpkg at the commit pinned by vcpkg.json's
+  builtin-baseline, with a cache for vcpkg's built packages.
 
 inputs:
   llvm-version:
     description: LLVM major version to install on Linux. Must match cmake/KsToolchain.cmake.
     required: true
+  qt:
+    description: >
+      Whether to install Qt, for a job that builds the UI (KS_BUILD_UI): 'true'
+      or 'false'.
+    default: "false"
 
 runs:
   using: composite
@@ -57,6 +63,29 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: command -v ninja >/dev/null || brew install ninja
+
+    - name: Install OpenGL's headers, which Qt needs (Linux)
+      if: inputs.qt == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends libgl-dev
+
+    - name: Cache Qt
+      if: inputs.qt == 'true'
+      id: qt
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/qt
+        key: qt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/qt-version', 'tools/qt.sh', 'tools/qt-requirements.txt') }}
+
+    - name: Install Qt
+      if: inputs.qt == 'true' && steps.qt.outputs.cache-hit != 'true'
+      shell: bash
+      run: tools/qt.sh "$RUNNER_TEMP/qt"
+
+    - name: Tell the build where Qt is
+      if: inputs.qt == 'true'
+      shell: bash
+      run: echo "KS_QT_ROOT=$RUNNER_TEMP/qt" >> "$GITHUB_ENV"
 
     - name: Fetch vcpkg at the vcpkg.json baseline
       shell: bash
