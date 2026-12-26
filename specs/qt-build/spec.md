@@ -77,7 +77,7 @@ The tests are in `tests/acceptance/qt-build/`. Those that need Qt are built only
 - [x] `[auto]` **Qt stays in the UI:** none of `kool_spin`, `ks-engine`, `ks-worker`, `ks-play`, and `ks-library` lists a Qt library among the libraries it loads, and `ks-ui` does. (test: `programs.only_ks_ui_uses_qt`)
 - [x] `[auto]` **Without Qt:** configuring against an empty `KS_QT_ROOT` fails with the message of requirement 8, and succeeds with `KS_BUILD_UI` off. (tests: `configure.without_qt`, `configure.without_the_ui`)
 - [x] `[auto]` **QML lint works:** with our settings, `qmllint` fails on a file that uses an unknown name, and passes on the same file without it. (test: `guardrail.qml_lint_fails_on_a_warning`)
-- [ ] `[auto]` **Every CI configuration** passes, with the UI built in `debug`, `release`, and `asan` on Linux and macOS.
+- [x] `[auto]` **Every CI configuration** passes, with the UI built in `debug`, `release`, and `asan` on Linux and macOS.
 - [x] `[manual]` **Linux:** after `tools/qt.sh` on a machine without Qt, the `debug` workflow passes, and `ks-ui` opens its window on Wayland and in an X11 session (or with `-platform xcb`).
 - [x] `[manual]` **macOS:** the same on the MacBook, with the `debug` and `asan` workflows. `ks-ui` reports `cocoa` and `Metal`.
 

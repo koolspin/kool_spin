@@ -75,11 +75,11 @@ Constraints:
 
 - **Started by the supervisor.** `kool_spin --ui` starts `ks-ui` once the engine is ready. Without `--ui`, `kool_spin` runs as it does today, for scripts, tests, and headless use. The desktop entry on Linux and the app bundle on macOS pass `--ui`.
 - **A client like any other.** `ks-ui` connects to the supervisor's socket through `ks::client`, not through an inherited one (amends ADR 0003 §6), so a developer can also start it by hand, under a debugger. It opens two sessions: one with a command ring, for the decks, and one for library jobs, so that a long scan never delays a load.
-- **If it crashes,** the supervisor starts it again. After three crashes in 30 seconds it stops trying: the music plays on, and `ks-play` still works.
-- **If it hangs,** the supervisor kills it and starts it again. It pings the UI, whose main thread answers, and allows 10 seconds.
+- **If it crashes,** the supervisor starts it again. After three crashes in 30 seconds it stops trying: the music plays on, and `ks-play` still works. If no window has ever opened and no deck is playing, `kool_spin` exits instead, so that a launch from the desktop doesn't leave a program that nobody can see.
+- **If it hangs,** the supervisor kills it and starts it again. It pings the UI, whose main thread answers, and allows 10 seconds, not counting time in which the supervisor didn't run either, such as while the machine sleeps. A UI that was started by hand is never pinged, killed, or restarted.
 - **Running `kool_spin --ui` again** while a session is running asks the running supervisor for its UI: it starts one if there's none, and otherwise brings the window to the front. That's also the way back after the supervisor has given up.
 - **Closing the window ends the session,** after asking for confirmation if a deck is playing. The UI sends `Stop`, and the engine fades out.
-- **If the supervisor crashes,** the UI stays, and keeps control through its ring (ADR 0003 §12). It says that tracks can't be loaded, and that `kool_spin` has to be started again, which stops the music.
+- **If the supervisor crashes,** the UI stays, and keeps control through its ring (ADR 0003 §12). It says that tracks can't be loaded, and that `kool_spin` has to be started again, which stops the music. It keeps trying to connect. A new supervisor accepts one UI: its own, if it was started with `--ui`, and the old one then exits; otherwise the old one, which carries on. Closing the window without a supervisor pauses the decks, and leaves the engine for the next launch to stop.
 
 ### 4. What the UI knows
 
@@ -176,7 +176,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
 6. **The library in the UI:** the browser and search, loading, folders, and scans and analysis with progress. Loop.
 7. **Settings and corrections:** the schema, the BPM range, a track's tempo, and the half-beat shift. Loop. It needs step 6.
 8. **Watching folders.** Interactive, since a loop can't build the macOS half. It needs step 6.
-9. **Health and the machine:** the health view, App Nap, Low Power Mode, and display sleep. Interactive, for the same reason.
+9. **Health and the machine:** the health view, App Nap, Low Power Mode, display sleep, and the desktop entry and app bundle, which App Nap needs. Interactive, for the same reason.
 10. **Closeout:** the maintainer plays a set on the Inpulse 500 with the UI on Linux and macOS, during which the UI is killed.
 
 ## Consequences
