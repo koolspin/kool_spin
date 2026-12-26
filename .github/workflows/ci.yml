@@ -50,6 +50,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           llvm-version: ${{ env.LLVM_VERSION }}
+          # Those that build the UI (KS_BUILD_UI in CMakePresets.json).
+          qt: ${{ contains(fromJSON('["debug", "release", "asan"]'), matrix.preset) }}
       - name: Configure, build, and test
         run: cmake --workflow --preset ${{ matrix.preset }}
 
@@ -68,6 +70,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           llvm-version: ${{ env.LLVM_VERSION }}
+          # Those that build the UI (KS_BUILD_UI in CMakePresets.json).
+          qt: ${{ contains(fromJSON('["debug", "release", "asan"]'), matrix.preset) }}
       - name: Configure, build, and test
         run: cmake --workflow --preset ${{ matrix.preset }}
 
@@ -81,9 +85,10 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           llvm-version: ${{ env.LLVM_VERSION }}
+          qt: true
       - name: Configure (for compile_commands.json)
         run: cmake --preset debug
-      - name: clang-format and clang-tidy
+      - name: Check formatting, C++, and QML
         run: tools/lint.sh build/debug
 
   stress:
@@ -113,6 +118,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           llvm-version: ${{ env.LLVM_VERSION }}
+          # Those that build the UI (KS_BUILD_UI in CMakePresets.json).
+          qt: ${{ contains(fromJSON('["debug", "release", "asan"]'), matrix.preset) }}
       - name: Configure and build
         run: |
           cmake --preset ${{ matrix.preset }}
@@ -140,7 +147,7 @@ jobs:
           llvm-version: ${{ env.LLVM_VERSION }}
       - name: Configure and build
         run: |
-          cmake --preset release
+          cmake --preset release -DKS_BUILD_UI=OFF
           cmake --build --preset release --target ks_bpm_eval
       - name: Restore the GiantSteps audio
         id: audio

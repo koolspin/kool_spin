@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Starts ks-ui offscreen, waits for the line it writes at its first frame, and
+# checks that it's the only one, and that ks-ui then keeps running until it's
+# stopped (specs/qt-build/spec.md requirements 11 and 13).
+#
+# Usage: opens_window.sh <ks-ui> <Qt version>
+set -uo pipefail
+
+ks_ui="$1"
+qt_version="$2"
+scratch="$(mktemp -d)"
+pid=""
+finish() {
+    if [[ -n "$pid" ]]; then
+        kill -KILL "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+    fi
+    rm -rf "$scratch"
+}
+trap finish EXIT
+
+fail() {
+    echo "FAIL: $1"
+    echo "--- ks-ui's output:"
+    cat "$scratch/output"
+    exit 1
+}
+
+# Into a file, so that a leftover ks-ui can't hold ctest's pipe open.
+QT_QPA_PLATFORM=offscreen "$ks_ui" >"$scratch/output" 2>&1 </dev/null &
+pid=$!
+
+# Up to 60 s, which only a hang reaches.
+for ((i = 0; i < 600; i++)); do
+    grep -q 'window open' "$scratch/output" && break
+    kill -0 "$pid" 2>/dev/null || fail "ks-ui ended before its window opened"
+    sleep 0.1
+done
+
+version="${qt_version//./\\.}"
+grep -Eqx "ks-ui: window open \(Qt $version, offscreen, [A-Za-z0-9 ]+\)" "$scratch/output" ||
+    fail "no line says that the window is open, with the version, platform, and graphics API"
+
+# Nothing closes the window, so it stays.
+sleep 1
+kill -0 "$pid" 2>/dev/null || fail "ks-ui ended by itself"
+[[ "$(wc -l <"$scratch/output")" -eq 1 ]] || fail "it wrote more than one line"
+
+kill -TERM "$pid"
+for ((i = 0; i < 600; i++)); do
+    kill -0 "$pid" 2>/dev/null || exit 0
+    sleep 0.1
+done
+fail "ks-ui didn't end on SIGTERM"

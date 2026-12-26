@@ -89,12 +89,19 @@ RenderResult RenderCore::try_render(const Block& block, DriverId driver) noexcep
     if (!is_valid(block)) {
         return RenderResult::Rejected;
     }
+    // Before touching the token: a driver that has just been replaced still
+    // calls back until it's stopped, and if it held the token, even briefly,
+    // the active driver would skip a block.
+    if (driver != active_.load(std::memory_order_acquire)) {
+        silence(block);
+        return RenderResult::Skipped;
+    }
     // Acquire: see everything the previous holder did, on whatever thread.
     if (token_.exchange(true, std::memory_order_acquire)) {
         silence(block);
         return RenderResult::Skipped;
     }
-    // Checked while holding the token, so blocks from two drivers never
+    // Checked again while holding the token, so blocks from two drivers never
     // overlap, even while the control thread switches between them.
     if (driver != active_.load(std::memory_order_acquire)) {
         token_.store(false, std::memory_order_release);

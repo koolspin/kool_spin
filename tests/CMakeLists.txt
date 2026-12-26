@@ -275,3 +275,11 @@ if(NOT KS_SANITIZER)
     set_tests_properties(guardrail.hardware_tests_run_when_asked PROPERTIES
         PASS_REGULAR_EXPRESSION "past the hardware gate")
 endif()
+
+# Guardrail: prove that QML lint fails on a warning (specs/qt-build/spec.md
+# requirement 16).
+if(KS_BUILD_UI)
+    find_package(Qt6 COMPONENTS QmlTools QUIET)
+    add_test(NAME guardrail.qml_lint_fails_on_a_warning
+        COMMAND bash "${PROJECT_SOURCE_DIR}/tests/guardrails/qml_lint_test.sh" $<TARGET_FILE:Qt6::qmllint>)
+endif()

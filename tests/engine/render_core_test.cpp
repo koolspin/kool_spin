@@ -9,16 +9,19 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <thread>
 #include <vector>
 
 namespace {
 
 using ks::engine::Block;
+using ks::engine::DriverId;
 using ks::engine::frames_to_duration;
 using ks::engine::Graph;
 using ks::engine::kMaxBlockFrames;
@@ -26,6 +29,7 @@ using ks::engine::OfflineConfig;
 using ks::engine::render_interleaved;
 using ks::engine::render_offline;
 using ks::engine::RenderCore;
+using ks::engine::RenderResult;
 
 /// Writes 1 to every sample, and records the size of each block, up to 16.
 class CountingGraph final : public Graph {
@@ -257,4 +261,48 @@ TEST_CASE("Interleaving no channels succeeds and writes nothing", "[engine]") {
     std::vector<float> interleaved(4, 5.0F);
     REQUIRE(ks::engine::interleave({}, 10, interleaved));
     REQUIRE(interleaved == std::vector<float>(4, 5.0F));
+}
+
+TEST_CASE("Render core: an inactive driver never makes the active one skip", "[engine]") {
+    // After a handover, the old driver's thread calls back until the control
+    // thread has stopped it.
+    constexpr DriverId kOld{1};
+    constexpr DriverId kNew{2};
+    constexpr std::size_t kFrames = 16;
+    constexpr int kBlocks = 100'000;
+    CountingGraph graph;
+    RenderCore core{graph};
+    core.activate(kNew);
+
+    std::atomic<bool> stop{false};
+    std::atomic<std::uint64_t> old_blocks{0};
+    std::atomic<std::uint64_t> old_rendered{0};
+    std::thread old_driver{[&] {
+        std::array<float, kFrames> samples{};
+        const std::array<std::span<float>, 1> channels{samples};
+        const Block block{
+            .channels = channels, .frames = kFrames, .sample_rate = 48'000, .host_time = {}};
+        while (!stop.load()) {
+            old_rendered += core.try_render(block, kOld) == RenderResult::Rendered ? 1U : 0U;
+            ++old_blocks;
+        }
+    }};
+    while (old_blocks.load() == 0) {
+        std::this_thread::yield();
+    }
+
+    std::array<float, kFrames> samples{};
+    const std::array<std::span<float>, 1> channels{samples};
+    const Block block{
+        .channels = channels, .frames = kFrames, .sample_rate = 48'000, .host_time = {}};
+    int skipped = 0;
+    for (int i = 0; i < kBlocks; ++i) {
+        skipped += core.try_render(block, kNew) == RenderResult::Rendered ? 0 : 1;
+    }
+    stop = true;
+    old_driver.join();
+
+    CHECK(skipped == 0);
+    CHECK(old_rendered.load() == 0);
+    CHECK(graph.count() == std::size_t{kBlocks});
 }
