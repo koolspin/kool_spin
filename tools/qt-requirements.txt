@@ -1,5 +1,5 @@
 # aqtinstall and everything it needs, pinned with their hashes, for
-# tools/qt.sh. One file for Linux and macOS, and Python 3.9 or later. To
+# tools/qt.sh. One file for Linux and macOS, and Python 3.9 to 3.14. To
 # change it (needs uv):
 #
 #   echo 'aqtinstall==<version>' |

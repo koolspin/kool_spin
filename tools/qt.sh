@@ -15,9 +15,10 @@
 # Linux, it prints the command that installs the Ubuntu packages Qt needs, if
 # any is missing.
 #
-# Needs Python 3.9 or later. The installer is aqtinstall, pinned with
-# everything it needs in tools/qt-requirements.txt. It checks what it downloads
-# against the checksums that Qt publishes.
+# Needs a Python from 3.9 to 3.14, such as the one in Xcode's command-line
+# tools; if python3 is another version, it looks for one of those. The installer
+# is aqtinstall, pinned with everything it needs in tools/qt-requirements.txt.
+# It checks what it downloads against the checksums that Qt publishes.
 #
 # Written for the bash 3.2 that macOS ships.
 set -euo pipefail
@@ -93,12 +94,19 @@ if [[ -e "$installed" ]]; then
     exit 0
 fi
 
-python="$(command -v python3)" || {
-    echo "error: python3 not found" >&2
-    exit 1
-}
-if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
-    echo "error: $python is $("$python" --version), and aqtinstall needs Python 3.9 or later" >&2
+# aqtinstall needs 3.9. In 3.15, some of what it needs has no wheels yet, and
+# only wheels are installed (below). When the pins in tools/qt-requirements.txt
+# change, check whether that's still so.
+python=""
+for candidate in python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9 /usr/bin/python3; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+        "$candidate" -c 'import sys; sys.exit(not (3, 9) <= sys.version_info[:2] <= (3, 14))' 2>/dev/null; then
+        python="$(command -v "$candidate")"
+        break
+    fi
+done
+if [[ -z "$python" ]]; then
+    echo "error: tools/qt.sh needs a Python from 3.9 to 3.14, and found only $(python3 --version 2>&1)" >&2
     exit 1
 fi
 
@@ -109,7 +117,7 @@ trap 'rm -rf "$scratch"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-echo "== aqtinstall"
+echo "== aqtinstall ($("$python" --version), $python)"
 if ! "$python" -m venv "$scratch/venv"; then
     echo "error: $python can't make a virtual environment (on Ubuntu: sudo apt install python3-venv)" >&2
     exit 1
