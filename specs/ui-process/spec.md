@@ -17,7 +17,7 @@
   - **`ks::client::Session`** is used from one thread at a time, and each request blocks until its answer: up to 30 s for a load. It ignores a message from the supervisor that answers nothing. After the connection is lost, its ring and the engine's state still work.
   - **`Session::snapshot()`** tries for up to 10 ms if a block doesn't read cleanly, which is most of a frame.
 - **What we found while writing this:**
-  - **Wayland** only lets a program raise its own window with a token from the program the user has just used. A launcher gives the token to what it starts, in `XDG_ACTIVATION_TOKEN`: here, to the second `kool_spin`, not to `ks-ui`. Qt can use a token that arrives later only through a private class. Without a token, the desktop decides; GNOME may show a notification instead.
+  - **Wayland** only lets a program raise its own window with a token from the program the user has just used. A launcher gives the token to what it starts, in `XDG_ACTIVATION_TOKEN`: here, to the second `kool_spin`, not to `ks-ui`. Qt reads that variable again each time a window asks to be activated, so `ks-ui` can use a token that arrives later by setting it. Without a token, the desktop decides; GNOME may show a notification instead.
   - **`opens_window.sh`,** one of step 2's tests, runs `ks-ui` with the default runtime directory. From this step on, that would connect it to the developer's own session.
 - **This spec amends:** `specs/qt-build/spec.md` requirements 12 and 15, and that one test, which gets a runtime directory of its own; `specs/processes/spec.md` requirements 13, 16, 18, and 19; and ADR 0005 §3, for requirements 14 to 17 and 21 here.
 - **Terms:** the *UI* is a `ks-ui` process. The supervisor's *own* UI is the one it started. A UI is *attached* once the supervisor has accepted it as the session's UI (requirement 3).
@@ -100,7 +100,7 @@
     - it then sends `Stop`, hides the window, and exits with 0 at `Done`, when the connection ends, or after 5 s;
     - without a supervisor, but with an engine that still runs, it asks the same question, pauses every deck through its ring, and exits. The engine stays, silent, until the next launch stops it.
 28. **`ks::ui_model`,** a library without Qt, decides requirements 24, 25, and 27, formats what requirement 23 shows, and keeps the first-state line of requirement 19. Every preset builds and tests it.
-29. **No new dependency.** The window uses Qt Quick Controls with the Basic style, which `tools/qt.sh` already installs. The token of requirement 13 needs Qt's private headers, in one file, on Linux only.
+29. **No new dependency.** The window uses Qt Quick Controls with the Basic style, which `tools/qt.sh` already installs. Nor does it need Qt's private headers: for the token of requirement 13, on Wayland, `ks-ui` sets `XDG_ACTIVATION_TOKEN` in its own environment before it asks for its window to be activated.
 
 ## Acceptance criteria
 
@@ -158,5 +158,5 @@ None. The maintainer settled these on 2026-12-26:
 
 1. **A launch whose window never opens** (requirement 8) ends `kool_spin` with status 1 if nothing is playing.
 2. **Closing the window after a supervisor crash** (requirement 27) pauses the decks, and leaves a silent engine for the next launch to stop. Only `kool_spin` ever signals an engine.
-3. **The activation token** (requirements 13 and 29) uses a private Qt class, on Wayland only. Without it, starting kool_spin a second time from GNOME's launcher may only show a notification.
+3. **The activation token** (requirements 13 and 29) is passed on to the running window, on Wayland only. That takes no private Qt class, as this spec first said it would (changed with the maintainer's approval on 2026-12-26). Without it, starting kool_spin a second time from GNOME's launcher may only show a notification.
 4. **The desktop entry and the app bundle** come in step 9 of ADR 0005 §11, because App Nap needs the bundle.
