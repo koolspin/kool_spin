@@ -108,36 +108,36 @@ The tests are in `tests/acceptance/ui-process/`. All of them use the paced backe
 
 The protocol (`messages_test.cpp`):
 
-- [ ] `[auto]` **Messages:** each new type survives encoding and decoding, and bad ones are refused: a `DeckFiles` with a path and no ID, an ID and no path, or a relative path, and a token of 257 bytes. The protocol's fuzz target covers the new types. (test: "UI messages: round trips and refusals")
+- [x] `[auto]` **Messages:** each new type survives encoding and decoding, and bad ones are refused: a `DeckFiles` with a path and no ID, an ID and no path, or a relative path, and a token of 257 bytes. The protocol's fuzz target covers the new types. (test: "UI messages: round trips and refusals")
 
 The supervisor (`supervisor_ui_test.cpp`):
 
-- [ ] `[auto]` **Starting:** with `--ui`, the UI is started once, after the engine's `Ready`, with the arguments and descriptors of requirement 6 and no others, and its lines are in `ks-ui.log`. Without `--ui`, none is started. (test: "UI process: started with --ui")
-- [ ] `[auto]` **One UI:** while the supervisor's own UI runs, `AttachUi` from another process is refused with its process ID, before and after its own has attached. Without one, a UI started by hand is accepted, and a second is refused. (test: "UI process: only one attaches")
-- [ ] `[auto]` **Watching the decks:** `DeckFiles` follows a load by another client, a load that replaces it, a refused load, an unload, an engine restart, and a clean restart. A restored session's tracks are in the first answer. (test: "UI process: what is on the decks")
-- [ ] `[auto]` **Crashes:** a UI killed twice is replaced twice. The third end within the window is the last, and the message says so. A deck plays throughout, the engine keeps its process ID, and `ks-play` still works. (test: "UI process: the crash-loop guard")
-- [ ] `[auto]` **Never a window:** a UI that always exits before it attaches ends `kool_spin` with status 1 if nothing plays, and doesn't if a deck is playing. (test: "UI process: a launch without a window")
-- [ ] `[auto]` **Hangs:** a UI that stops answering pings is killed and replaced, and so is one that never attaches. One that answers late, but in time, is left alone, and so is one started by hand that never answers. (test: "UI process: hangs")
-- [ ] `[auto]` **Time asleep:** `kool_spin` itself is stopped with `SIGSTOP` for longer than the hang timeout, while a ping is unanswered. After `SIGCONT`, the UI answers, and isn't killed. (test: "UI process: a supervisor that didn't run")
-- [ ] `[auto]` **A second launch:** `kool_spin --ui` during a session passes its token to the attached UI and exits with 0. With no UI, and after the guard has given up, it starts one, which is then restarted if it's killed. With a UI that always fails, it exits with 1. Without `--ui`, a second launch is refused as before. (test: "UI process: a second launch")
-- [ ] `[auto]` **Stopping:** the UI gets `Stop` when the session stops, whether by a client or by `SIGTERM`. One that ignores it is killed by the deadline, and `kool_spin` still exits with 0. No process is left. (test: "UI process: stopping")
+- [x] `[auto]` **Starting:** with `--ui`, the UI is started once, after the engine's `Ready`, with the arguments and descriptors of requirement 6 and no others, and its lines are in `ks-ui.log`. Without `--ui`, none is started. (test: "UI process: started with --ui")
+- [x] `[auto]` **One UI:** while the supervisor's own UI runs, `AttachUi` from another process is refused with its process ID, before and after its own has attached. Without one, a UI started by hand is accepted, and a second is refused. (test: "UI process: only one attaches")
+- [x] `[auto]` **Watching the decks:** `DeckFiles` follows a load by another client, a load that replaces it, a refused load, an unload, an engine restart, and a clean restart. A restored session's tracks are in the first answer. (test: "UI process: what is on the decks")
+- [x] `[auto]` **Crashes:** a UI killed twice is replaced twice. The third end within the window is the last, and the message says so. A deck plays throughout, the engine keeps its process ID, and `ks-play` still works. (test: "UI process: the crash-loop guard")
+- [x] `[auto]` **Never a window:** a UI that always exits before it attaches ends `kool_spin` with status 1 if nothing plays, and doesn't if a deck is playing. (test: "UI process: a launch without a window")
+- [x] `[auto]` **Hangs:** a UI that stops answering pings is killed and replaced, and so is one that never attaches. One that answers late, but in time, is left alone, and so is one started by hand that never answers. (test: "UI process: hangs")
+- [x] `[auto]` **Time asleep:** `kool_spin` itself is stopped with `SIGSTOP` for longer than the hang timeout, while a ping is unanswered. After `SIGCONT`, the UI answers, and isn't killed. (test: "UI process: a supervisor that didn't run")
+- [x] `[auto]` **A second launch:** `kool_spin --ui` during a session passes its token to the attached UI and exits with 0. With no UI, and after the guard has given up, it starts one, which is then restarted if it's killed. With a UI that always fails, it exits with 1. Without `--ui`, a second launch is refused as before. (test: "UI process: a second launch")
+- [x] `[auto]` **Stopping:** the UI gets `Stop` when the session stops, whether by a client or by `SIGTERM`. One that ignores it is killed by the deadline, and `kool_spin` still exits with 0. No process is left. (test: "UI process: stopping")
 
 The client library and the model (`client_test.cpp`, `model_test.cpp`):
 
-- [ ] `[auto]` **Events:** a `Ping` and a `DeckFiles` that arrive while a load is in flight are returned at once, before its answer. The ring and the state work on another thread, and outlive the session. A read of the state with one block held mid-write leaves that block as it was, and updates the others. (test: "Client: events")
-- [ ] `[auto]` **The model:** what each deck shows for every combination of the engine's state and `DeckFiles`, in either order of arrival; NaN and infinite values; the session's line; and what closing the window does. (test: "UI model")
+- [x] `[auto]` **Events:** a `Ping` and a `DeckFiles` that arrive while a load is in flight are returned at once, before its answer. The ring and the state work on another thread, and outlive the session. A read of the state with one block held mid-write leaves that block as it was, and updates the others. (test: "Client: events")
+- [x] `[auto]` **The model:** what each deck shows for every combination of the engine's state and `DeckFiles`, in either order of arrival; NaN and infinite values; the session's line; and what closing the window does. (test: "UI model")
 
 The real UI (`window_ui_test.cpp`, `chaos_ui_test.cpp`):
 
-- [ ] `[auto]` **The window follows the engine:** in a session in which another client has loaded and played a track, a newly opened window shows its name, that it plays, and a moving position. When that client pauses it, changes its rate, or unloads it, the window follows. (test: "UI window: follows the engine")
-- [ ] `[auto]` **Its controls:** Load and Play/Pause, clicked in the window, load and start a deck. A file that doesn't exist gives the supervisor's reason. (test: "UI window: its controls")
-- [ ] `[auto]` **Closing it:** with a deck playing, it asks, and `Keep playing` changes nothing. `Stop and quit` ends the session, and `kool_spin` exits with 0. With nothing playing, it doesn't ask. (test: "UI window: closing it ends the session")
-- [ ] `[auto]` **`kill -9` (the roadmap's exit criterion):** under `kool_spin --ui`, with a track playing on one deck and another paused, the real `ks-ui` is killed. The recording has no gap, by the 440 Hz rule of the engine-restart chaos test. A new `ks-ui` attaches, and its `showing deck` lines give both files, playing and paused, at the engine's positions. (test: "Chaos: killing the UI leaves no gap")
-- [ ] `[auto]` **A supervisor crash:** `kool_spin` is killed while a deck plays. The window stays, says so, and still pauses the deck. After a relaunch with `--ui --stop-previous`, the old `ks-ui` has exited and one new one is attached. After one without `--ui`, the old one is attached again. (test: "Chaos: the UI outlives the supervisor")
+- [x] `[auto]` **The window follows the engine:** in a session in which another client has loaded and played a track, a newly opened window shows its name, that it plays, and a moving position. When that client pauses it, changes its rate, or unloads it, the window follows. (test: "UI window: follows the engine")
+- [x] `[auto]` **Its controls:** Load and Play/Pause, clicked in the window, load and start a deck. A file that doesn't exist gives the supervisor's reason. (test: "UI window: its controls")
+- [x] `[auto]` **Closing it:** with a deck playing, it asks, and `Keep playing` changes nothing. `Stop and quit` ends the session, and `kool_spin` exits with 0. With nothing playing, it doesn't ask. (test: "UI window: closing it ends the session")
+- [x] `[auto]` **`kill -9` (the roadmap's exit criterion):** under `kool_spin --ui`, with a track playing on one deck and another paused, the real `ks-ui` is killed. The recording has no gap, by the 440 Hz rule of the engine-restart chaos test. A new `ks-ui` attaches, and its `showing deck` lines give both files, playing and paused, at the engine's positions. (test: "Chaos: killing the UI leaves no gap")
+- [x] `[auto]` **A supervisor crash:** `kool_spin` is killed while a deck plays. The window stays, says so, and still pauses the deck. After a relaunch with `--ui --stop-previous`, the old `ks-ui` has exited and one new one is attached. After one without `--ui`, the old one is attached again. (test: "Chaos: the UI outlives the supervisor")
 
 Everything else:
 
-- [ ] `[auto]` **The earlier steps' tests** all pass, with `opens_window.sh` given its own runtime directory.
+- [x] `[auto]` **The earlier steps' tests** all pass, with `opens_window.sh` given its own runtime directory.
 - [ ] `[auto]` **Every CI configuration** passes.
 - [ ] `[manual]` **By hand, on Linux and macOS,** in `release`, on the Inpulse 500: load and play two tracks from the window, and `kill -9` `ks-ui`. The music doesn't falter, and the window comes back with the right state.
 - [ ] `[manual]` **A window out of sight isn't a hung one:** on Linux and macOS, with a track playing, the window is minimized, on another workspace, and behind a locked screen, for a minute each, and then the machine sleeps and wakes with every deck paused. `kool_spin.log` shows no killed UI.
