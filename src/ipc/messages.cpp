@@ -60,6 +60,11 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::DeckUnloaded):
     case static_cast<std::uint16_t>(MessageType::FileRead):
     case static_cast<std::uint16_t>(MessageType::Analyzed):
+    case static_cast<std::uint16_t>(MessageType::AttachUi):
+    case static_cast<std::uint16_t>(MessageType::UiAttached):
+    case static_cast<std::uint16_t>(MessageType::ShowUi):
+    case static_cast<std::uint16_t>(MessageType::UiShown):
+    case static_cast<std::uint16_t>(MessageType::WatchDecks):
         return TypeRules{.descriptors = 0, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Welcome):
     case static_cast<std::uint16_t>(MessageType::RingOpened):
@@ -75,6 +80,7 @@ std::optional<TypeRules> rules_for(std::uint16_t type) noexcept {
     case static_cast<std::uint16_t>(MessageType::Analyze):
         return TypeRules{.descriptors = 2, .request = RequestRule::NonZero};
     case static_cast<std::uint16_t>(MessageType::Error):
+    case static_cast<std::uint16_t>(MessageType::DeckFiles):
         return TypeRules{.descriptors = 0, .request = RequestRule::Any};
     case static_cast<std::uint16_t>(MessageType::Ready):
     case static_cast<std::uint16_t>(MessageType::TrackReleased):
@@ -273,6 +279,12 @@ bool valid_path(std::span<const std::byte> path) noexcept {
            valid_text(path);
 }
 
+/// True if a deck's entry in a DeckFiles is a track and its path, or neither
+/// (specs/ui-process/spec.md requirement 1).
+bool valid_deck_file(const msg::DeckFile& file) noexcept {
+    return file.track_id == 0 ? file.path.empty() : valid_path(std::as_bytes(std::span{file.path}));
+}
+
 /// True if a DecodeEnded's fields are in range.
 bool valid_decode_ended(const msg::DecodeEnded& ended) noexcept {
     return ended.track_id != 0 && ended.frames <= kMaxTrackFrames &&
@@ -458,6 +470,43 @@ std::expected<Message, MessageError> load_file_body(const Frame& frame) {
     }
     return Message{.request_id = frame.request_id,
                    .body = msg::LoadFile{.deck = *deck, .path = std::move(*path)}};
+}
+
+/// A ShowUi's body.
+std::expected<Message, MessageError> show_ui_body(const Frame& frame) {
+    BodyReader reader{frame.body};
+    std::expected<std::string, MessageError> token = reader.text(kMaxActivationTokenSize);
+    if (!token) {
+        return std::unexpected{token.error()};
+    }
+    if (!reader.done()) {
+        return std::unexpected{MessageError::LongBody};
+    }
+    return Message{.request_id = frame.request_id, .body = msg::ShowUi{.token = std::move(*token)}};
+}
+
+/// A DeckFiles's body: each deck's track ID, and its path as text.
+std::expected<Message, MessageError> deck_files_body(const Frame& frame) {
+    BodyReader reader{frame.body};
+    msg::DeckFiles files;
+    for (msg::DeckFile& file : files.decks) {
+        const std::expected<std::uint64_t, MessageError> track_id = reader.integer64();
+        if (!track_id) {
+            return std::unexpected{track_id.error()};
+        }
+        std::expected<std::string, MessageError> path = reader.text(kMaxPathSize);
+        if (!path) {
+            return std::unexpected{path.error()};
+        }
+        file = msg::DeckFile{.track_id = *track_id, .path = std::move(*path)};
+    }
+    if (!reader.done()) {
+        return std::unexpected{MessageError::LongBody};
+    }
+    if (!std::ranges::all_of(files.decks, valid_deck_file)) {
+        return std::unexpected{MessageError::BadField};
+    }
+    return Message{.request_id = frame.request_id, .body = std::move(files)};
 }
 
 /// A FileLoaded's body.
@@ -909,6 +958,26 @@ bool append_fields(std::vector<std::byte>& body, const msg::LoadFile& load) {
     return true;
 }
 
+bool append_fields(std::vector<std::byte>& body, const msg::ShowUi& show) {
+    const std::span<const std::byte> token = std::as_bytes(std::span{show.token});
+    if (token.size() > kMaxActivationTokenSize || !valid_text(token)) {
+        return false;
+    }
+    append_text(body, token);
+    return true;
+}
+
+bool append_fields(std::vector<std::byte>& body, const msg::DeckFiles& files) {
+    if (!std::ranges::all_of(files.decks, valid_deck_file)) {
+        return false;
+    }
+    for (const msg::DeckFile& file : files.decks) {
+        append_integer64(body, file.track_id);
+        append_text(body, std::as_bytes(std::span{file.path}));
+    }
+    return true;
+}
+
 bool append_fields(std::vector<std::byte>& body, const msg::FileLoaded& loaded) {
     if (!valid_file_loaded(loaded)) {
         return false;
@@ -1120,12 +1189,17 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
     case MessageType::FileAnalyzed:
         return analysis_body<msg::FileAnalyzed>(frame);
     case MessageType::AttachUi:
+        return empty_body<msg::AttachUi>(frame);
     case MessageType::UiAttached:
+        return empty_body<msg::UiAttached>(frame);
     case MessageType::ShowUi:
+        return show_ui_body(frame);
     case MessageType::UiShown:
+        return empty_body<msg::UiShown>(frame);
     case MessageType::WatchDecks:
+        return empty_body<msg::WatchDecks>(frame);
     case MessageType::DeckFiles:
-        break; // Not yet: specs/ui-process/spec.md requirement 1.
+        return deck_files_body(frame);
     }
     return std::unexpected{MessageError::UnknownType};
 }

@@ -2,6 +2,7 @@
 
 #include <ks/client/snapshot.h>
 
+#include <ks/client/controls.h>
 #include <ks/client/session.h>
 #include <ks/ipc/seqlock.h>
 #include <ks/ipc/state.h>
@@ -190,6 +191,47 @@ Result<void> convert_mixer(const ipc::MixerState& mixer, Snapshot& snapshot) {
 }
 
 } // namespace
+
+bool read_state(ipc::EngineState& state, Snapshot& snapshot) {
+    bool all = true;
+    // Into a copy, which convert_status() and convert_mixer() may leave half
+    // converted when they find an invalid value.
+    Snapshot converted = snapshot;
+    const std::optional<ipc::EngineStatus> status =
+        ipc::SeqlockReader<ipc::EngineStatus>{state.status}.try_read();
+    if (status && convert_status(*status, converted)) {
+        snapshot.engine = converted.engine;
+        snapshot.clients = converted.clients;
+    } else {
+        all = false;
+    }
+    const std::span<DeckInfo, ipc::kStateDecks> decks{snapshot.decks};
+    std::size_t n = 0;
+    for (ipc::Seqlock<ipc::DeckState>& lock : state.decks) {
+        if (const std::optional<ipc::DeckState> deck =
+                ipc::SeqlockReader<ipc::DeckState>{lock}.try_read()) {
+            decks[n] = deck_info(*deck);
+        } else {
+            all = false;
+        }
+        ++n;
+    }
+    const std::optional<ipc::MixerState> mixer =
+        ipc::SeqlockReader<ipc::MixerState>{state.mixer}.try_read();
+    if (mixer && convert_mixer(*mixer, converted)) {
+        snapshot.channels = converted.channels;
+        snapshot.mixer = converted.mixer;
+    } else {
+        all = false;
+    }
+    if (const std::optional<ipc::HealthState> health =
+            ipc::SeqlockReader<ipc::HealthState>{state.health}.try_read()) {
+        snapshot.health = health_info(*health);
+    } else {
+        all = false;
+    }
+    return all;
+}
 
 Result<Snapshot> Session::snapshot_from(ipc::EngineState& state, Milliseconds budget) {
     const Clock::time_point deadline = Clock::now() + budget;
