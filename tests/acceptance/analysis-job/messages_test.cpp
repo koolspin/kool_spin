@@ -301,8 +301,8 @@ TEST_CASE("Messages: analyzing a file", "[analysis-job][messages]") {
         CHECK(ks::ipc::kMaxLoudnessRange == 200.0);
         CHECK(ks::ipc::kMinTruePeak == -200.0);
         CHECK(ks::ipc::kMaxTruePeak == 40.0);
-        // The next type is unknown.
-        CHECK(decode(Frame{.type = 36, .request_id = 1, .descriptor_count = 0, .body = {}}) ==
+        // The next type is unknown: 36 to 41 are the UI's.
+        CHECK(decode(Frame{.type = 42, .request_id = 1, .descriptor_count = 0, .body = {}}) ==
               std::unexpected{MessageError::UnknownType});
     }
 

@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QString>
 #include <expected>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -42,5 +43,9 @@ std::expected<QQuickWindow*, std::string> load_window(QQmlApplicationEngine& eng
     }
     return window;
 }
+
+// A stub, until specs/ui-process/spec.md is built.
+void connect_window(QQmlApplicationEngine& /*engine*/, const std::filesystem::path& /*runtime_dir*/,
+                    WindowEvents /*events*/) {}
 
 } // namespace ks::ui

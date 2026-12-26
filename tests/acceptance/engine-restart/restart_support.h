@@ -152,6 +152,9 @@ struct SessionOptions {
     std::uint32_t period = kPeriod;
     /// Start with --recording.
     bool recording = true;
+    /// Playing takes whichever ring slot it gets, not slot 0: another client,
+    /// such as a UI that kool_spin starts, may have opened a ring first.
+    bool any_slot = false;
     /// Wait for supervisor.sock. The crash-loop tests turn this off, because
     /// the probe may be gone before the test looks.
     bool wait_for_socket = true;
@@ -543,7 +546,7 @@ struct Playing {
     explicit Playing(const std::filesystem::path& file, const SessionOptions& options = {})
         : session{options}, client{joined(session)}, recording{opened(client)},
           ring{open_ring(client)} {
-        REQUIRE(ring.slot == 0);
+        REQUIRE((options.any_slot || ring.slot == 0));
         REQUIRE(is_loaded(load(client, 0, file)));
     }
 

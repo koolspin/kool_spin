@@ -28,8 +28,10 @@ fail() {
     exit 1
 }
 
-# Into a file, so that a leftover ks-ui can't hold ctest's pipe open.
-QT_QPA_PLATFORM=offscreen "$ks_ui" >"$scratch/output" 2>&1 </dev/null &
+# Into a file, so that a leftover ks-ui can't hold ctest's pipe open. With a
+# runtime directory of its own, where no kool_spin runs: the default is the
+# developer's session (specs/ui-process/spec.md).
+QT_QPA_PLATFORM=offscreen "$ks_ui" --runtime-dir "$scratch" >"$scratch/output" 2>&1 </dev/null &
 pid=$!
 
 # Up to 60 s, which only a hang reaches.

@@ -53,6 +53,13 @@
 /// | Analyze    | 33    | Empty                         | 2           | Non-zero            |
 /// | Analyzed   | 34    | As msg::Analysis, in its order | 0          | The Analyze's       |
 /// | FileAnalyzed | 35  | As msg::Analysis, in its order | 1          | The AnalyzeFile's   |
+/// | AttachUi   | 36    | Empty                         | 0           | Non-zero            |
+/// | UiAttached | 37    | Empty                         | 0           | The AttachUi's      |
+/// | ShowUi     | 38    | Activation token: text (≤ 256) | 0          | Non-zero            |
+/// | UiShown    | 39    | Empty                         | 0           | The ShowUi's        |
+/// | WatchDecks | 40    | Empty                         | 0           | Non-zero            |
+/// | DeckFiles  | 41    | Per deck: track ID (64); path: text (≤ 4096) | 0 | The WatchDecks's, or 0
+/// |
 ///
 /// Types 4 to 8 come from specs/processes/spec.md requirement 6, types 9 to
 /// 14 from specs/client-rings/spec.md requirement 3, types 15 to 18 from
@@ -62,7 +69,8 @@
 /// specs/engine-restart/spec.md requirement 17, and type 29 from
 /// specs/health-checks/spec.md requirement 26; types 30 and 31 from
 /// specs/read-job/spec.md requirement 13; types 32 to 35 from
-/// specs/analysis-job/spec.md requirement 14. A slot is a client slot's index,
+/// specs/analysis-job/spec.md requirement 14; types 36 to 41 from
+/// specs/ui-process/spec.md requirement 1. A slot is a client slot's index,
 /// below kStateClients; a deck is a deck's index, below kStateDecks. Later
 /// steps add types with the same rules, each in its own spec.
 
@@ -118,6 +126,12 @@ enum class MessageType : std::uint8_t {
     Analyze = 33,         ///< The supervisor asks a worker to analyze a file into a segment.
     Analyzed = 34,        ///< A worker answers an Analyze.
     FileAnalyzed = 35,    ///< The supervisor answers an AnalyzeFile, with the segment.
+    AttachUi = 36,        ///< A client says that it's the session's UI.
+    UiAttached = 37,      ///< The supervisor accepts an AttachUi.
+    ShowUi = 38,          ///< Asks for the UI's window to be brought to the front.
+    UiShown = 39,         ///< Answers a ShowUi.
+    WatchDecks = 40,      ///< A client asks which file is on each deck, now and from then on.
+    DeckFiles = 41,       ///< Answers a WatchDecks, and says when that changes.
 };
 
 /// What an Error message reports. The values are part of the protocol. The
@@ -150,6 +164,10 @@ inline constexpr std::size_t kMaxErrorTextSize = 1024;
 /// The longest name a Hello message carries, in bytes. A name has at least
 /// one byte.
 inline constexpr std::size_t kMaxClientNameSize = 64;
+
+/// The longest activation token a ShowUi carries, in bytes
+/// (specs/ui-process/spec.md requirement 1).
+inline constexpr std::size_t kMaxActivationTokenSize = 256;
 
 /// The most library jobs, ReadFiles and AnalyzeFiles together, a client may
 /// have waiting for their answers: the supervisor answers one more with Error
@@ -554,6 +572,55 @@ struct FileAnalyzed {
     friend bool operator==(const FileAnalyzed&, const FileAnalyzed&) = default;
 };
 
+/// A client says that it's the session's UI (specs/ui-process/spec.md
+/// requirement 3).
+struct AttachUi {
+    friend bool operator==(const AttachUi&, const AttachUi&) = default;
+};
+
+/// The supervisor's answer to an AttachUi: this client is the UI.
+struct UiAttached {
+    friend bool operator==(const UiAttached&, const UiAttached&) = default;
+};
+
+/// Asks for the UI's window to be brought to the front: a client asks the
+/// supervisor, and the supervisor asks the UI.
+struct ShowUi {
+    /// What the desktop gave the program that asks, in XDG_ACTIVATION_TOKEN,
+    /// or empty: UTF-8, up to kMaxActivationTokenSize bytes.
+    std::string token;
+
+    friend bool operator==(const ShowUi&, const ShowUi&) = default;
+};
+
+/// Answers a ShowUi, once the window has been asked to come to the front.
+struct UiShown {
+    friend bool operator==(const UiShown&, const UiShown&) = default;
+};
+
+/// A client asks which file is on each deck, now and whenever that changes.
+struct WatchDecks {
+    friend bool operator==(const WatchDecks&, const WatchDecks&) = default;
+};
+
+/// The track on a deck, as the supervisor knows it.
+struct DeckFile {
+    /// The track's ID; 0 for an empty deck.
+    std::uint64_t track_id = 0;
+    /// The file's path, as in LoadFile; empty for an empty deck.
+    std::string path;
+
+    friend bool operator==(const DeckFile&, const DeckFile&) = default;
+};
+
+/// The file on each deck: the answer to a WatchDecks, and then, with request
+/// ID 0, sent whenever it changes (specs/ui-process/spec.md requirement 4).
+struct DeckFiles {
+    std::array<DeckFile, kStateDecks> decks;
+
+    friend bool operator==(const DeckFiles&, const DeckFiles&) = default;
+};
+
 } // namespace msg
 
 /// A message: its request ID and its body.
@@ -565,7 +632,9 @@ struct Message {
                  msg::LoadFile, msg::FileLoaded, msg::LoadTrack, msg::TrackLoaded,
                  msg::TrackReleased, msg::UnloadDeck, msg::DeckUnloaded, msg::DecodeEnded,
                  msg::OpenRecording, msg::RecordingOpened, msg::KeepAwake, msg::ReadFile,
-                 msg::FileRead, msg::AnalyzeFile, msg::Analyze, msg::Analyzed, msg::FileAnalyzed>
+                 msg::FileRead, msg::AnalyzeFile, msg::Analyze, msg::Analyzed, msg::FileAnalyzed,
+                 msg::AttachUi, msg::UiAttached, msg::ShowUi, msg::UiShown, msg::WatchDecks,
+                 msg::DeckFiles>
         body;
 
     friend bool operator==(const Message&, const Message&) = default;

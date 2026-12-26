@@ -798,8 +798,16 @@ static_assert(std::is_same_v<
               std::variant_alternative_t<static_cast<std::size_t>(MessageType::FileAnalyzed) - 1,
                                          decltype(Message::body)>,
               msg::FileAnalyzed>);
+static_assert(
+    std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::ShowUi) - 1,
+                                              decltype(Message::body)>,
+                   msg::ShowUi>);
+static_assert(
+    std::is_same_v<std::variant_alternative_t<static_cast<std::size_t>(MessageType::DeckFiles) - 1,
+                                              decltype(Message::body)>,
+                   msg::DeckFiles>);
 static_assert(std::variant_size_v<decltype(Message::body)> ==
-              static_cast<std::size_t>(MessageType::FileAnalyzed));
+              static_cast<std::size_t>(MessageType::DeckFiles));
 
 std::optional<MessageType> type_of(const Message& message) noexcept {
     // The variant's alternatives are in the order of the types, which start
@@ -1111,6 +1119,13 @@ std::expected<Message, MessageError> decode(const Frame& frame) {
         return analysis_body<msg::Analyzed>(frame);
     case MessageType::FileAnalyzed:
         return analysis_body<msg::FileAnalyzed>(frame);
+    case MessageType::AttachUi:
+    case MessageType::UiAttached:
+    case MessageType::ShowUi:
+    case MessageType::UiShown:
+    case MessageType::WatchDecks:
+    case MessageType::DeckFiles:
+        break; // Not yet: specs/ui-process/spec.md requirement 1.
     }
     return std::unexpected{MessageError::UnknownType};
 }
