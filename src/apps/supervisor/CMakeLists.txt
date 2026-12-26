@@ -11,6 +11,7 @@ add_library(ks_supervisor STATIC
     options.cpp
     orphan.cpp
     run.cpp
+    show_window.cpp
     spawn.cpp)
 add_library(ks::supervisor ALIAS ks_supervisor)
 

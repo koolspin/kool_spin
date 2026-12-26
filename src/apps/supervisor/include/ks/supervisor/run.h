@@ -71,6 +71,15 @@ inline constexpr std::size_t kRestartTracks = 16;
 inline constexpr std::chrono::seconds kCrashLoopWindow{30};
 inline constexpr std::size_t kCleanRestartExit = 3;
 
+/// The UI (specs/ui-process/spec.md requirements 7 to 10): how often it's
+/// pinged, how long it has to answer, how long it has to attach once it has
+/// started or lost its connection, and which end in the crash-loop window is
+/// the last.
+inline constexpr std::chrono::milliseconds kUiPingInterval{1'000};
+inline constexpr std::chrono::milliseconds kUiHangTimeout{10'000};
+inline constexpr std::chrono::milliseconds kUiStartTimeout{30'000};
+inline constexpr std::size_t kLastUiExit = 3;
+
 /// `ks-engine` in the directory that holds this process's executable: the
 /// default for --engine (requirement 13).
 [[nodiscard]] std::expected<std::filesystem::path, std::error_code> default_engine_path();
@@ -78,6 +87,10 @@ inline constexpr std::size_t kCleanRestartExit = 3;
 /// `ks-worker` in the directory that holds this process's executable: the
 /// default for --worker (specs/track-loading/spec.md requirement 9).
 [[nodiscard]] std::expected<std::filesystem::path, std::error_code> default_worker_path();
+
+/// `ks-ui` in the directory that holds this process's executable: what `--ui`
+/// starts (specs/ui-process/spec.md requirement 6).
+[[nodiscard]] std::expected<std::filesystem::path, std::error_code> default_ui_path();
 
 /// Does what `options` asks: prints the usage for --help, and otherwise runs
 /// the supervisor until it stops. Installs handlers for SIGCHLD, SIGINT,
