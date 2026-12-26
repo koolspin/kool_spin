@@ -64,10 +64,17 @@ runs:
       shell: bash
       run: command -v ninja >/dev/null || brew install ninja
 
-    - name: Install OpenGL's headers, which Qt needs (Linux)
+    - name: Install what Qt needs from Ubuntu (Linux)
       if: inputs.qt == 'true' && runner.os == 'Linux'
       shell: bash
-      run: sudo apt-get install -y --no-install-recommends libgl-dev
+      run: |
+        # OpenGL's headers, and libraries that libQt6Gui is linked to, which a
+        # machine with a desktop already has.
+        sudo apt-get install -y --no-install-recommends \
+          libegl1 \
+          libfontconfig1 \
+          libgl-dev \
+          libxkbcommon0
 
     - name: Cache Qt
       if: inputs.qt == 'true'
