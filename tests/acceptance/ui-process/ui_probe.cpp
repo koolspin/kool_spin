@@ -104,8 +104,8 @@ public:
         const std::string mode = read_mode();
         if (mode == "never-attach") {
             // Before the test hears that it has started.
-            static_cast<void>(::sigemptyset(&sigterm_));
-            static_cast<void>(::sigaddset(&sigterm_, SIGTERM));
+            static_cast<void>(sigemptyset(&sigterm_));
+            static_cast<void>(sigaddset(&sigterm_, SIGTERM));
             // NOLINTNEXTLINE(concurrency-mt-unsafe): there's no other thread
             static_cast<void>(::sigprocmask(SIG_BLOCK, &sigterm_, nullptr));
         }
