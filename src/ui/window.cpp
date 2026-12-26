@@ -2,6 +2,7 @@
 
 #include <ks/ui/window.h>
 
+#include "backend.h"
 #include <QtQml/qqmlextensionplugin.h>
 
 #include <QList>
@@ -15,6 +16,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // Without it, the linker would leave the QML module out of a static library.
 Q_IMPORT_QML_PLUGIN(KoolSpinPlugin)
@@ -44,8 +46,15 @@ std::expected<QQuickWindow*, std::string> load_window(QQmlApplicationEngine& eng
     return window;
 }
 
-// A stub, until specs/ui-process/spec.md is built.
-void connect_window(QQmlApplicationEngine& /*engine*/, const std::filesystem::path& /*runtime_dir*/,
-                    WindowEvents /*events*/) {}
+void connect_window(QQmlApplicationEngine& engine, const std::filesystem::path& runtime_dir,
+                    WindowEvents events) {
+    auto* const backend = engine.singletonInstance<Backend*>("KoolSpin", "Backend");
+    auto* const window = engine.rootObjects().isEmpty()
+                             ? nullptr
+                             : qobject_cast<QQuickWindow*>(engine.rootObjects().constLast());
+    if (backend != nullptr && window != nullptr) {
+        backend->start(*window, runtime_dir, std::move(events));
+    }
+}
 
 } // namespace ks::ui
