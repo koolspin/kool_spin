@@ -10,23 +10,35 @@
 #include <ks/ipc/state.h>
 #include <ks/ui/window.h>
 #include <ks/ui_model/decks.h>
+#include <ks/ui_model/frame_stats.h>
+#include <ks/ui_model/playhead.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/text.h>
+#include <ks/ui_model/waveform.h>
 
+#include "analyst.h"
 #include "connector.h"
 #include "raise.h"
+#include "waveforms.h"
 
 #include <QObject>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QScreen>
 #include <QString>
 #include <QThread>
 #include <QTimer>
+#include <Qt>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -42,6 +54,10 @@ constexpr std::chrono::milliseconds kIdleRefresh{100};
 /// How long kool_spin has to stop, once the window is closed (requirement 27).
 constexpr std::chrono::seconds kStopWait{5};
 
+/// How long after a frame is drawn it's on the screen, in refresh intervals
+/// (specs/waveforms/spec.md requirement 5).
+constexpr int kDisplayDelay = 2;
+
 } // namespace
 
 void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
@@ -52,6 +68,14 @@ void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
     can_load_ = can_load;
     can_play_ = can_play;
     Q_EMIT changed();
+}
+
+void Deck::update_waveform(const QString& tempo, const QString& waveform) {
+    if (tempo != tempo_ || waveform != waveform_) {
+        tempo_ = tempo;
+        waveform_ = waveform;
+        Q_EMIT changed();
+    }
 }
 
 Backend::Backend(QObject* parent) : QObject{parent} {
@@ -71,16 +95,19 @@ Backend::Backend(QObject* parent) : QObject{parent} {
 
 Backend::~Backend() {
     thread_.quit();
+    analysis_thread_.quit();
     thread_.wait();
+    analysis_thread_.wait();
 }
 
 void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
-                    WindowEvents events) {
+                    WindowEvents events, WindowOptions options) {
     if (active()) {
         return;
     }
     window_ = &window;
     events_ = std::move(events);
+    options_ = options;
     connector_ = std::make_unique<Connector>(runtime_dir).release();
     connector_->moveToThread(&thread_);
     QObject::connect(&thread_, &QThread::finished, connector_, &QObject::deleteLater);
@@ -105,6 +132,24 @@ void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_d
     QObject::connect(connector_, &Connector::stop_asked, this, [this](quint32 id) {
         QMetaObject::invokeMethod(connector_, &Connector::answer_stop, id);
     });
+    analyst_ = std::make_unique<Analyst>(runtime_dir).release();
+    analyst_->moveToThread(&analysis_thread_);
+    QObject::connect(&analysis_thread_, &QThread::finished, analyst_, &QObject::deleteLater);
+    QObject::connect(analyst_, &Analyst::found, this, &Backend::on_waveform);
+    QObject::connect(analyst_, &Analyst::failed, this, &Backend::on_no_waveform);
+    if (options_.frame_stats) {
+        // On the thread that draws, as the frame reaches the display.
+        QObject::connect(
+            &window, &QQuickWindow::frameSwapped, this,
+            [this] {
+                QMetaObject::invokeMethod(
+                    this, [this, when = ui_model::HostClock::now()] { count_frame(when); },
+                    Qt::QueuedConnection);
+            },
+            Qt::DirectConnection);
+    }
+    analysis_thread_.setObjectName(QStringLiteral("analyses"));
+    analysis_thread_.start();
     thread_.setObjectName(QStringLiteral("session"));
     thread_.start();
     idle_.start();
@@ -115,6 +160,10 @@ void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     controls_ = controls;
     snapshot_ = {};
     files_.clear();
+    // Another kool_spin numbers its tracks afresh.
+    on_decks_ = {};
+    waveforms_.clear();
+    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, on_decks_);
     loading_.fill(false);
     has_files_ = false;
     has_state_ = false;
@@ -135,8 +184,104 @@ void Backend::on_lost() {
 
 void Backend::on_files(const ipc::msg::DeckFiles& files) {
     files_.update(files);
+    on_decks_ = files;
     has_files_ = true;
+    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, files);
     refresh();
+}
+
+void Backend::on_waveform(quint64 track_id,
+                          const std::shared_ptr<const ui_model::TrackWaveform>& waveform) {
+    waveforms_.insert_or_assign(track_id, waveform);
+    refresh();
+}
+
+void Backend::on_no_waveform(quint64 track_id, const QString& why) {
+    waveforms_.insert_or_assign(track_id,
+                                std::unexpected{QStringLiteral("No waveform: %1").arg(why)});
+    refresh();
+}
+
+std::expected<std::shared_ptr<const ui_model::TrackWaveform>, QString>
+Backend::waveform_of(const client::DeckInfo& deck) const {
+    // Without its file's name, it's not known to be analyzed either.
+    if (!deck.loaded || !files_.path(deck.track_id)) {
+        return nullptr;
+    }
+    const auto found = waveforms_.find(deck.track_id);
+    if (found == waveforms_.end()) {
+        return std::unexpected{QString::fromUtf8(ui_model::kAnalyzing)};
+    }
+    if (found->second && !ui_model::fits(**found->second, deck)) {
+        return std::unexpected{QString::fromUtf8(ui_model::kChangedFile)};
+    }
+    return found->second;
+}
+
+void Backend::draw_frame(Waveforms* waveforms) {
+    refresh();
+    if (window_ == nullptr || waveforms == nullptr) {
+        return;
+    }
+    if (!has_graphics_ && window_->isSceneGraphInitialized()) {
+        has_graphics_ = true;
+        QObject::connect(waveforms, &Waveforms::failed, this, [this](const QString& why) {
+            cannot_draw(QStringLiteral("The waveforms can't be drawn: %1").arg(why));
+        });
+        if (window_->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+            cannot_draw(QString::fromUtf8(ui_model::kNoGraphics));
+        }
+    }
+    using std::chrono::nanoseconds;
+    const nanoseconds interval = refresh_interval();
+    const nanoseconds delay =
+        options_.display_delay ? nanoseconds{*options_.display_delay} : kDisplayDelay * interval;
+    const ui_model::HostClock::time_point shown =
+        frame_clock_.next(ui_model::HostClock::now(), interval, delay);
+    WaveformRows rows;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const client::DeckInfo& deck = std::span{snapshot_.decks}[i];
+        std::shared_ptr<const ui_model::TrackWaveform> waveform =
+            waveform_of(deck).value_or(nullptr);
+        const std::optional<double> position = std::span{playheads_}[i].advance(deck, shown);
+        std::span{rows}[i] = {.view = ui_model::row_view(deck, position, waveform.get(),
+                                                         waveforms->span(), waveforms->pixels()),
+                              .waveform = std::move(waveform)};
+    }
+    waveforms->set_rows(std::move(rows));
+}
+
+std::chrono::nanoseconds Backend::refresh_interval() const {
+    const QScreen* const screen = window_ == nullptr ? nullptr : window_->screen();
+    const double refreshes = screen == nullptr ? 0.0 : screen->refreshRate();
+    return std::chrono::nanoseconds{refreshes >= 1.0 ? std::llround(1e9 / refreshes) : 0};
+}
+
+void Backend::count_frame(ui_model::HostClock::time_point when) {
+    // While nothing plays, nothing has to be drawn.
+    const bool moving = std::ranges::any_of(snapshot_.decks, [](const client::DeckInfo& deck) {
+        return deck.playing && !deck.waiting;
+    });
+    if (const std::optional<std::string> line =
+            frame_stats_.add(when, refresh_interval(), moving)) {
+        log(*line);
+    }
+}
+
+void Backend::forget_waveforms() {
+    std::erase_if(waveforms_, [this](const auto& entry) {
+        const auto is_it = [track_id = entry.first](const auto& deck) {
+            return deck.track_id == track_id;
+        };
+        return std::ranges::none_of(on_decks_.decks, is_it) &&
+               std::ranges::none_of(snapshot_.decks, is_it);
+    });
+}
+
+void Backend::cannot_draw(const QString& why) {
+    log(why.toStdString());
+    waveforms_text_ = why;
+    Q_EMIT changed();
 }
 
 void Backend::on_load_ended(quint32 deck, const QString& error) {
@@ -165,6 +310,7 @@ void Backend::refresh() {
         has_state_ = controls_->read(snapshot_) || has_state_;
         line_.beat(snapshot_.engine.heartbeat, now);
     }
+    forget_waveforms();
     if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
         logged_ = true;
         for (const std::string& line : ui_model::showing_lines(snapshot_, files_)) {
@@ -182,6 +328,10 @@ void Backend::show() {
     for (const client::DeckInfo& deck : snapshot_.decks) {
         decks_[index]->update(ui_model::deck_text(deck, files_), connected && !loading_[index],
                               has_ring && deck.loaded);
+        const auto waveform = waveform_of(deck);
+        decks_[index]->update_waveform(QString::fromStdString(ui_model::tempo_text(
+                                           waveform.value_or(nullptr).get(), deck.rate)),
+                                       waveform.error_or(QString{}));
         ++index;
     }
     QString line = QString::fromStdString(line_.text(now));

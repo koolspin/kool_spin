@@ -4,6 +4,7 @@
 
 add_library(ks_ui_model STATIC
     decks.cpp
+    frame_stats.cpp
     playhead.cpp
     session_line.cpp
     text.cpp
@@ -16,6 +17,7 @@ target_sources(ks_ui_model PUBLIC
     FILES
         include/ks/ui_model/colors.h
         include/ks/ui_model/decks.h
+        include/ks/ui_model/frame_stats.h
         include/ks/ui_model/playhead.h
         include/ks/ui_model/session_line.h
         include/ks/ui_model/text.h

@@ -19,9 +19,13 @@ qt_add_qml_module(ks_ui
         qml/DeckView.qml
         qml/Main.qml
         qml/PlainLabel.qml
+        qml/RowLabel.qml
     SOURCES
+        analyst.cpp
+        analyst.h
         backend.cpp
         backend.h
+        colors.h
         connector.cpp
         connector.h
         log.cpp
@@ -30,6 +34,8 @@ qt_add_qml_module(ks_ui
         raise.h
         run.cpp
         waveform_renderer.cpp
+        waveforms.cpp
+        waveforms.h
         window.cpp)
 
 target_sources(ks_ui PUBLIC
@@ -44,6 +50,17 @@ target_link_libraries(ks_ui
     PUBLIC Qt6::Quick ks::ui_model
     # QRhi's header is among Qt's private ones (ADR 0005 §10).
     PRIVATE Qt6::GuiPrivate ks::client ks::ipc ks::warnings)
+
+# The waveforms' shader, for each graphics API that Qt uses on Linux and macOS
+# (specs/waveforms/spec.md requirement 25).
+qt_add_shaders(ks_ui "ks_ui_shaders"
+    PREFIX "/ks/ui"
+    GLSL "300es,330"
+    MSL 12
+    NOHLSL
+    FILES
+        shaders/waveform.frag
+        shaders/waveform.vert)
 
 # Without Qt's macros `signals`, `slots`, and `emit`: ks::ipc has a member named
 # `slots`. Q_SIGNALS, Q_SLOTS, and Q_EMIT are the same.

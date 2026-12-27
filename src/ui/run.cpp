@@ -16,11 +16,14 @@
 #include <QString>
 #include <QtGlobal>
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -28,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace ks::ui {
@@ -47,6 +51,11 @@ constexpr std::string_view kUsage =
     "                        on macOS)\n"
     "  --log-fd <n>          write log lines to this log segment, which kool_spin\n"
     "                        passes, rather than to standard error\n"
+    "  --display-delay <ms>  how long after a frame is drawn it's on the screen,\n"
+    "                        from 0 to 200, for measuring (default: 2 of the\n"
+    "                        display's refresh intervals)\n"
+    "  --frame-stats         log the frames drawn, and how many were late, for every\n"
+    "                        10 s in which a deck plays\n"
     "  -platform <name>      Qt's: the display to use, such as wayland, xcb, cocoa,\n"
     "                        or offscreen. Qt takes its other options too.\n"
     "  --help                print this and exit\n";
@@ -79,7 +88,51 @@ std::string_view name_of(QSGRendererInterface::GraphicsApi api) {
 struct Options {
     std::filesystem::path runtime_dir;
     std::optional<int> log_fd;
+    WindowOptions window;
 };
+
+/// Those of ks-ui's options that have a value.
+constexpr std::array<std::string_view, 3> kWithValues{"--runtime-dir", "--log-fd",
+                                                      "--display-delay"};
+
+/// The longest --display-delay, in milliseconds.
+constexpr int kMaxDisplayDelay = 200;
+
+/// `text` as a whole number, from 0 to `most`.
+std::optional<int> parse_number(std::string_view text, int most) {
+    int number = -1;
+    const char* const last = std::to_address(text.end());
+    const auto [end, error] = std::from_chars(std::to_address(text.begin()), last, number);
+    if (error != std::errc{} || end != last || number < 0 || number > most) {
+        return std::nullopt;
+    }
+    return number;
+}
+
+/// Sets the option `name`, which has a value. Says what's wrong with it.
+std::expected<void, std::string> set_option(Options& options, std::string_view name,
+                                            std::string_view value) {
+    if (name == "--runtime-dir") {
+        if (value.empty()) {
+            return std::unexpected{std::string{"--runtime-dir needs a path"}};
+        }
+        options.runtime_dir = value;
+    } else if (name == "--log-fd") {
+        options.log_fd = parse_number(value, std::numeric_limits<int>::max());
+        if (!options.log_fd) {
+            return std::unexpected{std::format("--log-fd takes a descriptor, not '{}'", value)};
+        }
+    } else {
+        const std::optional<int> delay = parse_number(value, kMaxDisplayDelay);
+        if (!delay) {
+            return std::unexpected{
+                std::format("--display-delay takes milliseconds, from 0 to {}, not '{}'",
+                            kMaxDisplayDelay, value)};
+        }
+        options.window.display_delay = std::chrono::milliseconds{*delay};
+    }
+    return {};
+}
 
 /// Takes ks-ui's own options out of `argc` and `argv`, and leaves the rest to
 /// Qt. Says what's wrong with one.
@@ -89,28 +142,20 @@ std::expected<Options, std::string> take_options(int& argc, char** argv) {
     std::vector<char*> rest;
     for (std::size_t i = 0; i < all.size(); ++i) {
         const std::string_view name = all[i];
-        if (i == 0 || (name != "--runtime-dir" && name != "--log-fd")) {
+        if (i > 0 && name == "--frame-stats") {
+            options.window.frame_stats = true;
+            continue;
+        }
+        if (i == 0 || std::ranges::find(kWithValues, name) == kWithValues.end()) {
             rest.push_back(all[i]);
             continue;
         }
         if (++i == all.size()) {
             return std::unexpected{std::format("{} needs a value", name)};
         }
-        const std::string_view value = all[i];
-        if (name == "--runtime-dir") {
-            if (value.empty()) {
-                return std::unexpected{std::string{"--runtime-dir needs a path"}};
-            }
-            options.runtime_dir = value;
-            continue;
+        if (auto set = set_option(options, name, all[i]); !set) {
+            return std::unexpected{std::move(set.error())};
         }
-        int fd = -1;
-        const char* const last = std::to_address(value.end());
-        const auto [end, error] = std::from_chars(std::to_address(value.begin()), last, fd);
-        if (error != std::errc{} || end != last || fd < 0) {
-            return std::unexpected{std::format("--log-fd takes a descriptor, not '{}'", value)};
-        }
-        options.log_fd = fd;
     }
     std::ranges::copy(rest, all.begin());
     if (rest.size() < all.size()) {
@@ -183,7 +228,8 @@ int main_entry(int& argc, char** argv, std::ostream& out, std::ostream& err) {
         Qt::SingleShotConnection);
     connect_window(engine, options->runtime_dir,
                    {.log = [&log](std::string_view line) { log.write(ipc::LogLevel::Info, line); },
-                    .finished = [] { QGuiApplication::exit(kExitOk); }});
+                    .finished = [] { QGuiApplication::exit(kExitOk); }},
+                   options->window);
     return QGuiApplication::exec();
 }
 

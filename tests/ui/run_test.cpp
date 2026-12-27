@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ks-ui's own options, which it refuses before Qt starts
-// (specs/ui-process/spec.md requirement 18).
+// (specs/ui-process/spec.md requirement 18, specs/waveforms/spec.md
+// requirements 5 and 26).
 
 #include <ks/ui/run.h>
 
@@ -46,6 +47,13 @@ TEST_CASE("UI options: usage errors", "[ui]") {
              {"--log-fd", "99999999999"},
              // Not open, so not a log segment.
              {"--log-fd", "1000000"},
+             {"--display-delay"},
+             {"--display-delay", ""},
+             {"--display-delay", "-1"},
+             {"--display-delay", "201"},
+             {"--display-delay", "12.5"},
+             {"--display-delay", "20ms"},
+             {"--frame-stats", "--display-delay", "x"},
          }) {
         CAPTURE(args);
         const Outcome outcome = run(args);

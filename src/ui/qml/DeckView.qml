@@ -17,7 +17,7 @@ Column {
 
     PlainLabel {
         text: "Deck " + (view.index + 1)
-        color: "#8a8a94"
+        color: Colors.dim_text
     }
 
     PlainLabel {
