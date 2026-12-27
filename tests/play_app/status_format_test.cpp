@@ -60,7 +60,9 @@ TEST_CASE("Status lines: every field, in order", "[play_app][status]") {
                          .frames_ready = 22'050,
                          .position = 1234.5,
                          .rate = 1.02,
-                         .cue = 11'025.0};
+                         .cue = 11'025.0,
+                         .host_time = {},
+                         .output_latency = {}};
     snapshot.channels[2] = {.trim_db = -3.0, .fader = 0.5, .side = Side::B, .cue = true};
     snapshot.channels[0].side = Side::A;
     snapshot.mixer = {.crossfader = 0.25,

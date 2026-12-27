@@ -29,6 +29,7 @@ qt_add_qml_module(ks_ui
         raise.cpp
         raise.h
         run.cpp
+        waveform_renderer.cpp
         window.cpp)
 
 target_sources(ks_ui PUBLIC
@@ -36,11 +37,13 @@ target_sources(ks_ui PUBLIC
     BASE_DIRS include
     FILES
         include/ks/ui/run.h
+        include/ks/ui/waveform_renderer.h
         include/ks/ui/window.h)
 
 target_link_libraries(ks_ui
-    PUBLIC Qt6::Quick
-    PRIVATE ks::client ks::ipc ks::ui_model ks::warnings)
+    PUBLIC Qt6::Quick ks::ui_model
+    # QRhi's header is among Qt's private ones (ADR 0005 §10).
+    PRIVATE Qt6::GuiPrivate ks::client ks::ipc ks::warnings)
 
 # Without Qt's macros `signals`, `slots`, and `emit`: ks::ipc has a member named
 # `slots`. Q_SIGNALS, Q_SLOTS, and Q_EMIT are the same.

@@ -47,7 +47,7 @@ std::expected<QQuickWindow*, std::string> load_window(QQmlApplicationEngine& eng
 }
 
 void connect_window(QQmlApplicationEngine& engine, const std::filesystem::path& runtime_dir,
-                    WindowEvents events) {
+                    WindowEvents events, WindowOptions /*options*/) {
     auto* const backend = engine.singletonInstance<Backend*>("KoolSpin", "Backend");
     auto* const window = engine.rootObjects().isEmpty()
                              ? nullptr

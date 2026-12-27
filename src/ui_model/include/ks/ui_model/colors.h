@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// Every colour the window uses (specs/waveforms/spec.md requirement 15). The
+/// waveforms' shader and the QML take theirs from here, so changing one is a
+/// change to one line.
+
+#include <cstdint>
+
+namespace ks::ui_model {
+
+/// An opaque colour, in sRGB.
+struct Color {
+    std::uint8_t red = 0;
+    std::uint8_t green = 0;
+    std::uint8_t blue = 0;
+
+    friend bool operator==(const Color&, const Color&) = default;
+};
+
+/// The colour written as `0xRRGGBB`.
+[[nodiscard]] constexpr Color rgb(std::uint32_t code) noexcept {
+    return Color{.red = static_cast<std::uint8_t>((code >> 16U) & 0xFFU),
+                 .green = static_cast<std::uint8_t>((code >> 8U) & 0xFFU),
+                 .blue = static_cast<std::uint8_t>(code & 0xFFU)};
+}
+
+// ---- The waveforms -----------------------------------------------------------------
+
+/// The bands, each drawn over the one before.
+inline constexpr Color kLowBandColor = rgb(0x2861F2);
+inline constexpr Color kMidBandColor = rgb(0xFA992E);
+inline constexpr Color kHighBandColor = rgb(0xFAF7EB);
+/// Behind the waveforms.
+inline constexpr Color kRowColor = rgb(0x101014);
+/// The line under each row.
+inline constexpr Color kRowEdgeColor = rgb(0x33333A);
+/// The beat grid's lines.
+inline constexpr Color kGridLineColor = rgb(0x6E6E78);
+/// The lines at a track's start and its end.
+inline constexpr Color kTrackEdgeColor = rgb(0x8A8A94);
+inline constexpr Color kPlayheadColor = rgb(0xFF4040);
+
+// ---- The rest of the window --------------------------------------------------------
+
+inline constexpr Color kWindowColor = rgb(0x101014);
+inline constexpr Color kTextColor = rgb(0xE6E6EA);
+/// Labels, and what stands in for a waveform.
+inline constexpr Color kDimTextColor = rgb(0x8A8A94);
+/// The session's line.
+inline constexpr Color kWarningTextColor = rgb(0xFFB454);
+
+} // namespace ks::ui_model

@@ -118,6 +118,8 @@ DeckInfo deck_info(const ipc::DeckState& deck) noexcept {
         .position = real(deck.position),
         .rate = real(deck.rate),
         .cue = real(deck.cue),
+        .host_time = {},
+        .output_latency = {},
     };
 }
 

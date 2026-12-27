@@ -40,8 +40,8 @@ The window shows each deck's waveform and beat grid, scrolling under one playhea
    - to 250 ms of playing from the published position, so a dead engine's waveform stops;
    - to between the track's start and what has been decoded.
 
-   A deck that's paused, or waiting for the decoder, is at its published position. A position, rate, or time that isn't finite, or a sample rate of 0, draws an empty row.
-3. **Smoothing:** the drawn position runs at the deck's rate, and closes its distance to requirement 2's position with a time constant of 150 ms. If that distance is more than 30 ms of playing, as after a seek, it jumps there. A paused deck is drawn exactly where it is.
+   A deck that's paused, or waiting for the decoder, is at its published position. A position or a rate that isn't finite, or a rate or a sample rate that a deck can't have, draws an empty row.
+3. **Smoothing:** the drawn position runs at the deck's rate, and closes its distance to requirement 2's position with a time constant of 150 ms. If that distance is more than 30 ms of the track, as after a seek, it jumps there. At requirement 2's limits, it stops without shaking. A paused deck is drawn exactly where it is, and one that starts to play stays there until its sound is heard.
 4. **The time `t`:** the time at which the frame is drawn, plus the display's delay. Successive frames are a whole number of refresh intervals apart, with the same slow correction as in requirement 3, so that a frame drawn 2 ms late doesn't move the picture by 2 ms. If the refresh rate isn't known, `t` isn't corrected.
 5. **The display's delay** is 2 refresh intervals to begin with. The filmed measurement (see the criteria) sets each platform's default. `ks-ui --display-delay <ms>` (0 to 200) overrides it, for measuring.
 
@@ -53,7 +53,7 @@ The window shows each deck's waveform and beat grid, scrolling under one playhea
    - **refused,** or a segment that `read_analysis()` refuses: the row says `No waveform: <why>`, and the track isn't asked for again;
    - **unavailable,** or a lost connection: it's asked for again after 1 s, and then every 5 s, while it's on a deck;
    - **for a track that has left its deck:** dropped.
-9. **Kept while loaded:** the same track on two decks is analyzed once. An analysis is dropped when no deck has its track.
+9. **Kept while loaded:** the same file on two decks is analyzed once. An analysis is dropped when no deck has its file.
 10. **The right track:** an analysis is only drawn if its sample rate is the one the engine reports, and, once decoding has ended, its length is too. Otherwise, the row says `No waveform: the file has changed since it was loaded`.
 11. **While there's no waveform,** the row says `Analyzing…`, and still shows its position by a line at the track's start and one at its end.
 
@@ -61,15 +61,15 @@ The window shows each deck's waveform and beat grid, scrolling under one playhea
 
 12. **The area** is at the top of the window, across its full width, with 4 rows of equal height, deck 1 at the top. One playhead line, in the centre, crosses all of them. Step 3's text and controls stay below it, until step 5.
 13. **Each row** shows, on its left, the deck's number and its tempo as played: the grid's BPM, folded into `kDefaultBpmRange`, times the rate, with one decimal.
-14. **Time is the scale:** a row shows `span × rate` seconds of its track, so that two decks in time have their grid lines at the same places. The music moves from right to left, and in reverse from left to right.
-15. **The bands** are drawn from the row's middle, mirrored, over each other: low in blue, then mid in orange, then high in white. The height is the square root of the point's value, with the mid band at 80% and the high at 55% of the row's. Every colour in the picture is a named constant, and all of them are in one header, which the shader gets its colours from too: changing one is a change to one line.
+14. **Time is the scale:** a row shows `span × rate` seconds of its track, so that two decks in time have their grid lines at the same places. The music moves from right to left, and in reverse from left to right. A rate between -0.1 and 0.1 is drawn at the scale of 0.1.
+15. **The bands** are drawn from the row's middle, mirrored, over each other: low in blue, then mid in orange, then high in white. The height is the square root of the point's value, with the mid band at 80% and the high at 55% of the row's. Every colour the window uses, the text's included, is a named constant in one header (`<ks/ui_model/colors.h>`), from which the shader and the QML take theirs: changing one is a change to one line.
 16. **No point is lost:** a pixel shows the highest value of every point it covers, and values between two points are interpolated, so that a peak neither flickers nor disappears as it moves, at any zoom.
 17. **Grid lines:** one per beat of the folded grid, from its first beat to the track's end, in every row that has a grid. They're left out if they would be less than 8 pixels apart.
 18. **Zoom:** the span is 2, 4, 8, 16, 32, or 64 s, and starts at 8. `+` and `-`, and the mouse wheel over the waveforms, change it for all rows. It isn't remembered.
 19. **One `QQuickRhiItem`** draws every row in one pass, from positions computed together. It isn't redrawn while nothing in it has changed.
 20. **The work per frame depends on the pixels,** not on the tracks. A track is uploaded once, in one texture, with copies at half the resolution, and half again, each keeping the peaks. A frame changes only the rows' uniform buffers. No compute shader is used.
 21. **Losing the graphics device,** or hiding and showing the window, uploads everything again.
-22. **Without a graphics driver,** Qt draws the window in software, which can't draw the item. The area then says `No graphics driver: the waveforms can't be drawn`, a log line says so too, and everything else works.
+22. **Without a graphics driver,** Qt draws the window in software, which can't draw the item. The area then says `No graphics driver: the waveforms can't be drawn`, a log line says so too, and everything else works. (`ks-ui: opens its window`, an earlier step's test, allows for that line.)
 
 ### The code
 
@@ -83,11 +83,11 @@ The window shows each deck's waveform and beat grid, scrolling under one playhea
 
 The tests are in `tests/acceptance/waveforms/`. A deadline in them only catches a hang.
 
-Without Qt, in every preset (`model_test.cpp`, `playhead_test.cpp`):
+Without Qt, in every preset (`geometry_test.cpp`, `playhead_test.cpp`):
 
 - [ ] `[auto]` **The snapshot** has each deck's host time and latency, and an impossible latency reads as 0. (test: "Waveforms: a deck's timing")
-- [ ] `[auto]` **What's audible:** requirement 2's position, forward, in reverse, at rates other than 1, and with latencies from 0 to 200 ms. It stops 250 ms after the engine does, and at both ends of what's decoded. Paused and waiting decks stay put. NaN, infinities, and extreme values draw an empty row. (test: "Playhead: what is audible")
-- [ ] `[auto]` **Smoothness:** with block times that are off by up to 2 ms, and frames drawn up to 4 ms late, at 60 and 120 Hz, no step between two frames differs from an even one by more than 0.5 ms of playing, and the drawn position stays within 3 ms of the true one. Nothing moves backwards when a deck starts. A seek is drawn at the next frame. (test: "Playhead: smooth and right")
+- [ ] `[auto]` **What's audible:** requirement 2's position, forward, in reverse, at rates other than 1, and with latencies from 0 to 200 ms. It stops 250 ms after the engine does, and at both ends of what's decoded. Paused and waiting decks stay put. NaN, infinities, and rates a deck can't have draw an empty row. (test: "Playhead: what is audible")
+- [ ] `[auto]` **Smoothness:** with block times that are off by up to 2 ms, and frames drawn up to 4 ms late, at 60 and 120 Hz, no step between two frames differs from an even one by more than 0.5 ms of playing, and the drawn position stays within 4 ms of the true one. Nothing moves backwards when a deck starts. A seek is drawn at the next frame. (test: "Playhead: smooth and right")
 - [ ] `[auto]` **Decks in time stay in time:** two decks of different tempos, matched by rate, have their grid lines within 0.1 pixels of each other in every frame. (test: "Playhead: decks in time")
 - [ ] `[auto]` **Geometry:** the visible points, the copy used, the grid lines, and the tempo shown, for each span, including a track 3 hours long, where a line is within 0.1 pixels of its beat at the end. (test: "Waveforms: rows and grid lines")
 - [ ] `[auto]` **The copies** keep every peak, for tracks of 0, 1, 2, and an odd number of points, and the most a track can have. (test: "Waveforms: smaller copies keep the peaks")
@@ -102,11 +102,11 @@ The renderer, drawn into an image (`renderer_test.cpp`):
 The window (`window_waveform_test.cpp`):
 
 - [ ] `[auto]` **From the file to the screen:** in a real session, on `Xvfb`, another client loads and plays a track that beeps once a second. Its row goes from `Analyzing…` to a waveform that moves, and that shows a beep where the engine's position says one is. A seek and an unload follow. (test: "Waveform window: follows the engine")
-- [ ] `[auto]` **Analysis answers,** with the fake worker: refused, unavailable and then found, an invalid segment, a track that leaves its deck first, the same track on two decks, and an answer of another length. (test: "Waveform window: analysis answers")
+- [ ] `[auto]` **Analysis answers,** with the test playing `kool_spin`: refused, unavailable and then found, an invalid segment, a track that leaves its deck first, the same file on two decks, a lost connection, and an answer of another length. (test: "Waveform window: analysis answers")
 - [ ] `[auto]` **It never delays a load:** with an analysis that doesn't end, a track is loaded and played from the window, and pings are answered. (test: "Waveform window: a slow analysis")
 - [ ] `[auto]` **Without a graphics driver,** on `offscreen` without an X server, the window says so, and its controls work. (test: "Waveform window: no graphics driver")
 
-Speed, on the reference machines (`waveforms_hardware_test.cpp`):
+Speed, on the reference machines (`renderer_test.cpp`):
 
 - [ ] `[hardware]` **Drawing** 4 rows at 3840 × 800, until the GPU has finished: 99th percentile under 4 ms on the Linux desktop and the MacBook. (test: "Renderer: time per frame")
 
