@@ -30,6 +30,7 @@
 #include <QWheelEvent>
 #include <Qt>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -99,6 +100,13 @@ private:
     int span_ = 0;
 };
 
+/// Takes pictures of deck 1's row until `right()` says that one is as it should
+/// be: how soon a new position is drawn depends on the machine. Whether one was.
+template <typename Right>
+bool shown(Window& window, Right right) {
+    return window.until([&] { return right(FirstRow{window}); });
+}
+
 /// Turns the mouse wheel over deck 2's row, by one click.
 void wheel(Window& window, int click) {
     const QQuickItem* const area = window.item("waveforms");
@@ -157,31 +165,29 @@ TEST_CASE("Waveform window: follows the engine", "[ui]") {
             const auto deck = playing->client.state.deck(0);
             return deck && std::abs(real_of(deck->position) - (seconds * kRate)) < 1.0;
         }));
-        // Two frames, at least.
-        window.pump(Milliseconds{200});
     };
     // A beep starts at the playhead, and the next is a second later: 1 kHz at
     // half scale is a mid band of 0.8 x 0.7 of the row.
     seek(5.0);
-    {
-        const FirstRow row{window};
-        for (const double beep : {-2.0, -1.0, 0.0, 1.0, 2.0}) {
-            CAPTURE(beep);
-            CHECK(row.has(ks::ui_model::kMidBandColor, beep + 0.05, 0.4));
+    CHECK(shown(window, [](const FirstRow& row) {
+        return std::ranges::all_of(std::array{-2.0, -1.0, 0.0, 1.0, 2.0}, [&](double beep) {
             // Not at half a second, where there's a grid line: 60 BPM is folded
             // into 120.
-            CHECK(row.has(ks::ui_model::kRowColor, beep + 0.3, 0.4));
-        }
-    }
+            return row.has(ks::ui_model::kMidBandColor, beep + 0.05, 0.4) &&
+                   row.has(ks::ui_model::kRowColor, beep + 0.3, 0.4);
+        });
+    }));
     seek(12.5);
-    {
-        const FirstRow row{window};
-        CHECK(row.has(ks::ui_model::kRowColor, 0.05, 0.4));
-        CHECK(row.has(ks::ui_model::kMidBandColor, 0.55, 0.4));
-    }
+    CHECK(shown(window, [](const FirstRow& row) {
+        return row.has(ks::ui_model::kRowColor, 0.05, 0.4) &&
+               row.has(ks::ui_model::kMidBandColor, 0.55, 0.4);
+    }));
     // Before the start, there's nothing.
     seek(0.0);
-    CHECK(FirstRow{window}.has(ks::ui_model::kRowColor, -0.95, 0.4));
+    CHECK(shown(window, [](const FirstRow& row) {
+        return row.has(ks::ui_model::kMidBandColor, 0.05, 0.4) &&
+               row.has(ks::ui_model::kRowColor, -0.95, 0.4);
+    }));
 
     // It moves while it plays, and stands still while it doesn't.
     const QImage still = FirstRow{window}.picture();
@@ -207,12 +213,15 @@ TEST_CASE("Waveform window: follows the engine", "[ui]") {
     wheel(window, -1);
     CHECK(span(window) == 16);
     seek(5.0);
-    CHECK(FirstRow{window}.has(ks::ui_model::kMidBandColor, 3.05, 0.4));
+    CHECK(shown(window, [](const FirstRow& row) {
+        return row.has(ks::ui_model::kMidBandColor, 3.05, 0.4) &&
+               row.has(ks::ui_model::kRowColor, 3.3, 0.4);
+    }));
 
     CHECK(holds<msg::DeckUnloaded>(ask(playing->client, msg::UnloadDeck{.deck = 0})));
     REQUIRE(window.says("deck1Name", "empty"));
-    window.pump(Milliseconds{200});
-    CHECK(FirstRow{window}.has(ks::ui_model::kRowColor, 0.05, 0.4));
+    CHECK(shown(window,
+                [](const FirstRow& row) { return row.has(ks::ui_model::kRowColor, 0.05, 0.4); }));
     CHECK(window.text("deck1Waveform").empty());
 }
 
