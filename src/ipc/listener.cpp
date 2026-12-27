@@ -264,4 +264,22 @@ std::expected<uid_t, std::error_code> peer_user_id(int socket) {
 #endif
 }
 
+std::expected<pid_t, std::error_code> peer_process_id(int socket) {
+#ifdef __linux__
+    ucred credentials{};
+    socklen_t size = sizeof credentials;
+    if (::getsockopt(socket, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0) {
+        return std::unexpected{last_error()};
+    }
+    return credentials.pid;
+#else
+    pid_t pid = 0;
+    socklen_t size = sizeof pid;
+    if (::getsockopt(socket, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) != 0) {
+        return std::unexpected{last_error()};
+    }
+    return pid;
+#endif
+}
+
 } // namespace ks::ipc

@@ -2,7 +2,11 @@
 
 #include <ks/ui/run.h>
 
+#include <ks/ipc/log.h>
+#include <ks/ipc/runtime_dir.h>
 #include <ks/ui/window.h>
+
+#include "log.h"
 
 #include <QGuiApplication>
 #include <QObject>
@@ -12,27 +16,40 @@
 #include <QString>
 #include <QtGlobal>
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <memory>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace ks::ui {
 
 namespace {
 
 constexpr std::string_view kUsage =
-    "Usage: ks-ui [Qt's options]\n"
+    "Usage: ks-ui [options] [Qt's options]\n"
     "       ks-ui --help\n"
     "\n"
-    "kool_spin's desktop UI. For now, it opens an empty window.\n"
+    "kool_spin's desktop UI: a window that shows the decks, and loads and plays\n"
+    "them. kool_spin --ui starts it. Started by hand, it connects to the kool_spin\n"
+    "that is running, or waits for one.\n"
     "\n"
-    "  -platform <name>   Qt's: the display to use, such as wayland, xcb, cocoa,\n"
-    "                     or offscreen. Qt takes its other options too.\n"
-    "  --help             print this and exit\n";
+    "  --runtime-dir <path>  kool_spin's runtime directory (default:\n"
+    "                        $XDG_RUNTIME_DIR/kool_spin on Linux, $TMPDIR/kool_spin\n"
+    "                        on macOS)\n"
+    "  --log-fd <n>          write log lines to this log segment, which kool_spin\n"
+    "                        passes, rather than to standard error\n"
+    "  -platform <name>      Qt's: the display to use, such as wayland, xcb, cocoa,\n"
+    "                        or offscreen. Qt takes its other options too.\n"
+    "  --help                print this and exit\n";
 
 std::string_view name_of(QSGRendererInterface::GraphicsApi api) {
     switch (api) {
@@ -58,6 +75,54 @@ std::string_view name_of(QSGRendererInterface::GraphicsApi api) {
     return "unknown graphics";
 }
 
+/// ks-ui's own options.
+struct Options {
+    std::filesystem::path runtime_dir;
+    std::optional<int> log_fd;
+};
+
+/// Takes ks-ui's own options out of `argc` and `argv`, and leaves the rest to
+/// Qt. Says what's wrong with one.
+std::expected<Options, std::string> take_options(int& argc, char** argv) {
+    const std::span<char*> all{argv, static_cast<std::size_t>(argc)};
+    Options options;
+    std::vector<char*> rest;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const std::string_view name = all[i];
+        if (i == 0 || (name != "--runtime-dir" && name != "--log-fd")) {
+            rest.push_back(all[i]);
+            continue;
+        }
+        if (++i == all.size()) {
+            return std::unexpected{std::format("{} needs a value", name)};
+        }
+        const std::string_view value = all[i];
+        if (name == "--runtime-dir") {
+            if (value.empty()) {
+                return std::unexpected{std::string{"--runtime-dir needs a path"}};
+            }
+            options.runtime_dir = value;
+            continue;
+        }
+        int fd = -1;
+        const char* const last = std::to_address(value.end());
+        const auto [end, error] = std::from_chars(std::to_address(value.begin()), last, fd);
+        if (error != std::errc{} || end != last || fd < 0) {
+            return std::unexpected{std::format("--log-fd takes a descriptor, not '{}'", value)};
+        }
+        options.log_fd = fd;
+    }
+    std::ranges::copy(rest, all.begin());
+    if (rest.size() < all.size()) {
+        all[rest.size()] = nullptr;
+    }
+    argc = static_cast<int>(rest.size());
+    if (options.runtime_dir.empty()) {
+        options.runtime_dir = ipc::default_runtime_directory_path();
+    }
+    return options;
+}
+
 } // namespace
 
 int main_entry(int& argc, char** argv, std::ostream& out, std::ostream& err) {
@@ -71,8 +136,28 @@ int main_entry(int& argc, char** argv, std::ostream& out, std::ostream& err) {
         return kExitOk;
     }
 
+    const std::expected<Options, std::string> options = take_options(argc, argv);
+    if (!options) {
+        err << "ks-ui: " << options.error() << " (see ks-ui --help)\n";
+        return kExitUsage;
+    }
+    // Before Qt starts, so that its messages, such as that there's no display,
+    // are in the log (specs/ui-process/spec.md requirement 19).
+    Log log{err};
+    if (options->log_fd) {
+        if (const auto opened = log.open(*options->log_fd); !opened) {
+            err << "ks-ui: can't use descriptor " << *options->log_fd
+                << " as the log: " << opened.error() << '\n';
+            return kExitUsage;
+        }
+    }
+    const QtMessages messages{log};
+
     // Takes Qt's own options out of argc and argv.
     const QGuiApplication application{argc, argv};
+    // The Backend decides when the program ends, which can be some time after
+    // the window has closed.
+    QGuiApplication::setQuitOnLastWindowClosed(false);
     if (!arguments().empty()) {
         err << "ks-ui: unexpected argument '" << arguments().front() << "' (see ks-ui --help)\n";
         return kExitUsage;
@@ -81,7 +166,7 @@ int main_entry(int& argc, char** argv, std::ostream& out, std::ostream& err) {
     QQmlApplicationEngine engine;
     const std::expected<QQuickWindow*, std::string> loaded = load_window(engine);
     if (!loaded) {
-        err << "ks-ui: can't open the window: " << loaded.error() << '\n';
+        log.write(ipc::LogLevel::Error, "can't open the window: " + loaded.error());
         return kExitFailed;
     }
 
@@ -89,13 +174,16 @@ int main_entry(int& argc, char** argv, std::ostream& out, std::ostream& err) {
     // lives on this one, so that's where the line is written.
     QObject::connect(
         *loaded, &QQuickWindow::frameSwapped, &application,
-        [&err, window = *loaded] {
-            err << std::format("ks-ui: window open (Qt {}, {}, {})\n", qVersion(),
-                               QGuiApplication::platformName().toStdString(),
-                               name_of(window->rendererInterface()->graphicsApi()))
-                << std::flush;
+        [&log, window = *loaded] {
+            log.write(ipc::LogLevel::Info,
+                      std::format("window open (Qt {}, {}, {})", qVersion(),
+                                  QGuiApplication::platformName().toStdString(),
+                                  name_of(window->rendererInterface()->graphicsApi())));
         },
         Qt::SingleShotConnection);
+    connect_window(engine, options->runtime_dir,
+                   {.log = [&log](std::string_view line) { log.write(ipc::LogLevel::Info, line); },
+                    .finished = [] { QGuiApplication::exit(kExitOk); }});
     return QGuiApplication::exec();
 }
 

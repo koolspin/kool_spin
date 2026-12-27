@@ -148,6 +148,9 @@ std::optional<std::filesystem::path>* path_field(Options& options, std::string_v
     if (option == "--worker") {
         return &options.worker;
     }
+    if (option == "--ui-program") {
+        return &options.ui_program;
+    }
     return nullptr;
 }
 
@@ -157,7 +160,8 @@ bool takes_value(Options& options, std::string_view arg) {
            arg == "--crash-window" || arg == "--ready-timeout" || arg == "--hang-timeout" ||
            arg == "--ping-interval" || arg == "--journal-interval" ||
            arg == "--journal-stall-after" || arg == "--inhibit-command" ||
-           arg == "--library-workers" || arg == "--library-job-timeout";
+           arg == "--library-workers" || arg == "--library-job-timeout" ||
+           arg == "--ui-hang-timeout" || arg == "--ui-start-timeout";
 }
 
 /// Applies `value` to the option `arg`, one of those takes_value() accepts.
@@ -193,6 +197,12 @@ std::expected<void, std::string> apply_value(Options& options, std::string_view 
     if (arg == "--library-job-timeout") {
         return set_milliseconds(options.library_job_timeout_ms, arg, value);
     }
+    if (arg == "--ui-hang-timeout") {
+        return set_milliseconds(options.ui_hang_timeout_ms, arg, value);
+    }
+    if (arg == "--ui-start-timeout") {
+        return set_milliseconds(options.ui_start_timeout_ms, arg, value);
+    }
     return set_track_memory(options.track_memory_mib, value);
 }
 
@@ -207,6 +217,9 @@ bool* flag_of(Options& options, std::string_view arg) {
     if (arg == "--new-session") {
         return &options.new_session;
     }
+    if (arg == "--ui") {
+        return &options.ui;
+    }
     return nullptr;
 }
 
@@ -219,7 +232,12 @@ std::string usage() {
            "tracks, which ks-worker decodes. Stops everything with a fade-out on\n"
            "SIGINT (Ctrl-C), SIGTERM, or SIGHUP, or when a client asks.\n"
            "\n"
+           "With --ui, it opens the window too: ks-ui, which is restarted if it\n"
+           "crashes. While a session is running, kool_spin --ui brings its window to\n"
+           "the front, or opens one, and exits.\n"
+           "\n"
            "Options:\n"
+           "  --ui                  open the window\n"
            "  --runtime-dir <path>  the runtime directory (default: $XDG_RUNTIME_DIR/kool_spin\n"
            "                        on Linux, $TMPDIR/kool_spin on macOS)\n"
            "  --state-dir <path>    the state folder, which holds the session journal, and\n"
@@ -261,14 +279,36 @@ std::string usage() {
            "  --library-job-timeout <ms>\n"
            "                        for tests: how long reading one file for the library\n"
            "                        may take (default: 300000)\n"
+           "  --ui-program <path>   for tests: the ks-ui program (default: ks-ui next to\n"
+           "                        kool_spin)\n"
+           "  --ui-hang-timeout <ms>\n"
+           "                        for tests: how long the window may take to answer before\n"
+           "                        ks-ui is killed (default: 10000)\n"
+           "  --ui-start-timeout <ms>\n"
+           "                        for tests: how long ks-ui may take to connect before it\n"
+           "                        is killed (default: 30000)\n"
            "  --help                print this text and exit\n"
            "\n"
            "Everything after -- goes to ks-engine: --backend, --device, --rate,\n"
            "--channels, and --period (see ks-engine --help).\n"
            "\n"
-           "Exit codes: 0 stopped cleanly, 1 couldn't start, 2 usage error, 3 the\n"
-           "engine kept failing or didn't stop.\n";
+           "Exit codes: 0 stopped cleanly, 1 couldn't start or open the window, 2 usage\n"
+           "error, 3 the engine kept failing or didn't stop.\n";
 }
+
+namespace {
+
+/// Takes everything after "--", for ks-engine.
+void take_engine_args(Options& options, std::span<const std::string_view> args) {
+    if (!args.empty()) {
+        options.session_options.emplace_back("the engine's options");
+    }
+    for (const std::string_view arg : args) {
+        options.engine_args.emplace_back(arg);
+    }
+}
+
+} // namespace
 
 std::expected<Options, std::string> parse_options(std::span<const std::string_view> args) {
     Options options;
@@ -279,10 +319,11 @@ std::expected<Options, std::string> parse_options(std::span<const std::string_vi
             return options;
         }
         if (arg == "--") {
-            for (const std::string_view engine_arg : args.subspan(i + 1)) {
-                options.engine_args.emplace_back(engine_arg);
-            }
+            take_engine_args(options, args.subspan(i + 1));
             return options;
+        }
+        if (arg != "--ui" && arg != "--runtime-dir") {
+            options.session_options.emplace_back(arg);
         }
         if (bool* const flag = flag_of(options, arg)) {
             if (*flag) {

@@ -1,0 +1,21 @@
+# ks::ui_model: what the desktop UI shows and decides, without Qt, so that
+# every preset builds and tests it (ADR 0005 §10, specs/ui-process/spec.md
+# requirement 28).
+
+add_library(ks_ui_model STATIC
+    decks.cpp
+    session_line.cpp
+    text.cpp)
+add_library(ks::ui_model ALIAS ks_ui_model)
+
+target_sources(ks_ui_model PUBLIC
+    FILE_SET HEADERS
+    BASE_DIRS include
+    FILES
+        include/ks/ui_model/decks.h
+        include/ks/ui_model/session_line.h
+        include/ks/ui_model/text.h)
+
+target_link_libraries(ks_ui_model
+    PUBLIC ks::client ks::ipc
+    PRIVATE ks::warnings)

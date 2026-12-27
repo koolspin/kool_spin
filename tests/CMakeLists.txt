@@ -45,11 +45,12 @@ ks_add_test(ks_client_tests
     SOURCES
         client/command_test.cpp
         client/decode_queue_test.cpp
+        client/event_queue_test.cpp
         client/read_queue_test.cpp
         client/session_test.cpp
         client/snapshot_test.cpp
     LIBRARIES ks::client)
-# ks::client's private headers, decode_queue.h and read_queue.h.
+# ks::client's private headers, such as decode_queue.h.
 target_include_directories(ks_client_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/client)
 
 ks_add_test(ks_play_app_tests
@@ -106,6 +107,7 @@ ks_add_test(ks_ipc_tests
     SOURCES
         ipc/log_format_test.cpp
         ipc/log_test.cpp
+        ipc/peer_test.cpp
         ipc/region_test.cpp
         ipc/seqlock_test.cpp
         ipc/spsc_ring_test.cpp
@@ -184,9 +186,11 @@ ks_add_test(ks_supervisor_tests
             supervisor/run_logs_test.cpp
             supervisor/keep_awake_test.cpp
             supervisor/library_jobs_test.cpp
+            supervisor/show_window_test.cpp
             supervisor/signals_test.cpp
+            supervisor/ui_options_test.cpp
     LIBRARIES ks::supervisor)
-# library_jobs_test.cpp tests ks::supervisor's private library_jobs.h.
+# ks::supervisor's private headers, library_jobs.h and show_window.h.
 target_include_directories(ks_supervisor_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/apps/supervisor)
 # run_logs_test.cpp runs the real engine to a starting failure, and
@@ -215,6 +219,15 @@ target_compile_definitions(ks_worker_app_tests PRIVATE
     KS_READ_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/acceptance/read-job/data"
     KS_DECODE_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/acceptance/decode-worker/data")
 add_dependencies(ks_worker_app_tests ks-worker)
+
+if(KS_BUILD_UI)
+    ks_add_test(ks_ui_tests
+        SOURCES ui/log_test.cpp
+                ui/run_test.cpp
+        LIBRARIES ks::ipc ks::ui)
+    # ks::ui's private headers, such as log.h.
+    target_include_directories(ks_ui_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/ui)
+endif()
 
 ks_add_test(ks_tone_tests
     SOURCES

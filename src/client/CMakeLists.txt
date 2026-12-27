@@ -6,6 +6,7 @@ add_library(ks_client STATIC
     analysis.cpp
     analysis_queue.h
     command.cpp
+    controls.cpp
     decode_queue.h
     read_queue.h
     session.cpp
@@ -18,6 +19,7 @@ target_sources(ks_client PUBLIC
     FILES
         include/ks/client/analysis.h
         include/ks/client/command.h
+        include/ks/client/controls.h
         include/ks/client/session.h
         include/ks/client/snapshot.h)
 

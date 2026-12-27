@@ -12,7 +12,9 @@
 #include <ks/ipc/spsc_ring.h>
 
 #include "analysis_queue.h"
+#include "controls_impl.h"
 #include "decode_queue.h"
+#include "event_queue.h"
 #include "read_queue.h"
 #include <fcntl.h>
 #include <poll.h>
@@ -34,7 +36,6 @@ namespace ks::client {
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using Producer = ipc::RingProducer<ipc::CommandSlot, ipc::kCommandRingCapacity>;
 
 /// The most a snapshot() takes in all (requirement 17), and the most one
 /// read of the status block takes.
@@ -140,6 +141,8 @@ struct Session::Impl {
     ReadQueue reads;
     /// The AnalyzeFiles sent, and their answers not yet taken.
     AnalysisQueue analyses;
+    /// What next_event() returns (specs/ui-process/spec.md requirement 22).
+    EventQueue events;
     /// The command-ring segment, mapped read-write, once open_ring() has
     /// succeeded.
     std::optional<ipc::Region> ring_region;
@@ -332,10 +335,11 @@ struct Session::Impl {
         }
     }
 
-    /// Keeps `incoming` if a later call returns it: a notification, or an
-    /// answer to a ReadFile or an AnalyzeFile. Anything else is ignored.
+    /// Keeps `incoming` if a later call returns it: an event, a notification,
+    /// or an answer to a ReadFile or an AnalyzeFile. Anything else is ignored.
     void keep(Incoming& incoming) {
-        if (!reads.offer(incoming.message) && !analyses.offer(incoming.message, incoming.fds)) {
+        if (!events.offer(incoming.message) && !reads.offer(incoming.message) &&
+            !analyses.offer(incoming.message, incoming.fds)) {
             pending.offer(incoming.message);
         }
     }
@@ -400,12 +404,13 @@ struct Session::Impl {
                 }
                 return Incoming{.message = std::move(*message), .fds = std::move((*received)->fds)};
             }
-            if (Clock::now() >= deadline) {
-                return std::optional<Incoming>{};
-            }
-            // A ReadFile may still be waiting to be written (start_read()).
+            // A request may still be waiting to be written (start_read(),
+            // start_load()).
             if (const auto flushed = open.flush(); !flushed) {
                 return std::unexpected{lost_writing(flushed.error())};
+            }
+            if (Clock::now() >= deadline) {
+                return std::optional<Incoming>{};
             }
             pollfd ready{.fd = open.socket(),
                          .events =
@@ -440,7 +445,9 @@ struct Session::Impl {
                 return std::unexpected{make_error(ErrorKind::Timeout, "no reply in time")};
             }
             ipc::Message& got = (*incoming)->message;
-            if (got.request_id != id) {
+            // The supervisor numbers its own requests, so one of them may have
+            // this ID too.
+            if (got.request_id != id || EventQueue::from_supervisor(got)) {
                 keep(**incoming);
                 continue;
             }
@@ -470,6 +477,60 @@ struct Session::Impl {
             }
             if (!*incoming) {
                 return std::unexpected{make_error(ErrorKind::Timeout, "no DecodeEnded in time")};
+            }
+            keep(**incoming);
+        }
+    }
+
+    /// Queues `message`, and writes what the socket takes: receive_until()
+    /// writes the rest.
+    std::expected<void, Error> post(const ipc::Message& message) {
+        const std::expected<ipc::Frame, ipc::MessageError> frame = ipc::encode(message);
+        if (!frame) {
+            return std::unexpected{
+                make_error(ErrorKind::InvalidArgument, "can't encode the message")};
+        }
+        if (!connection) {
+            return std::unexpected{no_connection()};
+        }
+        if (const auto queued = connection->send(*frame, {}); !queued) {
+            return std::unexpected{fail(connection_error(queued.error()))};
+        }
+        if (const auto flushed = connection->flush(); !flushed) {
+            return std::unexpected{lost_writing(flushed.error())};
+        }
+        return {};
+    }
+
+    /// Posts a request whose answer next_event() returns, and returns its ID.
+    template <typename Body>
+    std::expected<std::uint32_t, Error> start(Body body) {
+        const std::uint32_t id = next_request_id++;
+        events.sent(id);
+        if (auto posted = post(ipc::Message{.request_id = id, .body = std::move(body)}); !posted) {
+            events.forget(id);
+            return std::unexpected{std::move(posted.error())};
+        }
+        return id;
+    }
+
+    /// The first event kept, or the next to arrive by `deadline`.
+    std::expected<ipc::Message, Error> next_event(Clock::time_point deadline) {
+        events.enable();
+        while (true) {
+            if (std::optional<ipc::Message> first = events.take()) {
+                return std::move(*first);
+            }
+            auto incoming = receive_until(deadline);
+            if (!incoming) {
+                // What came before the connection was lost, first.
+                if (std::optional<ipc::Message> last = events.take()) {
+                    return std::move(*last);
+                }
+                return std::unexpected{incoming.error()};
+            }
+            if (!*incoming) {
+                return std::unexpected{make_error(ErrorKind::Timeout, "no event in time")};
             }
             keep(**incoming);
         }
@@ -641,22 +702,7 @@ Result<std::uint64_t> Session::send(const Command& command) {
     if (!impl_->producer) {
         return std::unexpected{make_error(ErrorKind::NoRing, "the session has no ring")};
     }
-    Producer& producer = *impl_->producer;
-    if (producer.corrupt()) {
-        return std::unexpected{make_error(ErrorKind::RingUnavailable, "the ring is corrupt")};
-    }
-    const std::uint64_t sequence = impl_->next_sequence;
-    const ipc::CommandSlot slot{.sequence = sequence,
-                                .type = static_cast<std::uint32_t>(command.type),
-                                .target = command.target,
-                                .payload = command.payload};
-    if (!producer.try_push(slot)) {
-        return std::unexpected{make_error(ErrorKind::RingUnavailable, producer.corrupt()
-                                                                          ? "the ring is corrupt"
-                                                                          : "the ring is full")};
-    }
-    ++impl_->next_sequence;
-    return sequence;
+    return push_command(*impl_->producer, impl_->next_sequence, command);
 }
 
 Result<Applied> Session::wait_applied(std::uint64_t sequence, Milliseconds timeout) {
@@ -774,6 +820,94 @@ Result<AnalysisAnswer> Session::next_analysis(Milliseconds timeout) {
                                               "no file is being analyzed");
 }
 
+Result<std::uint32_t> Session::start_attach_ui() {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    impl_->events.take_decode_ended();
+    return impl_->start(ipc::msg::AttachUi{});
+}
+
+Result<std::uint32_t> Session::start_watch_decks() {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    impl_->events.take_decode_ended();
+    return impl_->start(ipc::msg::WatchDecks{});
+}
+
+Result<std::uint32_t> Session::start_load(std::uint32_t deck, const std::string& path) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->start(ipc::msg::LoadFile{.deck = deck, .path = path});
+}
+
+Result<std::uint32_t> Session::start_unload(std::uint32_t deck) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->start(ipc::msg::UnloadDeck{.deck = deck});
+}
+
+Result<std::uint32_t> Session::start_stop() {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->start(ipc::msg::Stop{});
+}
+
+Result<ipc::Message> Session::next_event(Milliseconds timeout) {
+    const Clock::time_point deadline = Clock::now() + timeout;
+    if (!impl_) {
+        return std::unexpected{closed_error()};
+    }
+    return impl_->next_event(deadline);
+}
+
+Result<void> Session::answer_ping(std::uint32_t request_id) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->post({.request_id = request_id, .body = ipc::msg::Pong{}});
+}
+
+Result<void> Session::answer_show(std::uint32_t request_id) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->post({.request_id = request_id, .body = ipc::msg::UiShown{}});
+}
+
+Result<void> Session::answer_stop(std::uint32_t request_id) {
+    if (std::optional<Error> error = Impl::unreachable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    return impl_->post({.request_id = request_id, .body = ipc::msg::Done{}});
+}
+
+int Session::socket() const noexcept {
+    return impl_ && impl_->connection ? impl_->connection->socket() : -1;
+}
+
+Result<Controls> Session::take_controls() {
+    if (std::optional<Error> error = Impl::unusable(impl_.get())) {
+        return std::unexpected{std::move(*error)};
+    }
+    std::optional<ipc::Region> region = std::exchange(impl_->state_region, std::nullopt);
+    if (impl_->state == nullptr || !region) {
+        return std::unexpected{closed_error()};
+    }
+    auto controls = std::make_unique<Controls::Impl>(Controls::Impl{
+        .state_region = std::move(*region),
+        .state = std::exchange(impl_->state, nullptr),
+        .ring_region = std::exchange(impl_->ring_region, std::nullopt),
+        .producer = std::exchange(impl_->producer, std::nullopt),
+        .next_sequence = impl_->next_sequence,
+    });
+    return Controls{std::move(controls)};
+}
+
 bool Session::connected() const noexcept {
     return impl_ && impl_->connection.has_value();
 }
@@ -783,6 +917,7 @@ void Session::close() noexcept {
         impl_->drop();
         impl_->reads.clear();
         impl_->analyses.clear();
+        impl_->events.clear();
         // Kept short, so the copy fits the string's own buffer and can't
         // throw.
         impl_->failed =

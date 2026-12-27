@@ -29,7 +29,9 @@
 
 namespace {
 
-/// The arguments of a program without any. Asks Qt for its offscreen
+/// ks-ui's arguments, with a runtime directory in which no kool_spin runs: the
+/// default is the developer's own session, which closing the window would stop
+/// (specs/ui-process/spec.md requirement 27). Asks Qt for its offscreen
 /// platform, whatever the environment says, so no test opens a window on the
 /// developer's desktop.
 class Arguments {
@@ -41,8 +43,10 @@ public:
 
 private:
     std::string name_ = "ks-ui";
-    std::array<char*, 2> argv_{name_.data(), nullptr};
-    int argc_ = 1;
+    std::string option_ = "--runtime-dir";
+    std::string dir_ = "/nonexistent/kool_spin";
+    std::array<char*, 4> argv_{name_.data(), option_.data(), dir_.data(), nullptr};
+    int argc_ = 3;
 };
 
 /// The windows that close_when_shown() closed.

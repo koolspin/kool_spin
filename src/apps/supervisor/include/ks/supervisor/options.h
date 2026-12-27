@@ -83,6 +83,21 @@ struct Options {
     /// kAnalysisJobTimeout, for tests (requirement 9;
     /// specs/analysis-job/spec.md requirement 24). 1 to 3,600,000.
     std::optional<std::uint64_t> library_job_timeout_ms;
+    /// `--ui`: start ks-ui, and restart it if it ends; or, while a session is
+    /// running, bring its window to the front (specs/ui-process/spec.md
+    /// requirements 5 and 13).
+    bool ui = false;
+    /// `--ui-program <path>`: the ks-ui executable, for tests (requirement 6).
+    std::optional<std::filesystem::path> ui_program;
+    /// `--ui-hang-timeout <ms>` and `--ui-start-timeout <ms>`: replace
+    /// kUiHangTimeout and kUiStartTimeout, for tests (requirement 9). 1 to
+    /// 3,600,000.
+    std::optional<std::uint64_t> ui_hang_timeout_ms;
+    std::optional<std::uint64_t> ui_start_timeout_ms;
+    /// The options given that only a new session uses: all but --ui and
+    /// --runtime-dir. Another kool_spin --ui says that they had no effect
+    /// (requirement 13).
+    std::vector<std::string> session_options;
     /// Everything after "--", for ks-engine, unchecked.
     std::vector<std::string> engine_args;
     bool help = false;

@@ -19,6 +19,7 @@
 /// keeps growing.
 
 #include <ks/client/command.h>
+#include <ks/client/controls.h>
 #include <ks/client/snapshot.h>
 #include <ks/ipc/fd.h>
 #include <ks/ipc/messages.h>
@@ -254,6 +255,53 @@ public:
     /// kept for this. A Timeout error if none comes within `timeout`, and an
     /// InvalidArgument error if none is owed.
     [[nodiscard]] Result<AnalysisAnswer> next_analysis(Milliseconds timeout = Milliseconds{5'000});
+
+    // ---- Without waiting (specs/ui-process/spec.md requirement 22) ----
+    //
+    // Each start_ function sends a request and returns its request ID at once.
+    // The answer comes from next_event(), with everything that the supervisor
+    // sends by itself. A session that uses these can still make the calls
+    // above, which keep the events that arrive meanwhile for next_event().
+
+    /// Says that this process is the session's UI. Answered with UiAttached.
+    [[nodiscard]] Result<std::uint32_t> start_attach_ui();
+    /// Asks which file is on each deck. Answered with DeckFiles, and another,
+    /// with request ID 0, comes whenever that changes.
+    [[nodiscard]] Result<std::uint32_t> start_watch_decks();
+    /// As load_file(): answered with FileLoaded, and then a DecodeEnded.
+    [[nodiscard]] Result<std::uint32_t> start_load(std::uint32_t deck, const std::string& path);
+    /// As unload_deck(): answered with DeckUnloaded.
+    [[nodiscard]] Result<std::uint32_t> start_unload(std::uint32_t deck);
+    /// As stop(): answered with Done, once kool_spin has stopped.
+    [[nodiscard]] Result<std::uint32_t> start_stop();
+
+    /// The next event: the answer to a start_ function, which has its request
+    /// ID and may be an Error; or a DeckFiles, a DecodeEnded, a Ping, a
+    /// ShowUi, or a Stop from the supervisor. In the order they arrived. A
+    /// Timeout error if none comes within `timeout`, which may be 0. Once the
+    /// connection is lost, returns what has already arrived, and then the
+    /// error.
+    ///
+    /// A session that has called start_attach_ui() or start_watch_decks()
+    /// gets its DecodeEnded here, and next_decode_ended() returns none.
+    [[nodiscard]] Result<ipc::Message> next_event(Milliseconds timeout = Milliseconds{0});
+
+    /// Answers a Ping, a ShowUi, or a Stop from next_event(), whose request
+    /// ID is `request_id`, with a Pong, a UiShown, or a Done.
+    [[nodiscard]] Result<void> answer_ping(std::uint32_t request_id);
+    [[nodiscard]] Result<void> answer_show(std::uint32_t request_id);
+    [[nodiscard]] Result<void> answer_stop(std::uint32_t request_id);
+
+    /// The connection's socket, to wait on with poll() or the like before
+    /// next_event(); -1 once the connection is lost or the session is over.
+    [[nodiscard]] int socket() const noexcept;
+
+    /// Takes the ring, if there is one, and the engine's state out of the
+    /// session, for another thread to use. They work on when the session is
+    /// closed or destroyed. From then on, send() and wait_applied() return
+    /// NoRing here, and snapshot() Closed. Closed if they've been taken
+    /// already.
+    [[nodiscard]] Result<Controls> take_controls();
 
     /// False once a call has found the connection lost, or the session is
     /// over. Doesn't read the socket: it says what the last call found.

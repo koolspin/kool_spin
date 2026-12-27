@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "backend.h"
+
+#include <ks/client/command.h>
+#include <ks/client/controls.h>
+#include <ks/client/session.h>
+#include <ks/client/snapshot.h>
+#include <ks/ipc/messages.h>
+#include <ks/ipc/state.h>
+#include <ks/ui/window.h>
+#include <ks/ui_model/decks.h>
+#include <ks/ui_model/session_line.h>
+#include <ks/ui_model/text.h>
+
+#include "connector.h"
+#include "raise.h"
+
+#include <QObject>
+#include <QQuickWindow>
+#include <QString>
+#include <QThread>
+#include <QTimer>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <memory>
+#include <span>
+#include <string>
+#include <tuple>
+#include <utility>
+
+namespace ks::ui {
+
+namespace {
+
+/// How often the state is read while the window isn't drawn: out of sight, or
+/// behind a locked screen.
+constexpr std::chrono::milliseconds kIdleRefresh{100};
+/// How long kool_spin has to stop, once the window is closed (requirement 27).
+constexpr std::chrono::seconds kStopWait{5};
+
+} // namespace
+
+void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
+    if (text == text_ && can_load == can_load_ && can_play == can_play_) {
+        return;
+    }
+    text_ = std::move(text);
+    can_load_ = can_load;
+    can_play_ = can_play;
+    Q_EMIT changed();
+}
+
+Backend::Backend(QObject* parent) : QObject{parent} {
+    for (std::size_t i = 0; i < ipc::kStateDecks; ++i) {
+        // The Backend, their parent, deletes them.
+        decks_.append(std::make_unique<Deck>(this).release());
+        loading_.append(false);
+    }
+    session_line_ = QString::fromStdString(line_.text(ui_model::Clock::now()));
+    idle_.setInterval(kIdleRefresh);
+    QObject::connect(&idle_, &QTimer::timeout, this, [this] {
+        if (ui_model::Clock::now() - refreshed_ >= kIdleRefresh) {
+            refresh();
+        }
+    });
+}
+
+Backend::~Backend() {
+    thread_.quit();
+    thread_.wait();
+}
+
+void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
+                    WindowEvents events) {
+    if (active()) {
+        return;
+    }
+    window_ = &window;
+    events_ = std::move(events);
+    connector_ = std::make_unique<Connector>(runtime_dir).release();
+    connector_->moveToThread(&thread_);
+    QObject::connect(&thread_, &QThread::finished, connector_, &QObject::deleteLater);
+    QObject::connect(&thread_, &QThread::started, connector_, &Connector::connect_now);
+    QObject::connect(connector_, &Connector::connected, this, &Backend::on_connected);
+    QObject::connect(connector_, &Connector::lost, this, &Backend::on_lost);
+    QObject::connect(connector_, &Connector::files_changed, this, &Backend::on_files);
+    QObject::connect(connector_, &Connector::load_ended, this, &Backend::on_load_ended);
+    QObject::connect(connector_, &Connector::show_asked, this, &Backend::on_show);
+    QObject::connect(connector_, &Connector::stopped, this, &Backend::finish);
+    QObject::connect(connector_, &Connector::warned, this,
+                     [this](const QString& line) { log(line.toStdString()); });
+    QObject::connect(connector_, &Connector::refused, this, [this](const QString& why) {
+        log(why.toStdString());
+        finish();
+    });
+    // From this thread's event loop, which a hung window doesn't run
+    // (requirement 21).
+    QObject::connect(connector_, &Connector::pinged, this, [this](quint32 id) {
+        QMetaObject::invokeMethod(connector_, &Connector::answer_ping, id);
+    });
+    QObject::connect(connector_, &Connector::stop_asked, this, [this](quint32 id) {
+        QMetaObject::invokeMethod(connector_, &Connector::answer_stop, id);
+    });
+    thread_.setObjectName(QStringLiteral("session"));
+    thread_.start();
+    idle_.start();
+    Q_EMIT active_changed();
+}
+
+void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
+    controls_ = controls;
+    snapshot_ = {};
+    files_.clear();
+    loading_.fill(false);
+    has_files_ = false;
+    has_state_ = false;
+    logged_ = false;
+    line_.set_link(ui_model::Link::Connected);
+    refresh();
+}
+
+void Backend::on_lost() {
+    line_.set_link(ui_model::Link::Lost);
+    loading_.fill(false);
+    if (closing_) {
+        finish();
+        return;
+    }
+    refresh();
+}
+
+void Backend::on_files(const ipc::msg::DeckFiles& files) {
+    files_.update(files);
+    has_files_ = true;
+    refresh();
+}
+
+void Backend::on_load_ended(quint32 deck, const QString& error) {
+    loading_[deck] = false;
+    if (!error.isEmpty()) {
+        line_.request_failed(
+            std::format("Can't load on deck {}: {}", deck + 1, error.toStdString()));
+    }
+    refresh();
+}
+
+void Backend::on_show(quint32 id, const QString& token) {
+    if (window_ != nullptr && !closing_) {
+        raise_window(*window_, token);
+    }
+    QMetaObject::invokeMethod(connector_, &Connector::answer_show, id);
+}
+
+void Backend::refresh() {
+    if (!active() || finished_) {
+        return;
+    }
+    const ui_model::Clock::time_point now = ui_model::Clock::now();
+    refreshed_ = now;
+    if (controls_) {
+        has_state_ = controls_->read(snapshot_) || has_state_;
+        line_.beat(snapshot_.engine.heartbeat, now);
+    }
+    if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
+        logged_ = true;
+        for (const std::string& line : ui_model::showing_lines(snapshot_, files_)) {
+            log(line);
+        }
+    }
+    show();
+}
+
+void Backend::show() {
+    const ui_model::Clock::time_point now = ui_model::Clock::now();
+    const bool connected = line_.link() == ui_model::Link::Connected;
+    const bool has_ring = controls_ && controls_->has_ring() && line_.engine_alive(now);
+    qsizetype index = 0;
+    for (const client::DeckInfo& deck : snapshot_.decks) {
+        decks_[index]->update(ui_model::deck_text(deck, files_), connected && !loading_[index],
+                              has_ring && deck.loaded);
+        ++index;
+    }
+    QString line = QString::fromStdString(line_.text(now));
+    QString output = QString::fromStdString(ui_model::output_text(snapshot_.engine));
+    if (line != session_line_ || output != output_) {
+        session_line_ = std::move(line);
+        output_ = std::move(output);
+        Q_EMIT changed();
+    }
+}
+
+void Backend::load(int deck, const QString& path) {
+    if (deck < 0 || deck >= decks_.size() || !decks_[deck]->can_load()) {
+        return;
+    }
+    line_.request_sent();
+    if (path.startsWith(QLatin1Char{'/'})) {
+        loading_[deck] = true;
+        QMetaObject::invokeMethod(connector_, &Connector::load, static_cast<quint32>(deck), path);
+    } else {
+        line_.request_failed(
+            std::format("Can't load on deck {}: it needs the file's full path", deck + 1));
+    }
+    show();
+}
+
+void Backend::play_or_pause(int deck) {
+    if (deck < 0 || deck >= decks_.size() || !decks_[deck]->can_play()) {
+        return;
+    }
+    line_.request_sent();
+    if (const auto sent = controls_->send(
+            client::set_playing(static_cast<std::uint32_t>(deck), !decks_[deck]->playing()));
+        !sent) {
+        line_.request_failed(
+            std::format("Can't play or pause deck {}: {}", deck + 1, sent.error().text));
+    }
+    show();
+}
+
+ui_model::CloseDecision Backend::decide() const {
+    return ui_model::close_decision(line_.link(), line_.engine_alive(ui_model::Clock::now()),
+                                    snapshot_);
+}
+
+bool Backend::close() {
+    if (closing_) {
+        return false;
+    }
+    refresh();
+    const ui_model::CloseDecision decision = decide();
+    if (decision.ask) {
+        return true;
+    }
+    close_as(decision.then);
+    return false;
+}
+
+void Backend::close_confirmed() {
+    if (!closing_) {
+        close_as(decide().then);
+    }
+}
+
+void Backend::close_as(ui_model::Closing closing) {
+    closing_ = true;
+    if (window_ != nullptr) {
+        window_->hide();
+    }
+    switch (closing) {
+    case ui_model::Closing::StopSession:
+        QMetaObject::invokeMethod(connector_, &Connector::stop_session);
+        QTimer::singleShot(kStopWait, this, &Backend::finish);
+        return;
+    case ui_model::Closing::PauseDecks:
+        for (std::uint32_t deck = 0; controls_ && deck < ipc::kStateDecks; ++deck) {
+            // A full ring can't be helped: the window goes anyway.
+            std::ignore = controls_->send(client::set_playing(deck, false));
+        }
+        break;
+    case ui_model::Closing::Quit:
+        break;
+    }
+    finish();
+}
+
+void Backend::finish() {
+    if (std::exchange(finished_, true)) {
+        return;
+    }
+    closing_ = true;
+    idle_.stop();
+    if (events_.finished) {
+        events_.finished();
+    }
+}
+
+void Backend::log(const std::string& line) const {
+    if (events_.log) {
+        events_.log(line);
+    }
+}
+
+} // namespace ks::ui

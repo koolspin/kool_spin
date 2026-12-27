@@ -15,8 +15,19 @@ qt_add_qml_module(ks_ui
     # A folder named after the module, which qmllint needs too (tools/lint.sh).
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/KoolSpin"
     QML_FILES
+        qml/CloseQuestion.qml
+        qml/DeckView.qml
         qml/Main.qml
+        qml/PlainLabel.qml
     SOURCES
+        backend.cpp
+        backend.h
+        connector.cpp
+        connector.h
+        log.cpp
+        log.h
+        raise.cpp
+        raise.h
         run.cpp
         window.cpp)
 
@@ -29,7 +40,14 @@ target_sources(ks_ui PUBLIC
 
 target_link_libraries(ks_ui
     PUBLIC Qt6::Quick
-    PRIVATE ks::warnings)
+    PRIVATE ks::client ks::ipc ks::ui_model ks::warnings)
+
+# Without Qt's macros `signals`, `slots`, and `emit`: ks::ipc has a member named
+# `slots`. Q_SIGNALS, Q_SLOTS, and Q_EMIT are the same.
+target_compile_definitions(ks_ui PRIVATE QT_NO_KEYWORDS)
+
+# The generated code that registers the types includes their headers.
+target_include_directories(ks_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # The module's plugin, which window.cpp imports, is a library of its own that
 # links to ks_ui, so whoever uses ks::ui needs both.

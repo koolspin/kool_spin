@@ -85,4 +85,8 @@ connect_to_supervisor(const std::filesystem::path& runtime_dir, uid_t expected_u
 /// the supervisor's socket: SO_PEERCRED on Linux, getpeereid() on macOS.
 [[nodiscard]] std::expected<uid_t, std::error_code> peer_user_id(int socket);
 
+/// Its process ID, as it was when it connected: SO_PEERCRED on Linux,
+/// LOCAL_PEERPID on macOS (specs/ui-process/spec.md requirement 3).
+[[nodiscard]] std::expected<pid_t, std::error_code> peer_process_id(int socket);
+
 } // namespace ks::ipc

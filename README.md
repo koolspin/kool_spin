@@ -47,6 +47,16 @@ build/debug/src/apps/tone/ks-tone                    # first backend that works
 build/debug/src/apps/tone/ks-tone --backend alsa     # or pulseaudio, jack, coreaudio
 ```
 
+## Running
+
+```sh
+build/release/bin/kool_spin --ui
+```
+
+This starts the engine and opens the window, which for now shows the four decks as text, and loads, plays, and pauses. If the window crashes, the music plays on and a new window opens. Closing the window ends the session. While a session is running, the same command brings its window to the front.
+
+Without `--ui`, kool_spin runs without a window, and `ks-play` controls it from the command line.
+
 ## Audio on Linux
 
 kool_spin plays through PipeWire (1.0 or later), and needs no setup on a stock Ubuntu: PipeWire gets the audio thread real-time priority through rtkit. If PipeWire can't be used, it plays through PulseAudio, ALSA, or JACK, and the log says why.

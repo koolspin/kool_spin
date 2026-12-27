@@ -27,6 +27,7 @@
 
 #include "journal_writer.h"
 #include "library_jobs.h"
+#include "show_window.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -50,6 +51,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <expected>
 #include <filesystem>
@@ -447,6 +449,9 @@ struct Client {
     std::unique_ptr<Ring> ring;
     /// An Attach for its ring is waiting for the engine's answer.
     bool opening = false;
+    /// The DeckFiles it was last sent, if it has asked for them
+    /// (specs/ui-process/spec.md requirement 4).
+    std::optional<ipc::msg::DeckFiles> files;
     /// Set once it's to be closed.
     bool dropped = false;
 };
@@ -480,6 +485,8 @@ struct PendingUnload {
     std::uint64_t client = 0;         ///< Client::id.
     std::uint32_t client_request = 0; ///< The client's UnloadDeck's request ID.
     std::uint32_t deck = 0;
+    /// The newest track there was: what the engine unloads isn't newer.
+    std::uint64_t last_track = 0;
 };
 
 /// Where the engine has got with a load's track (specs/track-loading/spec.md
@@ -506,6 +513,11 @@ constexpr std::string_view kInhibitorName = "caffeinate";
 #else
 constexpr std::string_view kInhibitorName = "systemd-inhibit";
 #endif
+
+/// What start() returns when another supervisor's window was shown, so there's
+/// nothing to run (specs/ui-process/spec.md requirement 13). No exit status is
+/// negative.
+constexpr int kWindowShown = -1;
 
 /// The request IDs the supervisor gives a worker's Probe and Decode.
 constexpr std::uint32_t kProbeRequest = 1;
@@ -578,6 +590,9 @@ struct Load : WorkerProcess {
     EngineHold engine = EngineHold::None;
     /// The LoadTrack's request ID, while the engine's answer is awaited.
     std::uint32_t engine_request = 0;
+    /// The engine has unloaded its deck since, and may not have released the
+    /// track yet (specs/ui-process/spec.md requirement 4).
+    bool unloaded = false;
 
     /// True once nothing more can happen to it: its worker has been reaped,
     /// and the engine doesn't hold its track or owe an answer about it.
@@ -622,12 +637,26 @@ struct LibraryJob : WorkerProcess {
     Clock::duration ran{0};
 };
 
+/// A client's ShowUi, until the UI has shown its window
+/// (specs/ui-process/spec.md requirement 13).
+struct PendingShow {
+    std::uint64_t client = 0;         ///< Client::id.
+    std::uint32_t client_request = 0; ///< The ShowUi's request ID.
+    std::string token;
+    /// The request ID it was passed on to the UI with; 0 while none is
+    /// attached.
+    std::uint32_t request = 0;
+};
+
 class Supervisor {
 public:
     Supervisor(const Options& options, std::ostream& err) : options_{&options}, err_{&err} {}
 
     int run() {
         int status = start();
+        if (status == kWindowShown) {
+            return kExitOk;
+        }
         while (status == kExitOk) {
             if (const std::optional<int> done = step()) {
                 status = *done;
@@ -637,6 +666,7 @@ public:
         // No worker outlives the supervisor (specs/track-loading/spec.md
         // requirement 18). After a clean stop, none is left by now.
         stop_workers(Clock::now() + kWorkerStopTimeout);
+        stop_ui();
         stop_inhibitor();
         finish_journal();
         return status;
@@ -1057,6 +1087,61 @@ private:
     /// True if `job` may have a line in the logs (requirement 15).
     bool may_log(LibraryJob& job);
 
+    // ---- The UI (specs/ui-process/spec.md) ----
+
+    [[nodiscard]] std::chrono::milliseconds ui_hang_timeout() const {
+        return options_->ui_hang_timeout_ms
+                   ? std::chrono::milliseconds{*options_->ui_hang_timeout_ms}
+                   : kUiHangTimeout;
+    }
+    [[nodiscard]] std::chrono::milliseconds ui_start_timeout() const {
+        return options_->ui_start_timeout_ms
+                   ? std::chrono::milliseconds{*options_->ui_start_timeout_ms}
+                   : kUiStartTimeout;
+    }
+    /// Another supervisor, `holder`, runs the session: asks it for its window
+    /// (requirement 13). Returns the exit status.
+    int show_other_window(pid_t holder);
+    /// Starts a ks-ui, or, if one can't be started, counts that as an end, and
+    /// tries again until the last (requirements 6 and 7).
+    void start_ui();
+    std::expected<void, std::string> spawn_ui();
+    /// Creates and maps the UI's log segment, and ks-ui.log, the first time.
+    std::expected<void, std::string> open_ui_log();
+    /// Counts an end of the supervisor's own UI. True if it was the last:
+    /// there won't be another (requirements 7 and 8).
+    bool last_ui_end();
+    /// Reaps the supervisor's own UI if it has ended, and starts another
+    /// (requirement 7).
+    void reap_ui();
+    /// One pass of the watch over the supervisor's own UI: pings, and a kill
+    /// if it doesn't answer or doesn't attach (requirements 9 and 10).
+    void watch_ui();
+    void kill_ui(std::string_view why);
+    /// Handles a client's AttachUi and ShowUi (requirements 3 and 13), and
+    /// what the attached UI answers. The last returns false if `client` isn't
+    /// the UI, or `message` answers nothing it was sent.
+    void attach_ui(Client& client, std::uint32_t id);
+    void show_ui(Client& client, std::uint32_t id, std::string token);
+    bool ui_answered(const Client& client, const ipc::Message& message);
+    /// Passes every ShowUi not yet passed on to the attached UI.
+    void pass_shows();
+    /// The attached UI has gone, or there won't be one: answers each ShowUi
+    /// that waits with an Error that says `why`.
+    void refuse_shows(const std::string& why);
+    /// Asks the UI to stop, as the session stops (requirement 14).
+    void tell_ui_to_stop();
+    /// If the session has stopped, waits for the supervisor's own UI to end,
+    /// until the stop deadline, and then kills it.
+    void stop_ui();
+    void drain_ui_log();
+    /// The file on each deck (requirement 4).
+    [[nodiscard]] ipc::msg::DeckFiles deck_files() const;
+    /// Handles a client's WatchDecks.
+    void watch_decks(Client& client, std::uint32_t id);
+    /// Sends the files to each client that watches and has been sent others.
+    void tell_deck_files();
+
     // ---- Keeping the machine awake (specs/health-checks/spec.md, 10b) ----
 
     /// Creates the keep-awake pipe (requirement 21). Returns kExitOk, or
@@ -1254,6 +1339,39 @@ private:
     std::vector<PendingDetach> detaches_;
     std::vector<PendingUnload> unloads_;
 
+    /// The UI (specs/ui-process/spec.md).
+    struct Ui {
+        /// The supervisor's own, until it's reaped, and its log. It has no
+        /// connection of its own: it's a client. The log segment is kept
+        /// across restarts.
+        WorkerProcess process;
+        /// ks-ui.log; null if it couldn't be created.
+        std::unique_ptr<LogFile> log;
+        /// The attached UI, whoever started it: its Client::id, and its
+        /// process ID. 0 if there's none.
+        std::uint64_t client = 0;
+        pid_t client_pid = 0;
+        /// One has attached in this session.
+        bool ever_attached = false;
+        /// When the supervisor's own UIs ended, in the crash-loop window.
+        std::vector<Clock::time_point> exits;
+        /// Time as the watch counts it (requirement 10), and how much of it
+        /// has passed since the last Ping, or since the UI started, or lost
+        /// its connection.
+        PassClock clock;
+        Clock::duration waited{0};
+        /// The unanswered Ping's request ID; 0 if there's none.
+        std::uint32_t ping_id = 0;
+        /// It has been sent SIGKILL.
+        bool killed = false;
+        /// The attached UI's connection has closed since the last pass.
+        bool lost = false;
+        std::vector<PendingShow> shows;
+        /// When the session's stop is up, once it's stopping.
+        std::optional<Clock::time_point> stop_by;
+    };
+    Ui ui_;
+
     /// Library jobs (specs/library-jobs/spec.md).
     struct Library {
         /// The most workers that run at once while no deck plays.
@@ -1309,9 +1427,11 @@ int Supervisor::start() {
     std::expected<ipc::LockFile, ipc::LockFile::Failure> lock =
         ipc::LockFile::acquire(dir_, ipc::kSupervisorLockName);
     if (!lock) {
-        if (lock.error().holder) {
-            error(std::format("another supervisor is running (process {})",
-                              lock.error().holder.value_or(0)));
+        if (const std::optional<pid_t> holder = lock.error().holder) {
+            if (options_->ui) {
+                return show_other_window(*holder);
+            }
+            error(std::format("another supervisor is running (process {})", *holder));
         } else {
             error(std::format("can't take the supervisor lock: {}", lock.error().error.message()));
         }
@@ -2121,6 +2241,7 @@ std::optional<int> Supervisor::step() {
     }
     drain_engine_log();
     drain_worker_logs();
+    drain_ui_log();
 
     if (const std::optional<int> status = handle_signals()) {
         return status;
@@ -2144,9 +2265,13 @@ std::optional<int> Supervisor::step() {
     }
     handle_library_workers(polled_jobs, std::span{polled}.subspan(first_job));
     std::erase_if(clients_, [](const Client& client) { return client.dropped; });
+    std::erase_if(ui_.shows,
+                  [this](const PendingShow& show) { return find_client(show.client) == nullptr; });
+    tell_deck_files();
     // Closes each finished load's segment, and frees what it counted.
     std::erase_if(loads_, [](const std::unique_ptr<Load>& load) { return load->over(); });
     watch_engine();
+    watch_ui();
     keep_awake();
     record_journal();
     check_journal();
@@ -2172,6 +2297,7 @@ std::optional<int> Supervisor::handle_signals() {
         }
         reap_workers();
         reap_inhibitor();
+        reap_ui();
         if (engine_pid_ <= 0) {
             continue;
         }
@@ -2229,6 +2355,7 @@ std::optional<int> Supervisor::engine_exited(int status) {
     info("ks-engine stopped");
     // Done only once every worker has ended too, by the stop deadline.
     stop_workers(deadline_.value_or(Clock::now()));
+    stop_ui();
     for (Client& client : clients_) {
         for (const std::uint32_t id : std::exchange(client.stops, {})) {
             send_to_client(client, ipc::Message{.request_id = id, .body = ipc::msg::Done{}});
@@ -2328,6 +2455,9 @@ void Supervisor::handle_engine_message(const ipc::Message& message) {
         start_watch();
         awake_.tell_next = true;
         tell_keep_awake();
+        if (options_->ui) {
+            start_ui();
+        }
         return;
     }
     if (std::holds_alternative<ipc::msg::Pong>(message.body)) {
@@ -2585,6 +2715,7 @@ void Supervisor::accept_clients() {
                                   .stops = {},
                                   .ring = nullptr,
                                   .opening = false,
+                                  .files = {},
                                   .dropped = false});
     }
 }
@@ -2661,9 +2792,15 @@ void Supervisor::handle_client_message(Client& client, const ipc::Message& messa
         read_file(client, id, fds, false);
     } else if (std::holds_alternative<ipc::msg::AnalyzeFile>(message.body)) {
         read_file(client, id, fds, true);
+    } else if (std::holds_alternative<ipc::msg::WatchDecks>(message.body)) {
+        watch_decks(client, id);
+    } else if (std::holds_alternative<ipc::msg::AttachUi>(message.body)) {
+        attach_ui(client, id);
+    } else if (const auto* const show = std::get_if<ipc::msg::ShowUi>(&message.body)) {
+        show_ui(client, id, show->token);
     } else if (const auto* const error = std::get_if<ipc::msg::Error>(&message.body)) {
         warning(std::format("client '{}' reported an error: {}", client.name, error->text));
-    } else {
+    } else if (!ui_answered(client, message)) {
         send_to_client(client,
                        error_message(id, ipc::ErrorCode::NotSupported, "not from a client"));
     }
@@ -2712,6 +2849,16 @@ void Supervisor::drop(Client& client, std::string_view why, ipc::LogLevel level)
         client.ring.reset();
     }
     drop_library_jobs(client.id);
+    if (client.id == ui_.client) {
+        // Its own has kUiStartTimeout to attach again, unless it has ended.
+        ui_.client = 0;
+        ui_.client_pid = 0;
+        ui_.ping_id = 0;
+        ui_.waited = {};
+        // What it was asked to show is refused at the next watch_ui(): doing
+        // it here could drop other clients.
+        ui_.lost = true;
+    }
 }
 
 void Supervisor::begin_stop(std::string_view why) {
@@ -2737,6 +2884,8 @@ void Supervisor::begin_stop(std::string_view why) {
     const bool starting_again = had_ready_ && phase_ == Phase::Starting && engine_pid_ > 0;
     phase_ = Phase::Stopping;
     deadline_ = Clock::now() + kEngineStopTimeout;
+    // First, but without waiting for it.
+    tell_ui_to_stop();
     send_to_engine(ipc::Message{.request_id = next_request(), .body = ipc::msg::Stop{}});
     if (starting_again) {
         ::kill(engine_pid_, SIGTERM);
@@ -3905,8 +4054,11 @@ void Supervisor::unload_deck(Client& client, std::uint32_t id,
     std::span{latest_}[request.deck] = kUnloaded;
     std::span{carried_}[request.deck].reset();
     const std::uint32_t request_id = next_request();
-    unloads_.push_back(PendingUnload{
-        .request = request_id, .client = client.id, .client_request = id, .deck = request.deck});
+    unloads_.push_back(PendingUnload{.request = request_id,
+                                     .client = client.id,
+                                     .client_request = id,
+                                     .deck = request.deck,
+                                     .last_track = next_track_ - 1});
     send_to_engine(ipc::Message{.request_id = request_id, .body = request});
 }
 
@@ -3917,6 +4069,11 @@ bool Supervisor::deck_unloaded(std::uint32_t id) {
     }
     const PendingUnload pending = *found;
     unloads_.erase(found);
+    for (const std::unique_ptr<Load>& load : loads_) {
+        if (load->deck == pending.deck && load->track_id <= pending.last_track) {
+            load->unloaded = true;
+        }
+    }
     if (Client* const client = find_client(pending.client)) {
         send_to_client(*client, ipc::Message{.request_id = pending.client_request,
                                              .body = ipc::msg::DeckUnloaded{}});
@@ -4657,6 +4814,361 @@ std::uint64_t Supervisor::in_use() const {
     return used;
 }
 
+// ---- The UI (specs/ui-process/spec.md) ------------------------------------------------
+
+int Supervisor::show_other_window(pid_t holder) {
+    if (!options_->session_options.empty()) {
+        std::string given;
+        for (const std::string& option : options_->session_options) {
+            given += (given.empty() ? "" : ", ") + option;
+        }
+        warning(std::format("kool_spin is running already (process {}): {} had no effect", holder,
+                            given));
+    }
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): there's no other thread yet
+    const char* const token = std::getenv("XDG_ACTIVATION_TOKEN");
+    if (const std::expected<void, std::string> shown =
+            show_running_window(dir_, token == nullptr ? "" : token);
+        !shown) {
+        error(std::format("kool_spin is running already (process {}), but can't show its window: "
+                          "{}",
+                          holder, shown.error()));
+        return kExitStartFailed;
+    }
+    // Not kExitOk, which start() returns for a session that has started.
+    return kWindowShown;
+}
+
+void Supervisor::start_ui() {
+    for (;;) {
+        const std::expected<void, std::string> started = spawn_ui();
+        if (started) {
+            return;
+        }
+        error(started.error());
+        refuse_shows(started.error());
+        if (last_ui_end()) {
+            return;
+        }
+    }
+}
+
+std::expected<void, std::string> Supervisor::spawn_ui() {
+    if (std::expected<void, std::string> opened = open_ui_log(); !opened) {
+        return opened;
+    }
+    std::filesystem::path program;
+    if (options_->ui_program) {
+        program = *options_->ui_program;
+    } else if (std::expected<std::filesystem::path, std::error_code> found = default_ui_path()) {
+        program = std::move(*found);
+    } else {
+        return std::unexpected{std::format("can't find ks-ui: {}", found.error().message())};
+    }
+    const std::vector<std::string> args{"--runtime-dir", dir_.string(), "--log-fd", "3"};
+    const std::array<Inherit, 1> fds{Inherit{.parent = ui_.process.log_segment.get(), .child = 3}};
+    const std::expected<pid_t, std::error_code> pid = spawn(program, args, fds);
+    if (!pid) {
+        return std::unexpected{
+            std::format("can't start {}: {}", program.string(), pid.error().message())};
+    }
+    ui_.process.worker_pid = *pid;
+    ui_.waited = {};
+    ui_.killed = false;
+    info(std::format("started ks-ui (process {})", *pid));
+    return {};
+}
+
+std::expected<void, std::string> Supervisor::open_ui_log() {
+    WorkerProcess& process = ui_.process;
+    if (process.log_reader) {
+        return {};
+    }
+    std::expected<ipc::Fd, std::error_code> segment =
+        factory_->create(ipc::SegmentKind::Log, ipc::kLogLayoutVersion, ipc::kLogSegmentSize);
+    if (!segment) {
+        return std::unexpected{"can't create ks-ui's log segment: " + segment.error().message()};
+    }
+    std::expected<ipc::Region, ipc::MapFailure> region = ipc::Region::map(
+        segment->get(), ipc::SegmentKind::Log, ipc::kLogLayoutVersion, ipc::Access::ReadWrite);
+    auto* const ring = region ? region->at<ipc::LogSegment>(ipc::kSegmentHeaderSize) : nullptr;
+    if (ring == nullptr) {
+        return std::unexpected{std::string{"can't map ks-ui's log segment"}};
+    }
+    process.log_segment = std::move(*segment);
+    process.log_region = std::make_unique<ipc::Region>(std::move(*region));
+    process.log_reader = std::make_unique<ipc::LogReader>(*ring);
+    if (session_.empty()) {
+        return {};
+    }
+    const std::filesystem::path file = session_ / "ks-ui.log";
+    std::expected<LogFile, std::error_code> log = LogFile::create(file, "ks-ui", clock_);
+    if (!log) {
+        warning(std::format("can't create {}: {}; ks-ui's lines go to standard error",
+                            file.string(), log.error().message()));
+        return {};
+    }
+    ui_.log = std::make_unique<LogFile>(std::move(*log));
+    return {};
+}
+
+bool Supervisor::last_ui_end() {
+    const Clock::time_point now = Clock::now();
+    ui_.exits.push_back(now);
+    std::erase_if(ui_.exits, [&](Clock::time_point at) { return now - at > crash_window(); });
+    if (ui_.exits.size() < kLastUiExit) {
+        return false;
+    }
+    error("ks-ui keeps failing; not restarting it (kool_spin --ui tries again)");
+    if (!ui_.ever_attached && !any_deck_playing()) {
+        // Nobody can see that it runs (requirement 8).
+        forced_status_ = kExitStartFailed;
+        begin_stop("it has no window, and nothing is playing");
+    }
+    return true;
+}
+
+void Supervisor::reap_ui() {
+    const std::optional<int> status = reap(ui_.process);
+    if (!status) {
+        return;
+    }
+    ui_.process.worker_pid = 0;
+    // Its last lines, before how it ended.
+    drain_ui_log();
+    const std::string how = std::format("ks-ui {}", how_it_ended(*status));
+    if (stopping()) {
+        info(how);
+        return;
+    }
+    error(how);
+    // Its connection closes by itself, but may be read after another attaches.
+    ui_.client = 0;
+    ui_.client_pid = 0;
+    ui_.ping_id = 0;
+    refuse_shows(how);
+    if (!last_ui_end()) {
+        start_ui();
+    }
+}
+
+void Supervisor::watch_ui() {
+    const Clock::duration passed = ui_.clock.pass(Clock::now());
+    if (std::exchange(ui_.lost, false)) {
+        refuse_shows("ks-ui closed its connection");
+    }
+    if (ui_.process.worker_pid <= 0 || ui_.killed || stopping()) {
+        return;
+    }
+    ui_.waited += passed;
+    const auto ms = [](Clock::duration d) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(d).count();
+    };
+    Client* const client = ui_.client != 0 ? find_client(ui_.client) : nullptr;
+    if (client == nullptr) {
+        if (ui_.waited >= ui_start_timeout()) {
+            kill_ui(std::format("ks-ui hasn't connected for {} ms", ms(ui_.waited)));
+        }
+    } else if (ui_.ping_id != 0) {
+        if (ui_.waited >= ui_hang_timeout()) {
+            kill_ui(std::format("ks-ui hasn't answered for {} ms", ms(ui_.waited)));
+        }
+    } else if (ui_.waited >= kUiPingInterval) {
+        ui_.waited = {};
+        ui_.ping_id = next_request();
+        send_to_client(*client, ipc::Message{.request_id = ui_.ping_id, .body = ipc::msg::Ping{}});
+    }
+}
+
+void Supervisor::kill_ui(std::string_view why) {
+    error(std::format("{}; killing it", why));
+    ui_.killed = true;
+    signal_worker(ui_.process, SIGKILL);
+}
+
+void Supervisor::attach_ui(Client& client, std::uint32_t id) {
+    if (stopping()) {
+        send_to_client(client, error_message(id, ipc::ErrorCode::NotSupported, "stopping"));
+        return;
+    }
+    const std::expected<pid_t, std::error_code> peer =
+        ipc::peer_process_id(client.connection.socket());
+    const pid_t pid = peer.value_or(0);
+    const pid_t own = ui_.process.worker_pid;
+    const bool another = own > 0 ? pid != own : ui_.client != 0 && ui_.client != client.id;
+    if (another) {
+        const std::string why =
+            std::format("another UI is running (process {})", own > 0 ? own : ui_.client_pid);
+        warning(std::format("refused client '{}' as the UI: {}", client.name, why));
+        send_to_client(client, error_message(id, ipc::ErrorCode::Refused, why));
+        return;
+    }
+    ui_.client = client.id;
+    ui_.client_pid = pid;
+    ui_.ever_attached = true;
+    ui_.ping_id = 0;
+    ui_.waited = {};
+    info(std::format("client '{}' (process {}) is the UI", client.name, pid));
+    send_to_client(client, ipc::Message{.request_id = id, .body = ipc::msg::UiAttached{}});
+    // What an earlier connection was asked and didn't answer, too.
+    ui_.lost = false;
+    for (PendingShow& show : ui_.shows) {
+        show.request = 0;
+    }
+    pass_shows();
+}
+
+void Supervisor::show_ui(Client& client, std::uint32_t id, std::string token) {
+    if (stopping()) {
+        send_to_client(client, error_message(id, ipc::ErrorCode::NotSupported, "stopping"));
+        return;
+    }
+    info(std::format("client '{}' asked for the window", client.name));
+    ui_.shows.push_back(PendingShow{
+        .client = client.id, .client_request = id, .token = std::move(token), .request = 0});
+    if (ui_.client != 0) {
+        pass_shows();
+    } else if (ui_.process.worker_pid <= 0) {
+        ui_.exits.clear();
+        start_ui();
+    }
+}
+
+void Supervisor::pass_shows() {
+    for (PendingShow& show : ui_.shows) {
+        // Not a reference kept across the loop: sending may drop the client,
+        // which clears the shows' owner but erases no client until the step
+        // ends.
+        Client* const client = ui_.client != 0 ? find_client(ui_.client) : nullptr;
+        if (client == nullptr) {
+            return;
+        }
+        if (show.request != 0) {
+            continue;
+        }
+        show.request = next_request();
+        send_to_client(*client, ipc::Message{.request_id = show.request,
+                                             .body = ipc::msg::ShowUi{.token = show.token}});
+    }
+}
+
+void Supervisor::refuse_shows(const std::string& why) {
+    for (const PendingShow& show : std::exchange(ui_.shows, {})) {
+        if (Client* const client = find_client(show.client)) {
+            send_to_client(*client,
+                           error_message(show.client_request, ipc::ErrorCode::Unavailable, why));
+        }
+    }
+}
+
+bool Supervisor::ui_answered(const Client& client, const ipc::Message& message) {
+    if (client.id != ui_.client) {
+        return false;
+    }
+    // An answer that comes too late, to what is no longer waited for, is fine.
+    if (std::holds_alternative<ipc::msg::Pong>(message.body)) {
+        if (message.request_id == ui_.ping_id) {
+            ui_.ping_id = 0;
+        }
+        return true;
+    }
+    if (std::holds_alternative<ipc::msg::UiShown>(message.body)) {
+        const auto found = std::ranges::find(ui_.shows, message.request_id, &PendingShow::request);
+        if (found == ui_.shows.end()) {
+            return true;
+        }
+        const PendingShow show = std::move(*found);
+        ui_.shows.erase(found);
+        if (Client* const asked = find_client(show.client)) {
+            send_to_client(*asked, ipc::Message{.request_id = show.client_request,
+                                                .body = ipc::msg::UiShown{}});
+        }
+        return true;
+    }
+    // Its answer to Stop: nothing waits for it but its end.
+    return std::holds_alternative<ipc::msg::Done>(message.body) && stopping();
+}
+
+void Supervisor::tell_ui_to_stop() {
+    ui_.stop_by = deadline_;
+    refuse_shows("stopping");
+    if (Client* const client = ui_.client != 0 ? find_client(ui_.client) : nullptr) {
+        send_to_client(*client,
+                       ipc::Message{.request_id = next_request(), .body = ipc::msg::Stop{}});
+    } else {
+        signal_worker(ui_.process, SIGTERM);
+    }
+}
+
+void Supervisor::stop_ui() {
+    // A UI outlives a supervisor that didn't stop its session (requirement 15).
+    if (!ui_.stop_by) {
+        return;
+    }
+    while (ui_.process.worker_pid > 0 && Clock::now() < *ui_.stop_by) {
+        reap_ui();
+        if (ui_.process.worker_pid > 0) {
+            static_cast<void>(::poll(nullptr, 0, 10));
+        }
+    }
+    if (ui_.process.worker_pid > 0) {
+        warning("ks-ui didn't stop in time; killing it");
+        static_cast<void>(kill_and_reap(ui_.process));
+        ui_.process.worker_pid = 0;
+        drain_ui_log();
+    }
+}
+
+void Supervisor::drain_ui_log() {
+    const auto write = [this](ipc::LogLevel level, std::uint64_t time, std::string_view text) {
+        if (ui_.log && !ui_.log->error()) {
+            static_cast<void>(ui_.log->write(time, level, text));
+            const std::optional<std::error_code> failed = ui_.log->error();
+            if (!failed) {
+                return;
+            }
+            error(std::format("ks-ui.log failed: {}; ks-ui's lines go to standard error",
+                              failed->message()));
+        }
+        *err_ << "ks-ui: " << ipc::format_log_line(clock_, time, level, text) << '\n' << std::flush;
+    };
+    if (drain_log_ring(ui_.process, {}, write)) {
+        error("ks-ui's log ring is corrupt; it won't be read again");
+    }
+}
+
+ipc::msg::DeckFiles Supervisor::deck_files() const {
+    ipc::msg::DeckFiles files;
+    for (const std::unique_ptr<Load>& load : loads_) {
+        // The engine still holds a replaced track for a while: the newest is
+        // the one on the deck.
+        ipc::msg::DeckFile& file = std::span{files.decks}[load->deck];
+        if ((load->engine == EngineHold::Waiting || load->engine == EngineHold::Holds) &&
+            !load->unloaded && load->track_id > file.track_id) {
+            file = ipc::msg::DeckFile{.track_id = load->track_id, .path = load->path};
+        }
+    }
+    return files;
+}
+
+void Supervisor::watch_decks(Client& client, std::uint32_t id) {
+    client.files = deck_files();
+    send_to_client(client, ipc::Message{.request_id = id, .body = *client.files});
+}
+
+void Supervisor::tell_deck_files() {
+    if (std::ranges::none_of(clients_, [](const Client& c) { return c.files.has_value(); })) {
+        return;
+    }
+    const ipc::msg::DeckFiles files = deck_files();
+    for (Client& client : clients_) {
+        if (client.files && *client.files != files) {
+            client.files = files;
+            send_to_client(client, ipc::Message{.request_id = 0, .body = files});
+        }
+    }
+}
+
 /// The program `name` in the directory that holds this process's executable.
 std::expected<std::filesystem::path, std::error_code> next_to_self(std::string_view name) {
     std::error_code error;
@@ -4686,6 +5198,10 @@ std::expected<std::filesystem::path, std::error_code> default_engine_path() {
 
 std::expected<std::filesystem::path, std::error_code> default_worker_path() {
     return next_to_self("ks-worker");
+}
+
+std::expected<std::filesystem::path, std::error_code> default_ui_path() {
+    return next_to_self("ks-ui");
 }
 
 int run(const Options& options, std::ostream& out, std::ostream& err) {
