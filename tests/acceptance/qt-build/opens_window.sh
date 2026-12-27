@@ -30,8 +30,11 @@ fail() {
 
 # Into a file, so that a leftover ks-ui can't hold ctest's pipe open. With a
 # runtime directory of its own, where no kool_spin runs: the default is the
-# developer's session (specs/ui-process/spec.md).
-QT_QPA_PLATFORM=offscreen "$ks_ui" --runtime-dir "$scratch" >"$scratch/output" 2>&1 </dev/null &
+# developer's session (specs/ui-process/spec.md). Without Qt's font warnings: the
+# offscreen platform's default font is "Sans Serif", which macOS doesn't have, and
+# Qt there warns how long it took to look for another.
+QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="qt.qpa.fonts.warning=false" \
+    "$ks_ui" --runtime-dir "$scratch" >"$scratch/output" 2>&1 </dev/null &
 pid=$!
 
 # Up to 60 s, which only a hang reaches.
