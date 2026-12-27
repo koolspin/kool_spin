@@ -43,6 +43,15 @@ using ks::supervisor_crash::test::playing_deck;
 /// Longer than any test runs: every engine or UI exit counts together.
 const std::vector<std::string> kOneWindow{"--crash-window", "3600000"};
 
+/// True where a sanitizer's runtime opens a descriptor of its own in the probe
+/// before main(), as spawn_test.cpp says: on macOS.
+constexpr bool kRuntimeOpensOne =
+#ifdef __APPLE__
+    ks::engine_restart::test::kSlowSanitizer;
+#else
+    false;
+#endif
+
 /// The next DeckFiles that `client` gets, skipping anything else, or nothing
 /// within 5 s.
 std::optional<msg::DeckFiles> next_files(Client& client) {
@@ -106,6 +115,9 @@ TEST_CASE("UI process: started with --ui", "[ui]") {
         for (const auto& [fd, file] : report->fds) {
             static_cast<void>(file);
             fds.push_back(fd);
+        }
+        if (kRuntimeOpensOne && fds.size() == 5) {
+            fds.pop_back(); // the highest: the report is in order
         }
         CHECK(fds == std::vector<int>{0, 1, 2, 3});
 
