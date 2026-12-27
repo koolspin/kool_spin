@@ -141,7 +141,8 @@ Everything else:
 - [ ] `[auto]` **Every CI configuration** passes.
 - [ ] `[manual]` **By hand, on Linux and macOS,** in `release`, on the Inpulse 500: load and play two tracks from the window, and `kill -9` `ks-ui`. The music doesn't falter, and the window comes back with the right state.
 - [ ] `[manual]` **A window out of sight isn't a hung one:** on Linux and macOS, with a track playing, the window is minimized, on another workspace, and behind a locked screen, for a minute each, and then the machine sleeps and wakes with every deck paused. `kool_spin.log` shows no killed UI.
-- [ ] `[manual]` **To the front:** with the window behind others, `kool_spin --ui` brings it to the front on macOS and in an X11 session. On GNOME with Wayland it does so when started from a launcher, and from a terminal the result is noted here.
+- [x] `[manual]` **To the front:** with the window behind others, `kool_spin --ui` brings it to the front on macOS. On GNOME with Wayland, from a launcher or a terminal, it comes to the front or GNOME shows a notification that brings it there; the result is noted here. (Reworded with the maintainer's approval on 2026-12-26: it required the front from a launcher, and in an X11 session, which is no longer checked.)
+  - 2026-12-26: passes on macOS. On the Linux laptop (GNOME 46, Wayland), both from the launcher and from a terminal, GNOME shows "kool_spin is ready", and clicking it brings the window to the front. In a headless GNOME 46 session on the Linux desktop, the window came to the front by itself from the launcher; why the laptop differs isn't known.
 
 ## Out of scope
 
