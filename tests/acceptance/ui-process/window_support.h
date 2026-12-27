@@ -89,6 +89,13 @@ public:
                             .finished = [this] { ++finished_; }});
         REQUIRE(until([this] { return window_->isExposed(); }));
     }
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
+    /// Deletes what Qt has put off deleting, such as the shade behind a popup
+    /// that has just closed: no event loop runs after this, so it would leak.
+    ~Window() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
 
     /// Runs the event loop until `done()` is true, or kLong has passed. What
     /// `done()` last returned.
