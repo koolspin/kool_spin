@@ -149,6 +149,7 @@ std::filesystem::path write_empty(const std::filesystem::path& dir, const std::s
 } // namespace
 
 TEST_CASE("Waveform window: follows the engine", "[ui]") {
+    needs_waveforms_in_window();
     const PrivateDisplay display;
     const Files files;
     const auto playing = start_playing(write_beeps(files.path()));

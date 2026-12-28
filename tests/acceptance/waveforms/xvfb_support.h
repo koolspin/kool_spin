@@ -4,7 +4,8 @@
 // A display for the waveforms acceptance tests that draw (specs/waveforms/
 // spec.md requirement 27). On Linux, a private Xvfb with Mesa's software
 // driver, which Qt's offscreen platform needs to have a graphics context at
-// all. On macOS, nothing: Metal draws without a display.
+// all. On macOS, nothing: Metal draws into an image without a display, but into
+// a window only if it's Cocoa's, so Qt draws the offscreen one in software.
 
 #include "processes_support.h"
 #include "segments_support.h"
@@ -63,15 +64,24 @@ private:
     std::map<std::string, std::optional<std::string>> saved_;
 };
 
+/// Skips a test that needs pictures of the waveforms in the window, where none
+/// can be drawn out of sight: on macOS. The renderer's tests, which draw into an
+/// image, run there.
+inline void needs_waveforms_in_window() {
+#ifdef __APPLE__
+    SKIP("macOS draws the waveforms only in a window that can be seen");
+#endif
+}
+
 /// A display that nobody sees, for whatever starts after it. Skips the test
 /// where Xvfb isn't installed, or fails it if KS_REQUIRE_XVFB is 1.
 class PrivateDisplay {
 public:
     PrivateDisplay() {
         environment_.set("QT_QPA_PLATFORM", "offscreen");
+#ifdef __linux__
         // Without it, Qt Quick draws in software on that platform.
         environment_.set("QT_QUICK_BACKEND", "rhi");
-#ifdef __linux__
         if (!installed()) {
             if (Environment::get("KS_REQUIRE_XVFB") == "1") {
                 FAIL("KS_REQUIRE_XVFB=1, but Xvfb isn't installed");
