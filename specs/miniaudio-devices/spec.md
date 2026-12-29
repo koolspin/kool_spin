@@ -1,6 +1,6 @@
 # Feature: miniaudio devices
 
-- **Status:** Approved by the maintainer on 2026-11-12; requirement 18 and its criteria added on 2026-11-14, after step 8 found the headphone bus playing through the speakers on the Inpulse 500. Protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-11-12; requirement 18 and its criteria added on 2026-11-14, after step 8 found the headphone bus playing through the speakers on the Inpulse 500; requirement 7's latency on Core Audio, and its criteria, changed on 2026-12-29, after the filmed check of `specs/waveforms/spec.md`. Protected: build loops can't change it.
 - **Roadmap:** Phase 1a (step 7a, which finishes step 2c)
 - **Built by:** interactive
 
@@ -70,7 +70,9 @@ Play through a real device the way the device-loss work (2b) plays through simul
    - **Without a key,** it opens the system default device, as before.
 7. **`StreamInfo`** gains:
    - `periods`: the device's buffer, in periods;
-   - `output_latency`: `frames_to_duration(period_frames × periods, sample_rate)`, the backend's estimate of the time from a block's host time to its first frame leaving the device.
+   - `output_latency`: the time from a block's host time to its first frame leaving the device:
+     - **On Core Audio,** what the device reports: one buffer (`period_frames`), its latency, its safety offset, and the latency of its first output stream, at the device's own rate. miniaudio's `periods`, 3 by default, says nothing about it.
+     - **On the other backends,** and if Core Audio doesn't give each figure or they come to more than 1 s, an estimate: `frames_to_duration(period_frames × periods, sample_rate)`.
 8. Every block the miniaudio backend renders carries `info().output_latency` as its `output_latency`.
 
 ### Loss
@@ -128,6 +130,7 @@ The tests are in `tests/acceptance/miniaudio-devices/`, on miniaudio's null back
 - [ ] `[auto]` **Backend names:** every `MiniaudioBackends` value round-trips through `backend_name()` and `parse_backend()`; `"PulseAudio"`, `""`, and `"wasapi"` parse to nothing. (test: "Miniaudio: backends by name")
 - [ ] `[auto]` **Listing:** the null backend lists exactly one device, marked default, named `"NULL Playback Device"`, with backend `"Null"`; listing again gives the same key. (test: "Miniaudio: the null backend's devices")
 - [ ] `[auto]` **Opening by key:** `open_miniaudio()` with the null device's key opens it, and it renders once started; with a key that differs in one byte, it returns `OpenFailed`. (test: "Miniaudio: opening a device by key")
+- [ ] `[auto]` **Latency on Core Audio:** each of the device's figures and one buffer count once; a rate of 0, or more than 1 s, gives none. (test: "Miniaudio: Core Audio's latency") On macOS, the default output device reports every figure, unless there isn't one, and a device that doesn't exist reports none. (tests: "Miniaudio: Core Audio says what the default output's delay is", "Miniaudio: Core Audio has no delay for a device that isn't there")
 - [ ] `[auto]` **Latency:** with a 256-frame period, `info()` reports at least one period, and an `output_latency` above 0 that equals `frames_to_duration(period_frames × periods, sample_rate)`. Every block a recording graph gets over 200 ms carries that latency. (test: "Miniaudio: blocks carry the output latency")
 - [ ] `[auto]` **Loss detector:**
   - a new detector isn't lost;

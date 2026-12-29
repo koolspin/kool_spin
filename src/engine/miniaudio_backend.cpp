@@ -7,6 +7,7 @@
 #include <ks/engine/block.h>
 #include <ks/engine/interleave.h>
 
+#include "core_audio_latency.h"
 #include "miniaudio_device_config.h"
 #include <miniaudio.h>
 #include <pthread.h>
@@ -105,6 +106,23 @@ std::optional<DeviceEvent> device_event(ma_device_notification_type type) noexce
     case ma_device_notification_type_unlocked:
         return DeviceEvent::Unlocked;
     }
+    return std::nullopt;
+}
+
+/// What the open `device` says its latency is; none if its backend, or
+/// miniaudio, doesn't say. miniaudio names three periods for Core Audio, which
+/// has one buffer and a delay of its own (requirement 7).
+std::optional<std::chrono::nanoseconds>
+reported_latency([[maybe_unused]] const ma_device& device) noexcept {
+#ifdef __APPLE__
+    if (device.pContext->backend == ma_backend_coreaudio) {
+        return read_core_audio_delay(device.coreaudio.deviceObjectIDPlayback)
+            .and_then([&device](const CoreAudioDelay& delay) {
+                return core_audio_latency(delay, device.playback.internalPeriodSizeInFrames,
+                                          device.playback.internalSampleRate);
+            });
+    }
+#endif
     return std::nullopt;
 }
 
@@ -258,10 +276,10 @@ public:
         sample_rate_ = device_.sampleRate;
         const std::uint32_t period_frames = device_.playback.internalPeriodSizeInFrames;
         const std::uint32_t periods = device_.playback.internalPeriods;
-        // The whole buffer is ahead of the block being rendered
-        // (requirement 7).
-        output_latency_ =
-            frames_to_duration(std::uint64_t{period_frames} * periods, device_.sampleRate);
+        // The device's own figures, or else the whole buffer is ahead of the
+        // block being rendered (requirement 7).
+        output_latency_ = reported_latency(device_).value_or(
+            frames_to_duration(std::uint64_t{period_frames} * periods, device_.sampleRate));
         info_ = StreamInfo{
             .backend = context_.backend(),
             .device = std::string{std::data(device_.playback.name)},

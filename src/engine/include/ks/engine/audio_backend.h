@@ -27,8 +27,8 @@ struct StreamInfo {
     std::uint32_t period_frames = 0;
     /// The device's buffer, in periods; 0 if the backend doesn't say.
     std::uint32_t periods = 0;
-    /// The backend's estimate of how long after a block's host time its first
-    /// frame leaves the device; 0 if it has none
+    /// How long after a block's host time its first frame leaves the device,
+    /// as the device reports it or the backend estimates it; 0 if neither does
     /// (specs/miniaudio-devices/spec.md requirement 7).
     std::chrono::nanoseconds output_latency{0};
 };
