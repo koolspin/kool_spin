@@ -15,7 +15,8 @@
 namespace ks::ui_model {
 
 /// Counts frames, and the late ones, while a deck plays. Otherwise the window
-/// draws only what changes, so the time between two frames says nothing.
+/// draws only what changes, so the time between two frames says nothing. Nor
+/// does it while the window is out of sight, and isn't drawn at all.
 class FrameStats {
 public:
     /// How much playing a line is about.
@@ -28,6 +29,10 @@ public:
     /// longest interval 33.4 ms`.
     [[nodiscard]] std::optional<std::string> add(HostClock::time_point when,
                                                  std::chrono::nanoseconds interval, bool moving);
+
+    /// The window went out of sight: the time until its next frame isn't
+    /// counted.
+    void hidden() noexcept { last_.reset(); }
 
 private:
     /// The frame before, if a deck played.

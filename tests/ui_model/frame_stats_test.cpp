@@ -28,6 +28,8 @@ public:
         return stats_.add(now_, interval_, moving);
     }
 
+    void hide() { stats_.hidden(); }
+
 private:
     FrameStats stats_;
     std::chrono::nanoseconds interval_;
@@ -68,6 +70,17 @@ TEST_CASE("Frame statistics: only while a deck plays", "[model]") {
     CHECK(!frames.next(1h, false).has_value());
     // The first to move, which had no reason to come sooner.
     CHECK(!frames.next(1h).has_value());
+    CHECK(frames.next(5s) ==
+          "frames: 2 in 10.0 s at 100.0 Hz, 2 late, the longest interval 5000.0 ms");
+}
+
+TEST_CASE("Frame statistics: not while the window is hidden", "[model]") {
+    Frames frames{10ms};
+    CHECK(!frames.next(0ms).has_value());
+    CHECK(!frames.next(5s).has_value());
+    frames.hide();
+    // A deck plays on, and this is the first frame since.
+    CHECK(!frames.next(20s).has_value());
     CHECK(frames.next(5s) ==
           "frames: 2 in 10.0 s at 100.0 Hz, 2 late, the longest interval 5000.0 ms");
 }

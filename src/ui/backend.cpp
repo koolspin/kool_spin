@@ -21,6 +21,7 @@
 #include "raise.h"
 #include "waveforms.h"
 
+#include <QEvent>
 #include <QObject>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
@@ -147,6 +148,7 @@ void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_d
                     Qt::QueuedConnection);
             },
             Qt::DirectConnection);
+        window.installEventFilter(this);
     }
     analysis_thread_.setObjectName(QStringLiteral("analyses"));
     analysis_thread_.start();
@@ -258,14 +260,23 @@ std::chrono::nanoseconds Backend::refresh_interval() const {
 }
 
 void Backend::count_frame(ui_model::HostClock::time_point when) {
-    // While nothing plays, nothing has to be drawn.
-    const bool moving = std::ranges::any_of(snapshot_.decks, [](const client::DeckInfo& deck) {
-        return deck.playing && !deck.waiting;
-    });
+    // While nothing plays, or the window is out of sight, nothing has to be
+    // drawn.
+    const bool moving = window_ != nullptr && window_->isExposed() &&
+                        std::ranges::any_of(snapshot_.decks, [](const client::DeckInfo& deck) {
+                            return deck.playing && !deck.waiting;
+                        });
     if (const std::optional<std::string> line =
             frame_stats_.add(when, refresh_interval(), moving)) {
         log(*line);
     }
+}
+
+bool Backend::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Expose && window_ != nullptr && !window_->isExposed()) {
+        frame_stats_.hidden();
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void Backend::forget_waveforms() {

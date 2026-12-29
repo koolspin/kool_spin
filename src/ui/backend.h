@@ -19,6 +19,7 @@
 #include "waveforms.h"
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include <QEvent>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -136,6 +137,9 @@ public:
     Q_INVOKABLE bool close();
     /// They've said yes.
     Q_INVOKABLE void close_confirmed();
+
+    /// Sees the window go out of sight, for the frame statistics.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 Q_SIGNALS:
     void active_changed();
