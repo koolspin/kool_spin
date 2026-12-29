@@ -173,8 +173,8 @@ Goal: see the decks.
 Exit criteria:
 
 - [x] `[auto]` Killing the UI with `kill -9` during playback causes no audio interruption. The UI restarts and shows the correct state. *"Chaos: killing the UI leaves no gap" (step 3; `specs/ui-process/spec.md`): the real `ks-ui`, under `kool_spin --ui`, is killed while a deck plays. The recording has no gap, and the new window's log gives both decks' files, playing and paused, at the engine's positions.*
-- [ ] `[manual]` Waveforms render at the display refresh rate with 4 decks on a target laptop.
-- [ ] `[manual]` The waveform playhead is latency-compensated: it shows what is audible, not what was just rendered.
+- [x] `[manual]` Waveforms render at the display refresh rate with 4 decks on a target laptop.
+- [x] `[manual]` The waveform playhead is latency-compensated: it shows what is audible, not what was just rendered.
 
 ## Phase 4: Controllers
 
