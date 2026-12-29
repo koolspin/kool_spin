@@ -55,9 +55,13 @@ constexpr std::chrono::milliseconds kIdleRefresh{100};
 /// How long kool_spin has to stop, once the window is closed (requirement 27).
 constexpr std::chrono::seconds kStopWait{5};
 
-/// How long after a frame is drawn it's on the screen, in refresh intervals
-/// (specs/waveforms/spec.md requirement 5).
+/// How long after a frame is drawn it's on the screen, in refresh intervals,
+/// as filmed on each platform (specs/waveforms/spec.md requirement 5).
+#ifdef __APPLE__
+constexpr int kDisplayDelay = 6;
+#else
 constexpr int kDisplayDelay = 2;
+#endif
 
 } // namespace
 

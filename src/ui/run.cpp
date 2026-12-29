@@ -53,7 +53,7 @@ constexpr std::string_view kUsage =
     "                        passes, rather than to standard error\n"
     "  --display-delay <ms>  how long after a frame is drawn it's on the screen,\n"
     "                        from 0 to 200, for measuring (default: 2 of the\n"
-    "                        display's refresh intervals)\n"
+    "                        display's refresh intervals, or 6 on macOS)\n"
     "  --frame-stats         log the frames drawn, and how many were late, for every\n"
     "                        10 s in which a deck plays\n"
     "  -platform <name>      Qt's: the display to use, such as wayland, xcb, cocoa,\n"
