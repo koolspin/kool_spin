@@ -12,6 +12,9 @@ Column {
     required property int index
     readonly property string prefix: "deck" + (index + 1)
 
+    /// Enter was pressed in the path's field, which has no more use for the keys.
+    signal path_entered
+
     width: 520
     spacing: 8
 
@@ -64,12 +67,17 @@ Column {
             objectName: view.prefix + "Path"
             width: 320
             placeholderText: "/path/to/a/track"
-            onAccepted: Backend.load(view.index, text)
+            onAccepted: {
+                Backend.load(view.index, text);
+                view.path_entered();
+            }
         }
 
         Button {
             objectName: view.prefix + "Load"
             text: "Load"
+            // On macOS, a click would otherwise leave the keys to a field.
+            focusPolicy: Qt.StrongFocus
             enabled: view.modelData.can_load
             onClicked: Backend.load(view.index, path.text)
         }
@@ -77,6 +85,7 @@ Column {
         Button {
             objectName: view.prefix + "Play"
             text: view.modelData.playing ? "Pause" : "Play"
+            focusPolicy: Qt.StrongFocus
             enabled: view.modelData.can_play
             onClicked: Backend.play_or_pause(view.index)
         }

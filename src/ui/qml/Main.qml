@@ -31,6 +31,8 @@ Window {
     }
 
     Item {
+        id: keys
+
         anchors.fill: parent
         focus: true
         // Not while text is being written: a field takes these for itself.
@@ -42,6 +44,13 @@ Window {
                 waveforms.zoom_out();
                 event.accepted = true;
             }
+        }
+
+        // Behind everything else: a click on nothing in particular takes the
+        // keys back from a field.
+        MouseArea {
+            anchors.fill: parent
+            onPressed: keys.forceActiveFocus()
         }
 
         Waveforms {
@@ -103,7 +112,9 @@ Window {
             Repeater {
                 model: Backend.decks
 
-                DeckView {}
+                DeckView {
+                    onPath_entered: keys.forceActiveFocus()
+                }
             }
         }
     }

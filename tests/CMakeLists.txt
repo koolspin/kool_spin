@@ -255,7 +255,7 @@ add_subdirectory(acceptance)
 # need the same folders and programs' paths as those tests.
 if(KS_BUILD_UI)
     ks_add_test(ks_ui_window_tests
-        SOURCES ui/analyst_test.cpp
+        SOURCES ui/analyst_test.cpp ui/keys_test.cpp
         LIBRARIES ks::analysis_results ks::client ks::decode ks::ipc ks::supervisor ks::ui)
     set(from ks_waveform_window_acceptance_tests)
     target_include_directories(ks_ui_window_tests PRIVATE
