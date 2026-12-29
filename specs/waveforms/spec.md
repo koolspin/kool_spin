@@ -85,34 +85,34 @@ The tests are in `tests/acceptance/waveforms/`. A deadline in them only catches 
 
 Without Qt, in every preset (`geometry_test.cpp`, `playhead_test.cpp`):
 
-- [ ] `[auto]` **The snapshot** has each deck's host time and latency, and an impossible latency reads as 0. (test: "Waveforms: a deck's timing")
-- [ ] `[auto]` **What's audible:** requirement 2's position, forward, in reverse, at rates other than 1, and with latencies from 0 to 200 ms. It stops 250 ms after the engine does, and at both ends of what's decoded. Paused and waiting decks stay put. NaN, infinities, and rates a deck can't have draw an empty row. (test: "Playhead: what is audible")
-- [ ] `[auto]` **Smoothness:** with block times that are off by up to 2 ms, and frames drawn up to 4 ms late, at 60 and 120 Hz, no step between two frames differs from an even one by more than 0.5 ms of playing, and the drawn position stays within 4 ms of the true one. Nothing moves backwards when a deck starts. A seek is drawn at the next frame. (test: "Playhead: smooth and right")
-- [ ] `[auto]` **Decks in time stay in time:** two decks of different tempos, matched by rate, have their grid lines within 0.1 pixels of each other in every frame. (test: "Playhead: decks in time")
-- [ ] `[auto]` **Geometry:** the visible points, the copy used, the grid lines, and the tempo shown, for each span, including a track 3 hours long, where a line is within 0.1 pixels of its beat at the end. (test: "Waveforms: rows and grid lines")
-- [ ] `[auto]` **The copies** keep every peak, for tracks of 0, 1, 2, and an odd number of points, and the most a track can have. (test: "Waveforms: smaller copies keep the peaks")
+- [x] `[auto]` **The snapshot** has each deck's host time and latency, and an impossible latency reads as 0. (test: "Waveforms: a deck's timing")
+- [x] `[auto]` **What's audible:** requirement 2's position, forward, in reverse, at rates other than 1, and with latencies from 0 to 200 ms. It stops 250 ms after the engine does, and at both ends of what's decoded. Paused and waiting decks stay put. NaN, infinities, and rates a deck can't have draw an empty row. (test: "Playhead: what is audible")
+- [x] `[auto]` **Smoothness:** with block times that are off by up to 2 ms, and frames drawn up to 4 ms late, at 60 and 120 Hz, no step between two frames differs from an even one by more than 0.5 ms of playing, and the drawn position stays within 4 ms of the true one. Nothing moves backwards when a deck starts. A seek is drawn at the next frame. (test: "Playhead: smooth and right")
+- [x] `[auto]` **Decks in time stay in time:** two decks of different tempos, matched by rate, have their grid lines within 0.1 pixels of each other in every frame. (test: "Playhead: decks in time")
+- [x] `[auto]` **Geometry:** the visible points, the copy used, the grid lines, and the tempo shown, for each span, including a track 3 hours long, where a line is within 0.1 pixels of its beat at the end. (test: "Waveforms: rows and grid lines")
+- [x] `[auto]` **The copies** keep every peak, for tracks of 0, 1, 2, and an odd number of points, and the most a track can have. (test: "Waveforms: smaller copies keep the peaks")
 
 The renderer, drawn into an image (`renderer_test.cpp`):
 
-- [ ] `[auto]` **The picture:** at chosen points, each band's colour and height, the background, the grid lines, the playhead, and an empty row. (test: "Renderer: bands and lines")
-- [ ] `[auto]` **Peaks:** one loud point in a silent track is visible at every span, at any fraction of a pixel. (test: "Renderer: a lone peak is always visible")
-- [ ] `[auto]` **Work, not time:** 100 frames of moving waveforms upload no texture, draw 4 quads each, and write the same number of bytes for a track of 1 minute as for one of 3 hours. (test: "Renderer: work per frame")
-- [ ] `[auto]` **A new graphics device** gives the same picture. (test: "Renderer: a lost device")
+- [x] `[auto]` **The picture:** at chosen points, each band's colour and height, the background, the grid lines, the playhead, and an empty row. (test: "Renderer: bands and lines")
+- [x] `[auto]` **Peaks:** one loud point in a silent track is visible at every span, at any fraction of a pixel. (test: "Renderer: a lone peak is always visible")
+- [x] `[auto]` **Work, not time:** 100 frames of moving waveforms upload no texture, draw 4 quads each, and write the same number of bytes for a track of 1 minute as for one of 3 hours. (test: "Renderer: work per frame")
+- [x] `[auto]` **A new graphics device** gives the same picture. (test: "Renderer: a lost device")
 
 The window (`window_waveform_test.cpp`):
 
-- [ ] `[auto]` **From the file to the screen:** in a real session, on `Xvfb`, another client loads and plays a track that beeps once a second. Its row goes from `Analyzing…` to a waveform that moves, and that shows a beep where the engine's position says one is. A seek and an unload follow. (test: "Waveform window: follows the engine")
-- [ ] `[auto]` **Analysis answers,** with the test playing `kool_spin`: refused, unavailable and then found, an invalid segment, a track that leaves its deck first, the same file on two decks, a lost connection, and an answer of another length. (test: "Waveform window: analysis answers")
-- [ ] `[auto]` **It never delays a load:** with an analysis that doesn't end, a track is loaded and played from the window, and pings are answered. (test: "Waveform window: a slow analysis")
-- [ ] `[auto]` **Without a graphics driver,** on `offscreen` without an X server, the window says so, and its controls work. (test: "Waveform window: no graphics driver")
+- [x] `[auto]` **From the file to the screen:** in a real session, on `Xvfb`, another client loads and plays a track that beeps once a second. Its row goes from `Analyzing…` to a waveform that moves, and that shows a beep where the engine's position says one is. A seek and an unload follow. (test: "Waveform window: follows the engine")
+- [x] `[auto]` **Analysis answers,** with the test playing `kool_spin`: refused, unavailable and then found, an invalid segment, a track that leaves its deck first, the same file on two decks, a lost connection, and an answer of another length. (test: "Waveform window: analysis answers")
+- [x] `[auto]` **It never delays a load:** with an analysis that doesn't end, a track is loaded and played from the window, and pings are answered. (test: "Waveform window: a slow analysis")
+- [x] `[auto]` **Without a graphics driver,** on `offscreen` without an X server, the window says so, and its controls work. (test: "Waveform window: no graphics driver")
 
 Speed, on the reference machines (`renderer_test.cpp`):
 
-- [ ] `[hardware]` **Drawing** 4 rows at 3840 × 800, until the GPU has finished: 99th percentile under 4 ms on the Linux desktop and the MacBook. (test: "Renderer: time per frame")
+- [x] `[hardware]` **Drawing** 4 rows at 3840 × 800, until the GPU has finished: 99th percentile under 4 ms on the Linux desktop and the MacBook. (test: "Renderer: time per frame")
 
 Everything else:
 
-- [ ] `[auto]` **The earlier steps' tests** all pass.
+- [x] `[auto]` **The earlier steps' tests** all pass.
 - [ ] `[auto]` **Every CI configuration** passes, with `Xvfb` on Linux and Metal on macOS.
 - [x] `[manual]` **The display's refresh rate (the roadmap's exit criterion):** in `release`, on the Linux laptop with the Inpulse 500 and on the MacBook, 4 decks play for 10 minutes in a maximized window. `--frame-stats` shows at most 1 late frame in 1,000, `ks-play` shows no late blocks, and the scrolling looks even. Passed on 2026-12-29 on the Linux laptop, at 120 Hz: 0.66 late frames in 1,000 over 11 minutes, no late blocks, and even scrolling. Passed on 2026-12-29 on the MacBook, at 60 Hz, with the Inpulse 500: no late frame in about 33,000 over 9 minutes, no late blocks, and even scrolling. The tracks were of different lengths, so all 4 decks played for about 6 of those minutes, and fewer for the rest; every row is drawn in each frame either way.
 - [x] `[manual]` **The playhead is audible time (the roadmap's exit criterion):** on both machines, a click track with a click on each beat plays at a span of 2 s, and a phone films the screen and the speaker in slow motion. Over 10 clicks, the average time between a grid line crossing the playhead and its click is within 20 ms, once the platform's default delay is set. The measurements are noted here. If macOS misses it because of Core Audio's latency, see decision 5. Passed on 2026-12-29 on the Linux laptop, at 120 Hz, with the default delay: over 45 clicks, the lines crossed about 1 ms after the clicks (between 3 ms before and 5 ms after, given how closely the phone's own offset is known), at the Inpulse 500's output. The clicks were filmed through speakers that a receiver plays 21 ms after that output, measured against the headphones and taken out; kool_spin can't know of such a delay, and with it the lines crossed about 19 ms before the clicks. On the MacBook, on 2026-12-29, at 60 Hz with its own speakers, the first default, 2 refresh intervals, missed: the lines crossed about 65 ms after the clicks. With `--display-delay 100`, over 39 clicks, they crossed about 2 ms before (between 7 ms before and 2 ms after), so macOS's default became 6 refresh intervals. Core Audio's own figures replaced miniaudio's estimate of the sound's latency at the same time (`specs/miniaudio-devices/spec.md` requirement 7): 30 ms, where the speakers' come to about 24 ms and the Inpulse 500's to about 12 ms. Passed on 2026-12-29 on the MacBook with both defaults, through headphones on the Inpulse 500: over 41 clicks, the lines crossed about 12 ms before the clicks (between 19 and 8 ms before, given how closely the phone's own offset is known).
