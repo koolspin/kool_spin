@@ -128,6 +128,15 @@ Commands Transport::set_tempo(double rate) {
     return {client::set_rate(deck_, bend.tempo * bend.factor)};
 }
 
+Commands Transport::seek_to(double frame) {
+    asked_ = {};
+    if (!state_.loaded) {
+        return {};
+    }
+    asked_.position = frame;
+    return {client::seek(deck_, frame)};
+}
+
 Commands Transport::release_all() {
     asked_ = {};
     Commands commands = end_cue();
@@ -158,6 +167,16 @@ Commands Transport::end_nudge() {
     bend_.reset();
     asked_.tempo = tempo;
     return {client::set_rate(deck_, tempo)};
+}
+
+client::DeckInfo Transport::state() const noexcept {
+    client::DeckInfo state = state_;
+    if (state.loaded) {
+        state.playing = playing();
+        state.position = position();
+        state.cue = cue();
+    }
+    return state;
 }
 
 double Transport::tempo() const noexcept {

@@ -54,9 +54,14 @@ public:
     [[nodiscard]] Commands release_nudge(Nudge nudge);
     /// The slider asks for this rate, without the nudge.
     [[nodiscard]] Commands set_tempo(double rate);
+    /// The hand has put the deck at this track frame. A CUE that's held stays so.
+    [[nodiscard]] Commands seek_to(double frame);
     /// Everything that's held is let go.
     [[nodiscard]] Commands release_all();
 
+    /// The deck as the engine published it last, but playing, at the position,
+    /// and with the cue point that it was sent, until the engine has read that.
+    [[nodiscard]] client::DeckInfo state() const noexcept;
     /// The deck's rate without a nudge: what the slider shows.
     [[nodiscard]] double tempo() const noexcept;
     [[nodiscard]] bool cue_lit() const noexcept;

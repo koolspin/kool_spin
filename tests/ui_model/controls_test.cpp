@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the acceptance tests leave out of the sliders, the keys, and how many
-// decks are shown (specs/deck-views/spec.md requirements 3, 22 to 24, 26, and
-// 27).
+// What the acceptance tests leave out of the sliders, the switches, the keys,
+// and how many decks are shown (specs/deck-views/spec.md requirements 3, 22 to
+// 24, 26, and 27).
 
 #include <ks/ui_model/controls.h>
 
@@ -22,6 +22,7 @@ namespace {
 using namespace std::chrono_literals;
 using Catch::Approx;
 using ks::client::DeckInfo;
+using ks::client::Side;
 using ks::ui_model::Clock;
 using ks::ui_model::DecksShown;
 using ks::ui_model::KeyAction;
@@ -30,6 +31,7 @@ using ks::ui_model::Keys;
 using ks::ui_model::kUnreadFor;
 using ks::ui_model::Slider;
 using ks::ui_model::SliderControl;
+using ks::ui_model::Switch;
 using ks::ui_model::Unread;
 
 constexpr Clock::time_point kStart{1h};
@@ -127,6 +129,45 @@ TEST_CASE("Slider: works again after a lost ring", "[ui-model]") {
     fader.let_go();
     fader.update(0.8, 0, kStart + 1s + 8ms);
     CHECK(fader.value() == Approx(0.5));
+}
+
+TEST_CASE("Switch: what the next press starts from", "[ui-model]") {
+    Switch<bool> phones;
+    phones.update(false, 0, kStart);
+    CHECK(!phones.value());
+
+    SECTION("two quick presses are on and then off") {
+        phones.sent(!phones.value(), 1, kStart);
+        CHECK(phones.value());
+        phones.update(false, 0, kStart + 8ms);
+        CHECK(phones.value());
+        phones.sent(!phones.value(), 2, kStart + 8ms);
+        CHECK(!phones.value());
+        // Only the first one has been read.
+        phones.update(true, 1, kStart + 16ms);
+        CHECK(!phones.value());
+        phones.update(false, 2, kStart + 24ms);
+        CHECK(!phones.value());
+    }
+    SECTION("never read") {
+        phones.sent(true, 1, kStart);
+        phones.update(false, 0, kStart + kUnreadFor);
+        CHECK(!phones.value());
+    }
+    SECTION("a lost ring") {
+        phones.sent(true, 1, kStart);
+        phones.lose();
+        CHECK(!phones.value());
+    }
+    SECTION("a side, and another client that moves it") {
+        Switch<Side> side;
+        side.update(Side::Thru, 0, kStart);
+        side.sent(Side::B, 1, kStart);
+        side.update(Side::Thru, 0, kStart + 8ms);
+        CHECK(side.value() == Side::B);
+        side.update(Side::A, 1, kStart + 16ms);
+        CHECK(side.value() == Side::A);
+    }
 }
 
 TEST_CASE("Keys: places and what they hold", "[ui-model]") {

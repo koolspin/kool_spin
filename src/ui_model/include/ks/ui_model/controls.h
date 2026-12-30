@@ -2,7 +2,7 @@
 #pragma once
 
 /// @file
-/// The sliders, the keys, and how many decks are shown
+/// The sliders, the switches, the keys, and how many decks are shown
 /// (specs/deck-views/spec.md requirements 3, 16, 19, 20, 22 to 24, 26, and 27).
 
 #include <ks/client/snapshot.h>
@@ -95,6 +95,37 @@ private:
     /// The hand's value, which counts while held_ or unsent_.
     double wanted_ = 0.0;
     Unread<double> unread_;
+};
+
+// ---- Switches ----------------------------------------------------------------------
+
+/// PHONES (a bool), or the crossfader's side (a client::Side): what it shows,
+/// and so what the next press starts from.
+template <typename Value>
+class Switch {
+public:
+    /// The engine's value, and the last sequence number that it has read from
+    /// our ring, at `now`. Once per frame.
+    void update(Value value, std::uint64_t read, Clock::time_point now) noexcept {
+        engine_ = value;
+        unread_.update(read, now);
+    }
+
+    /// `value` was sent, with this number.
+    void sent(Value value, std::uint64_t sequence, Clock::time_point now) noexcept {
+        unread_.sent(value, sequence, now);
+    }
+
+    /// There's no ring any more: it shows the engine's value.
+    void lose() noexcept { unread_.forget(); }
+
+    /// The last value sent until the engine has read it or kUnreadFor has
+    /// passed, or else the engine's.
+    [[nodiscard]] Value value() const noexcept { return unread_.value().value_or(engine_); }
+
+private:
+    Value engine_{};
+    Unread<Value> unread_;
 };
 
 // ---- The keyboard ------------------------------------------------------------------

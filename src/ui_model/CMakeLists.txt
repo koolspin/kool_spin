@@ -8,6 +8,7 @@ add_library(ks_ui_model STATIC
     frame_stats.cpp
     overview.cpp
     playhead.cpp
+    seeker.cpp
     session_line.cpp
     text.cpp
     transport.cpp
@@ -24,6 +25,7 @@ target_sources(ks_ui_model PUBLIC
         include/ks/ui_model/frame_stats.h
         include/ks/ui_model/overview.h
         include/ks/ui_model/playhead.h
+        include/ks/ui_model/seeker.h
         include/ks/ui_model/session_line.h
         include/ks/ui_model/text.h
         include/ks/ui_model/transport.h

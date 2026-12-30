@@ -225,6 +225,7 @@ ks_add_test(ks_ui_model_tests
         ui_model/controls_test.cpp
         ui_model/frame_stats_test.cpp
         ui_model/overview_test.cpp
+        ui_model/seeker_test.cpp
         ui_model/transport_test.cpp
     LIBRARIES ks::ui_model)
 

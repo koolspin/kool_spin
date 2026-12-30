@@ -42,7 +42,7 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - PLAY while CUE is held ends the hold, and sends `SetPlaying` 1: an absolute value, so harmless if it plays already.
   - Passes "Transport: cue and play" and "Transport: back to the cue point". All 8 model tests now pass.
   - **Done (pass 5):** as planned; 8 of this feature's 17 acceptance tests pass, all of the model's. `Transport` now has `playing()`, `position()`, and `cue()`, private, which are the state with what's unread laid over it: `seek_to()` (task 6) only has to set `asked_.position`, and `sent()` does the rest. What's unread outlives a change of track, because the engine will still read it. A release of CUE that can't be sent ends the hold, as for a nudge, and PLAY then lights if the deck plays on.
-- [ ] 6. **Seeking and switches** (requirements 9, 10, 14, 19, and 22). (advances: **Seeking**, **Every control**)
+- [x] 6. **Seeking and switches** (requirements 9, 10, 14, 19, and 22). (advances: **Seeking**, **Every control**)
   - The acceptance tests' headers don't have these, but requirement 31 puts their logic here. They have unit tests only, in `tests/ui_model/`, added to `ks_ui_model_tests`.
   - `Transport::seek_to(frame)` returns the `Seek`, and its target counts as the position until it's read. Without that, CUE pressed just after a drag would set the cue point where the deck was before it.
   - A new `Seeker` (`<ks/ui_model/seeker.h>`), one per deck, with two holds:
@@ -50,6 +50,7 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
     - **The row:** grabbed with the position at that moment. Each move gives the total distance from there, not a step, so nothing adds up. It gives at most one target per frame, the latest, and keeps it if the ring is full. It ends for good once the deck plays (counting an unread PLAY) or has another track, and doesn't start on a deck that plays or is empty.
   - A `Switch` in `controls.h`, for `PHONES` and the crossfader's side: the engine's value, or the one sent until it's read. Two quick presses of `PHONES` must be on and then off.
   - Unit tests: every rule above, a lost ring during each hold, 500 ms without an answer, and CUE straight after a drag.
+  - **Done (pass 6):** as planned; still 8 of this feature's 17 acceptance tests pass, since none covers this without the window. `Seeker` takes `Transport::state()`, which is new: the deck with its unread playing, position, and cue point laid over it, for the window's lines and marks too. For tasks 7 and 15: call `Seeker::update()` once per frame, and again after a button's commands have been sent; and before a press of CUE or PLAY, send the row's waiting target (`to_send()`), or the cue point misses the last movement. A row's movements are still sent after it has been let go. While the overview is held, its line stands at `overview_target()`.
 
 ### The window
 
@@ -120,6 +121,8 @@ Readings of ambiguous requirements, and why each was chosen.
 - **A button whose command can't be sent isn't tried again,** a release of CUE or of a nudge included: requirement 24 repeats only the sliders, and says that a button says why. The ring holds 256 commands, so it's only full once the engine has stopped reading, and 2 s later the window treats the engine as gone.
 - **Buttons act on the press,** not on the click: CUE and the nudges have to, and the rest then feel the same.
 - **A drag that leaves a button doesn't let it go;** releasing the mouse button does. The spec's *hand* is a mouse button held down on a control, and a hand drifts.
+- **In the overview, the line stops at what has been decoded,** even if the hand goes further: it stands where letting go would seek to.
+- **Zooming, or a new tempo, while a row is dragged** doesn't move the track: the distance so far keeps its old scale, and the rest has the new one.
 - **A focused slider doesn't answer to the arrow keys.** Requirement 28 only says that Tab reaches every control, and requirement 26's table has no arrows. Worth raising in the handoff.
 
 ## Learnings
@@ -141,6 +144,7 @@ What a later pass, or the maintainer, should know.
 - **`Stage` works in the sandbox:** the window opens offscreen, and its frames advance. The rows themselves aren't drawn there (Qt's software renderer), but everything else is.
 - **The state's order is safe:** the engine publishes the decks and the mixer before the status block, and `read_state()` reads the status block first. So a command that the status says has been read already shows in the decks.
 - **How long the tests took:** about 7 minutes for all of `debug`, as four `ctest` commands at once with `-j 4` each (`-LE acceptance`, and `-L acceptance` in thirds with `-I 1,,3`, `-I 2,,3`, and `-I 3,,3`). Many of the failures are 30 s waits, for PipeWire or an X server. Each `ctest` overwrites `LastTest.log`, so read a failure from the command's own output. `-LE acceptance` takes under a minute in every preset, so run it first; only `-L acceptance` is slow. The baseline must finish before `debug` is rebuilt, but the code can be written, and `asan` and `rtsan` built and tested, while it runs.
+- **Comparing names:** `ctest … -Q -O build/base1.log` keeps a run's results, where `>` is refused. `grep -hoE -- ' - .*\(Failed\)' build/base1.log … | grep -hvF -f - build/new1.log …` then leaves only what failed newly, whatever the tests' numbers are now.
 - **"Worker: analysis streams"** takes about 90 s by itself in `debug`, and can fail while `tools/lint.sh` uses every core. Run it alone before believing a failure.
 - **Lint takes over 10 minutes,** so run it in the background, and through `grep --line-buffered -E "error|Info:|lint:|^== "`, which shows a formatting mistake within seconds, not `tail`, which cuts off clang-tidy's errors. Its line about an unused import in `Main.qml` is only information, and was there before pass 1. The mistake that it finds most easily is `a + b * c` without parentheses around the product.
 - **Only `debug`, `release`, and `asan` build the UI.** `rtsan` still builds and tests `ks::ui_model`.
