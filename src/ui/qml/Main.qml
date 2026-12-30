@@ -41,15 +41,9 @@ Window {
         decks: Backend.decks
         mixer: Backend.mixer
         shown: Backend.decks_shown
+        asking: question.visible
         onZoomed_in: waveforms.zoom_in()
         onZoomed_out: waveforms.zoom_out()
-
-        // Behind everything else: a click on nothing in particular takes the
-        // keys back from a field.
-        MouseArea {
-            anchors.fill: parent
-            onPressed: keys.forceActiveFocus()
-        }
 
         Item {
             id: header

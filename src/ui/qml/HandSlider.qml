@@ -79,8 +79,6 @@ Item {
 
         anchors.fill: parent
         onPressed: mouse => {
-            // Takes the keys from a field.
-            slider.forceActiveFocus(Qt.MouseFocusReason);
             last = along(mouse);
             slider.value.grab();
         }

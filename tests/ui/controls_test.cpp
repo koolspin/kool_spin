@@ -16,6 +16,9 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QCoreApplication>
+#include <QEvent>
+#include <QMetaObject>
+#include <QMouseEvent>
 #include <QPoint>
 #include <QPointF>
 #include <QQuickItem>
@@ -281,13 +284,138 @@ TEST_CASE("Controls: Space works the button that has the keys", "[ui]") {
         stage.key_up(space);
         CHECK(stage.commands().empty());
     }
-    SECTION("alone, while the mouse is on it too") {
+    SECTION("until the mouse takes it") {
+        // A press of the mouse gives the keys back to the window.
         stage.key_down(space);
-        stage.click("deck1Cue");
-        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        stage.mouse_down("deck1Cue");
+        CHECK(stage.commands() == Commands{set_playing(0, true), set_playing(0, false),
+                                           seek(0, 0.0), set_playing(0, true)});
         stage.key_up(space);
+        CHECK(stage.commands().empty());
+        stage.mouse_up("deck1Cue");
         CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
     }
+    SECTION("not while the mouse holds it") {
+        stage.mouse_down("deck1Cue");
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        focus("deck1Cue");
+        stage.type(space);
+        CHECK(stage.commands().empty());
+        stage.mouse_up("deck1Cue");
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+    }
+}
+
+TEST_CASE("Keys: a control that's disabled while it has the focus", "[ui]") {
+    Stage stage;
+    stage.activate(true);
+    const Key cue{.key = Qt::Key_A, .scan_code = 38};
+    stage.item("showTwo").forceActiveFocus(Qt::TabFocusReason);
+    REQUIRE(stage.item("showTwo").hasActiveFocus());
+
+    SECTION("by a key") {
+        stage.type({.key = Qt::Key_X, .scan_code = 53});
+        CHECK(stage.commands() == Commands{set_playing(2, true)});
+        REQUIRE(!stage.window.enabled("showTwo"));
+        stage.type(cue);
+        CHECK(stage.commands() ==
+              Commands{set_playing(0, true), set_playing(0, false), seek(0, 0.0)});
+    }
+    SECTION("while a key holds CUE") {
+        stage.key_down(cue);
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        stage.engine.decks[2].playing = true;
+        stage.frames();
+        REQUIRE(!stage.window.enabled("showTwo"));
+        stage.key_up(cue);
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+    }
+    SECTION("while the window isn't the active one") {
+        stage.activate(false);
+        stage.engine.decks[2].playing = true;
+        stage.frames();
+        REQUIRE(!stage.window.enabled("showTwo"));
+        stage.activate(true);
+        stage.type(cue);
+        CHECK(stage.commands() ==
+              Commands{set_playing(0, true), set_playing(0, false), seek(0, 0.0)});
+    }
+    SECTION("while the question about closing is open") {
+        stage.engine.decks[0].playing = true;
+        stage.frames();
+        stage.window.close();
+        REQUIRE(stage.until([&stage] { return stage.window.visible("closeKeep"); }));
+        stage.engine.decks[2].playing = true;
+        stage.frames();
+        REQUIRE(!stage.window.enabled("showTwo"));
+        // It keeps the keys.
+        CHECK(stage.item("closeKeep").hasActiveFocus());
+        stage.type({.key = Qt::Key_Escape, .scan_code = 9});
+        REQUIRE(stage.until([&stage] { return !stage.window.visible("closeKeep"); }));
+        stage.type({.key = Qt::Key_S, .scan_code = 39});
+        CHECK(stage.commands() == Commands{set_playing(0, false)});
+    }
+}
+
+TEST_CASE("Keys: a field keeps them", "[ui]") {
+    Stage stage;
+    stage.activate(true);
+    QQuickItem& field = stage.item("deck2Path");
+    field.setProperty("text", "/music/a track.wav");
+    stage.click("deck2Path");
+    REQUIRE(field.hasActiveFocus());
+
+    SECTION("when it's pressed again, and so its selection") {
+        QMetaObject::invokeMethod(&field, "selectAll");
+        const QPointF at = stage.place("deck2Path").center();
+        // The right button, which leaves a selection alone.
+        QMouseEvent press{QEvent::MouseButtonPress,
+                          at,
+                          stage.window.window().mapToGlobal(at),
+                          Qt::RightButton,
+                          Qt::RightButton,
+                          Qt::NoModifier};
+        QCoreApplication::sendEvent(&stage.window.window(), &press);
+        CHECK(field.hasActiveFocus());
+        CHECK(field.property("selectedText").toString() == "/music/a track.wav");
+    }
+    SECTION("while another window is the active one") {
+        stage.activate(false);
+        stage.activate(true);
+        CHECK(field.hasActiveFocus());
+    }
+    SECTION("but not when nothing in particular is clicked") {
+        stage.click("sessionLine");
+        CHECK(!field.hasActiveFocus());
+        stage.type({.key = Qt::Key_S, .scan_code = 39});
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+    }
+}
+
+TEST_CASE("Controls: what the mouse holds is let go", "[ui]") {
+    Stage stage;
+    stage.activate(true);
+    // So that closing asks.
+    stage.engine.decks[3].playing = true;
+    stage.frames();
+    const QPointF from = stage.place("deck1TempoSlider").center();
+    const bool slider = GENERATE(true, false);
+    const bool asked = GENERATE(true, false);
+    CAPTURE(slider, asked);
+    stage.mouse_down(slider ? from : stage.place("deck1Slower").center());
+    CHECK(stage.commands() == (slider ? Commands{} : Commands{set_rate(0, 0.98)}));
+    if (asked) {
+        stage.window.close();
+        REQUIRE(stage.until([&stage] { return stage.window.visible("closeKeep"); }));
+    } else {
+        stage.activate(false);
+    }
+    CHECK(stage.commands() == (slider ? Commands{} : Commands{set_rate(0, 1.0)}));
+    CHECK(!stage.property("deck1Slower", "held").toBool());
+    stage.mouse_move(from + stage.way("deck1TempoSlider", 0.25));
+    stage.mouse_up(from);
+    CHECK(stage.commands().empty());
+    CHECK(stage.position("deck1TempoSlider") == 0.5);
 }
 
 TEST_CASE("Keys: held whatever happens meanwhile", "[ui]") {

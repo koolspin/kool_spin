@@ -93,9 +93,8 @@ Rectangle {
     MouseArea {
         anchors.fill: parent
         onPressed: mouse => {
-            // Takes the keys from a field.
-            button.forceActiveFocus(Qt.MouseFocusReason);
-            button.hold(DeckButton.Mouse, (mouse.modifiers & Qt.ShiftModifier) !== 0);
+            const shift = (mouse.modifiers & Qt.ShiftModifier) !== 0;
+            button.hold(DeckButton.Mouse, shift);
         }
         onReleased: button.let_go(DeckButton.Mouse)
         onCanceled: button.let_go(DeckButton.Mouse)
