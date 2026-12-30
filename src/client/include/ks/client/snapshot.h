@@ -10,6 +10,7 @@
 #include <ks/ipc/state.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -47,6 +48,10 @@ struct DeckInfo {
     double position = 0.0; ///< In track frames.
     double rate = 0.0;
     double cue = 0.0; ///< In track frames.
+    /// When the frame at `position` is due at the driver.
+    std::chrono::steady_clock::time_point host_time;
+    /// How long after that it's heard: from 0 to 1 s.
+    std::chrono::nanoseconds output_latency{0};
 
     friend bool operator==(const DeckInfo&, const DeckInfo&) = default;
 };

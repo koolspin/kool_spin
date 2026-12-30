@@ -3,7 +3,9 @@
 #
 # Starts ks-ui offscreen, waits for the line it writes at its first frame, and
 # checks that it's the only one, and that ks-ui then keeps running until it's
-# stopped (specs/qt-build/spec.md requirements 11 and 13).
+# stopped (specs/qt-build/spec.md requirements 11 and 13). Where Qt draws in
+# software, there's one more, which says that the waveforms can't be drawn
+# (specs/waveforms/spec.md requirement 22).
 #
 # Usage: opens_window.sh <ks-ui> <Qt version>
 set -uo pipefail
@@ -51,7 +53,13 @@ grep -Eqx "ks-ui: window open \(Qt $version, offscreen, [A-Za-z0-9 ]+\)" "$scrat
 # Nothing closes the window, so it stays.
 sleep 1
 kill -0 "$pid" 2>/dev/null || fail "ks-ui ended by itself"
-[[ "$(wc -l <"$scratch/output")" -eq 1 ]] || fail "it wrote more than one line"
+lines=1
+if grep -q ', software)$' "$scratch/output"; then
+    lines=2
+    [[ "$(grep -Fxc "ks-ui: No graphics driver: the waveforms can't be drawn" "$scratch/output")" -eq 1 ]] ||
+        fail "it doesn't say that the waveforms can't be drawn"
+fi
+[[ "$(wc -l <"$scratch/output")" -eq "$lines" ]] || fail "it wrote more than $lines line(s)"
 
 kill -TERM "$pid"
 for ((i = 0; i < 600; i++)); do

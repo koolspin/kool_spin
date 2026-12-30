@@ -5,6 +5,7 @@ add_library(ks_engine STATIC
     audio_events.cpp
     block.cpp
     command.cpp
+    core_audio_latency.cpp
     deck.cpp
     engine.cpp
     interleave.cpp
@@ -77,4 +78,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(ks_engine PRIVATE ${CMAKE_DL_LIBS})
 else()
     target_sources(ks_engine PRIVATE pipewire_unavailable.cpp)
+endif()
+
+# Core Audio's figures for a device's delay, which miniaudio doesn't ask for
+# (specs/miniaudio-devices/spec.md requirement 7). miniaudio loads the same
+# framework at run time.
+if(APPLE)
+    target_sources(ks_engine PRIVATE core_audio_delay.cpp)
+    target_link_libraries(ks_engine PRIVATE "-framework CoreAudio")
 endif()

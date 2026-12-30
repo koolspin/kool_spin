@@ -9,11 +9,13 @@ ks_add_test(ks_miniaudio_devices_acceptance_tests
         backends_test.cpp
         cable_test.cpp
         channel_order_test.cpp
+        core_audio_latency_test.cpp
         loss_detector_test.cpp
         realtime_test.cpp
         source_test.cpp
     LIBRARIES ks::engine ks::miniaudio)
 
-# The device configuration is internal to ks::engine (requirement 18).
+# The device configuration and Core Audio's latency are internal to ks::engine
+# (requirements 18 and 7).
 target_include_directories(ks_miniaudio_devices_acceptance_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/src/engine)

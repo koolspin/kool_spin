@@ -17,7 +17,8 @@ Requirements:
 - Linux: PipeWire's headers (`sudo apt install libpipewire-0.3-dev`)
 - macOS: macOS 14.4 or later, and Xcode 16 or later's command-line tools
 - Qt 6.12, for the desktop UI: `tools/qt.sh` installs it in `~/Qt` (1.6 GB), without changing the system. It needs a Python from 3.9 to 3.14, which Xcode's command-line tools include
-- Linux: two packages that Qt needs (`sudo apt install libgl-dev libxcb-cursor0`)
+- Linux: three packages that Qt needs (`sudo apt install libgl-dev libxcb-cursor0 libxkbcommon-dev`)
+- Linux, optional: Xvfb (`sudo apt install xvfb`). The tests that draw the waveforms use it, and skip themselves without it
 
 To keep Qt in another folder, run `tools/qt.sh <folder>` and set `KS_QT_ROOT=<folder>` in the environment. To build without the UI, and without Qt, configure with `-DKS_BUILD_UI=OFF`.
 

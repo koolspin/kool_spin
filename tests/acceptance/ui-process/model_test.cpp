@@ -51,7 +51,9 @@ DeckInfo loaded(std::uint64_t id) {
                     .frames_ready = 26'460'000,
                     .position = 90.5 * 44'100,
                     .rate = 1.0,
-                    .cue = 0.0};
+                    .cue = 0.0,
+                    .host_time = {},
+                    .output_latency = {}};
 }
 
 } // namespace

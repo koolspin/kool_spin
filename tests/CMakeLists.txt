@@ -220,6 +220,10 @@ target_compile_definitions(ks_worker_app_tests PRIVATE
     KS_DECODE_TEST_DATA="${PROJECT_SOURCE_DIR}/tests/acceptance/decode-worker/data")
 add_dependencies(ks_worker_app_tests ks-worker)
 
+ks_add_test(ks_ui_model_tests
+    SOURCES ui_model/frame_stats_test.cpp
+    LIBRARIES ks::ui_model)
+
 if(KS_BUILD_UI)
     ks_add_test(ks_ui_tests
         SOURCES ui/log_test.cpp
@@ -246,6 +250,19 @@ set_tests_properties(ks-tone.rejects_unknown_arguments PROPERTIES
 
 # Acceptance tests, one directory per feature, labeled 'acceptance'.
 add_subdirectory(acceptance)
+
+# The window with the acceptance tests' stand-in for kool_spin, whose headers
+# need the same folders and programs' paths as those tests.
+if(KS_BUILD_UI)
+    ks_add_test(ks_ui_window_tests
+        SOURCES ui/analyst_test.cpp ui/keys_test.cpp
+        LIBRARIES ks::analysis_results ks::client ks::decode ks::ipc ks::supervisor ks::ui)
+    set(from ks_waveform_window_acceptance_tests)
+    target_include_directories(ks_ui_window_tests PRIVATE
+        $<TARGET_PROPERTY:${from},INCLUDE_DIRECTORIES>)
+    target_compile_definitions(ks_ui_window_tests PRIVATE
+        $<TARGET_PROPERTY:${from},COMPILE_DEFINITIONS>)
+endif()
 
 # Guardrail: prove the protected-path hook and CI check work (docs/process.md).
 add_test(NAME guardrail.protected_paths

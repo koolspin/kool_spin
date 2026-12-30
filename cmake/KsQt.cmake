@@ -27,7 +27,7 @@ if(KS_BUILD_UI)
     string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _ks_qt_minor "${KS_QT_VERSION}")
     math(EXPR _ks_qt_next "${CMAKE_MATCH_2} + 1")
     set(_ks_qt_next "${CMAKE_MATCH_1}.${_ks_qt_next}")
-    find_package(Qt6 ${KS_QT_VERSION}...<${_ks_qt_next} QUIET COMPONENTS Quick
+    find_package(Qt6 ${KS_QT_VERSION}...<${_ks_qt_next} QUIET COMPONENTS Quick ShaderTools
         HINTS "${_ks_qt_root}/${KS_QT_VERSION}/gcc_64" "${_ks_qt_root}/${KS_QT_VERSION}/macos")
 
     if(NOT Qt6_FOUND)
@@ -46,6 +46,25 @@ if(KS_BUILD_UI)
         else()
             message(FATAL_ERROR
                 "Qt is in ${Qt6_DIR}, but can't be used: ${Qt6_NOT_FOUND_MESSAGE}\n"
+                "  To install it again:       remove that Qt, then tools/qt.sh\n"
+                "  To build without the UI:   -DKS_BUILD_UI=OFF\n")
+        endif()
+    endif()
+
+    # The QRhi classes' header is among Qt's private ones, and the UI pins Qt's
+    # minor version for that reason, so Qt's warning about it says nothing new.
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)
+    find_package(Qt6 ${KS_QT_VERSION}...<${_ks_qt_next} QUIET COMPONENTS GuiPrivate
+        HINTS "${_ks_qt_root}/${KS_QT_VERSION}/gcc_64" "${_ks_qt_root}/${KS_QT_VERSION}/macos")
+    if(NOT TARGET Qt6::GuiPrivate)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            message(FATAL_ERROR
+                "Qt is in ${Qt6_DIR}, but drawing with it needs xkbcommon's headers.\n"
+                "  To install them:           sudo apt install libxkbcommon-dev\n"
+                "  To build without the UI:   -DKS_BUILD_UI=OFF\n")
+        else()
+            message(FATAL_ERROR
+                "Qt is in ${Qt6_DIR}, but its private headers can't be used: ${Qt6_NOT_FOUND_MESSAGE}\n"
                 "  To install it again:       remove that Qt, then tools/qt.sh\n"
                 "  To build without the UI:   -DKS_BUILD_UI=OFF\n")
         endif()

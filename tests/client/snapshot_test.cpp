@@ -147,7 +147,9 @@ TEST_CASE("snapshot_from: every field of a valid state", "[client]") {
                                          .frames_ready = 900,
                                          .position = 12.5,
                                          .rate = 1.02,
-                                         .cue = 3.0});
+                                         .cue = 3.0,
+                                         .host_time = {},
+                                         .output_latency = {}});
     CHECK(
         s.channels[0] ==
         client::ChannelInfo{.trim_db = -3.0, .fader = 0.75, .side = client::Side::A, .cue = true});

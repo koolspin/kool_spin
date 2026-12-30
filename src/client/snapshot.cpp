@@ -105,6 +105,19 @@ bool flag(std::uint64_t flags, std::uint64_t bit) noexcept {
     return (flags & bit) != 0;
 }
 
+/// A host time from its code: the steady clock's, whatever unit that counts in.
+Clock::time_point host_time(std::uint64_t code) noexcept {
+    return Clock::time_point{std::chrono::duration_cast<Clock::duration>(
+        std::chrono::nanoseconds{std::bit_cast<std::int64_t>(code)})};
+}
+
+/// A latency from its code; 0 for one that no output has.
+std::chrono::nanoseconds latency(std::uint64_t code) noexcept {
+    constexpr std::chrono::nanoseconds kMost{std::chrono::seconds{1}};
+    const std::chrono::nanoseconds found{std::bit_cast<std::int64_t>(code)};
+    return found.count() >= 0 && found <= kMost ? found : std::chrono::nanoseconds{0};
+}
+
 DeckInfo deck_info(const ipc::DeckState& deck) noexcept {
     return DeckInfo{
         .loaded = flag(deck.flags, ipc::kDeckLoaded),
@@ -118,6 +131,8 @@ DeckInfo deck_info(const ipc::DeckState& deck) noexcept {
         .position = real(deck.position),
         .rate = real(deck.rate),
         .cue = real(deck.cue),
+        .host_time = host_time(deck.host_time),
+        .output_latency = latency(deck.output_latency),
     };
 }
 
