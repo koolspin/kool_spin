@@ -512,11 +512,18 @@ TEST_CASE("Journal format: the resume slot", "[journal][format]") {
         }
     }
 
-    SECTION("a default journal has the engine's default mixer") {
+    SECTION("a default journal has a new session's mixer") {
         const std::array<std::uint64_t, kJournalDecks> none{};
         const ks::engine::Snapshot read = required(
             ks::engine::validate(ks::supervisor::resume_state(Journal{}, none, 1, host_time), 1));
-        CHECK(read.mixer == ks::engine::MixerSettings{});
+        // The engine's defaults, but for the sides, which ks-engine sets in a new
+        // session (specs/deck-views/spec.md requirement 21).
+        ks::engine::MixerSettings new_session;
+        new_session.channels[0].side = ks::engine::CrossfaderSide::A;
+        new_session.channels[1].side = ks::engine::CrossfaderSide::B;
+        new_session.channels[2].side = ks::engine::CrossfaderSide::A;
+        new_session.channels[3].side = ks::engine::CrossfaderSide::B;
+        CHECK(read.mixer == new_session);
         for (const ks::engine::DeckSnapshot& deck : read.decks) {
             CHECK(deck == ks::engine::DeckSnapshot{});
         }

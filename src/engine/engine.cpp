@@ -85,6 +85,12 @@ Engine::Engine(ipc::EngineState& state, const BusMap& map) : Engine{map} {
     }
 }
 
+void Engine::alternate_sides() noexcept {
+    for (std::size_t i = 0; i < kDecks; ++i) {
+        mixer_.set_crossfader_assign(i, i % 2 == 0 ? CrossfaderSide::A : CrossfaderSide::B);
+    }
+}
+
 Engine::Engine(ipc::EngineState& state, std::span<const Track* const> tracks, const BusMap& map)
     : Engine{state, map} {
     // Requirements 13 and 14. This runs before any block, on the control

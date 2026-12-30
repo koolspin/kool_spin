@@ -120,6 +120,12 @@ public:
     /// until its reference has been released through collect().
     Engine(ipc::EngineState& state, std::span<const Track* const> tracks, const BusMap& map = {});
 
+    /// Puts decks 1 and 3 on the crossfader's side A, and 2 and 4 on side B:
+    /// how a new session starts (specs/deck-views/spec.md requirement
+    /// 21). An engine starts with every channel thru otherwise. Called before
+    /// the first block.
+    void alternate_sides() noexcept;
+
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
     Engine(Engine&&) = delete;
