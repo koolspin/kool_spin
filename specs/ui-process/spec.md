@@ -87,14 +87,14 @@
 
 ### The window
 
-23. **What it shows,** as plain text, for each of the 4 decks: the file's name, or `empty`; whether it's playing, paused, or waiting for the decoder; the position and the length; and the rate as a percentage. Above them: the output's state and sample rate. The state is read once per displayed frame.
+23. **What it shows,** as plain text, for each of the 4 decks: the file's name, or `empty`; whether it's playing, paused, or waiting for the decoder; the position and the length; and the rate as a percentage. Above them: the output's state and sample rate. The state is read once per displayed frame. (Step 5 moves it into the deck panels and the header: `specs/deck-views/spec.md`.)
 24. **The engine's state is the truth.** What the window shows never comes from what was last asked for. The file's name comes from the `DeckFiles` entry with the track ID that the engine reports; until there is one, the deck shows `track <id>`.
 25. **A line for the session's state:** nothing while all is well, and otherwise one of:
     - `Connecting to kool_spin…`;
     - `kool_spin has crashed. The music plays on, and play and pause still work, but nothing can be loaded. Starting kool_spin again stops the music.`, while the engine's heartbeat still moves;
     - `kool_spin has stopped. Start it again.`, once the heartbeat has stood still for 2 s;
     - what the last failed request said, such as `Can't load on deck 2: it isn't a regular file`, until the next request.
-26. **Controls,** for each deck: a field for a file's absolute path, a Load button, and a Play/Pause button. Load is disabled without a supervisor, and while that deck has a load in flight. Play/Pause is disabled on an empty deck, and without a ring. They have no other function: step 5 replaces them all.
+26. **Controls,** for each deck: a field for a file's absolute path, a Load button, and a Play/Pause button. Load is disabled without a supervisor, and while that deck has a load in flight. Play/Pause is disabled on an empty deck, and without a ring. They have no other function: step 5 replaces them all. (It keeps the path field and Load, in the library's place, until step 6.)
 27. **Closing the window** ends the session (ADR 0005 §3):
     - if a deck is playing, it asks first: `Music is playing. Stop it and quit?`, with `Keep playing`, which is the default and what Escape does, and `Stop and quit`;
     - it then sends `Stop`, hides the window, and exits with 0 at `Done`, when the connection ends, or after 5 s;
@@ -138,7 +138,7 @@ The real UI (`window_ui_test.cpp`, `chaos_ui_test.cpp`):
 Everything else:
 
 - [x] `[auto]` **The earlier steps' tests** all pass, with `opens_window.sh` given its own runtime directory.
-- [ ] `[auto]` **Every CI configuration** passes.
+- [x] `[auto]` **Every CI configuration** passes.
 - [x] `[manual]` **By hand, on Linux and macOS,** in `release`, on the Inpulse 500: load and play two tracks from the window, and `kill -9` `ks-ui`. The music doesn't falter, and the window comes back with the right state. Passed on 2026-12-26, on Linux and macOS.
 - [x] `[manual]` **A window out of sight isn't a hung one:** on Linux and macOS, with a track playing, the window is minimized, on another workspace, and behind a locked screen, for a minute each, and then the machine sleeps and wakes with every deck paused. `kool_spin.log` shows no killed UI. Passed on 2026-12-26, on Linux and macOS.
 - [x] `[manual]` **To the front:** with the window behind others, `kool_spin --ui` brings it to the front on macOS. On GNOME with Wayland, from a launcher or a terminal, it comes to the front or GNOME shows a notification that brings it there; the result is noted here. (Reworded with the maintainer's approval on 2026-12-26: it required the front from a launcher, and in an X11 session, which is no longer checked.)
