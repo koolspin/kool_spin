@@ -65,11 +65,12 @@ public:
     }
 
     /// Draws a frame, and waits until the device has finished it.
-    void draw(ui::WaveformRenderer& renderer, const ui::WaveformRows& rows) {
+    void draw(ui::WaveformRenderer& renderer, const ui::WaveformRows& rows,
+              std::size_t shown = ui::kWaveformRows) {
         QRhiCommandBuffer* commands = nullptr;
         REQUIRE(rhi_->beginOffscreenFrame(&commands) == QRhi::FrameOpSuccess);
         const std::expected<void, std::string> drawn =
-            renderer.draw(*rhi_, *commands, *target_, rows);
+            renderer.draw(*rhi_, *commands, *target_, rows, shown);
         REQUIRE(rhi_->endOffscreenFrame() == QRhi::FrameOpSuccess);
         REQUIRE(rhi_->finish() == QRhi::FrameOpSuccess);
         CAPTURE(drawn.error_or(std::string{}));
@@ -77,8 +78,9 @@ public:
     }
 
     /// Draws a frame, and returns what it looks like.
-    [[nodiscard]] QImage picture(ui::WaveformRenderer& renderer, const ui::WaveformRows& rows) {
-        draw(renderer, rows);
+    [[nodiscard]] QImage picture(ui::WaveformRenderer& renderer, const ui::WaveformRows& rows,
+                                 std::size_t shown = ui::kWaveformRows) {
+        draw(renderer, rows, shown);
         QRhiCommandBuffer* commands = nullptr;
         REQUIRE(rhi_->beginOffscreenFrame(&commands) == QRhi::FrameOpSuccess);
         QRhiReadbackResult read;

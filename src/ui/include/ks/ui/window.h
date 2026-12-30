@@ -5,10 +5,16 @@
 /// The main window (specs/qt-build/spec.md requirements 11 and 14), and
 /// connecting it to kool_spin (specs/ui-process/spec.md requirements 18 to 27).
 
+#include <ks/client/controls.h>
+#include <ks/ipc/messages.h>
+#include <ks/ui_model/waveform.h>
+
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +23,8 @@ class QQmlApplicationEngine;
 class QQuickWindow;
 
 namespace ks::ui {
+
+class Backend;
 
 /// The main window's QML type, in the module `KoolSpin`.
 inline constexpr std::string_view kMainWindow = "Main";
@@ -62,5 +70,29 @@ struct WindowOptions {
 /// which `waveformsText` says that it can't be drawn at all.
 void connect_window(QQmlApplicationEngine& engine, const std::filesystem::path& runtime_dir,
                     WindowEvents events, WindowOptions options = {});
+
+/// A session that a test makes up, in place of a connection to kool_spin
+/// (specs/deck-views/spec.md requirement 29): without a socket, a thread, or an
+/// analysis, so that a test of the window can run anywhere. Everything is on the
+/// main thread. The window can't load anything, and closing it just ends it.
+class MadeUpSession {
+public:
+    /// Has `engine`'s main window, which load_window() has loaded, follow this
+    /// session instead of connect_window()'s. `engine` must outlive it.
+    MadeUpSession(QQmlApplicationEngine& engine, WindowEvents events);
+
+    /// There's a session, over `controls`, from client::make_controls().
+    void connect(const std::shared_ptr<client::Controls>& controls);
+    /// The connection to kool_spin is lost. The engine may play on.
+    void lose();
+    /// What the supervisor says is on the decks.
+    void set_files(const ipc::msg::DeckFiles& files);
+    /// Track `track_id` has been analyzed.
+    void set_waveform(std::uint64_t track_id,
+                      const std::shared_ptr<const ui_model::TrackWaveform>& waveform);
+
+private:
+    Backend* backend_ = nullptr;
+};
 
 } // namespace ks::ui

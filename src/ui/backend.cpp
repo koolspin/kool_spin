@@ -105,14 +105,35 @@ Backend::~Backend() {
     analysis_thread_.wait();
 }
 
-void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
-                    WindowEvents events, WindowOptions options) {
+void Backend::follow(QQuickWindow& window, WindowEvents events, WindowOptions options) {
     if (active()) {
         return;
     }
     window_ = &window;
     events_ = std::move(events);
     options_ = options;
+    if (options_.frame_stats) {
+        // On the thread that draws, as the frame reaches the display.
+        QObject::connect(
+            &window, &QQuickWindow::frameSwapped, this,
+            [this] {
+                QMetaObject::invokeMethod(
+                    this, [this, when = ui_model::HostClock::now()] { count_frame(when); },
+                    Qt::QueuedConnection);
+            },
+            Qt::DirectConnection);
+        window.installEventFilter(this);
+    }
+    idle_.start();
+    Q_EMIT active_changed();
+}
+
+void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
+                    WindowEvents events, WindowOptions options) {
+    if (active()) {
+        return;
+    }
+    follow(window, std::move(events), options);
     connector_ = std::make_unique<Connector>(runtime_dir).release();
     connector_->moveToThread(&thread_);
     QObject::connect(&thread_, &QThread::finished, connector_, &QObject::deleteLater);
@@ -142,24 +163,16 @@ void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_d
     QObject::connect(&analysis_thread_, &QThread::finished, analyst_, &QObject::deleteLater);
     QObject::connect(analyst_, &Analyst::found, this, &Backend::on_waveform);
     QObject::connect(analyst_, &Analyst::failed, this, &Backend::on_no_waveform);
-    if (options_.frame_stats) {
-        // On the thread that draws, as the frame reaches the display.
-        QObject::connect(
-            &window, &QQuickWindow::frameSwapped, this,
-            [this] {
-                QMetaObject::invokeMethod(
-                    this, [this, when = ui_model::HostClock::now()] { count_frame(when); },
-                    Qt::QueuedConnection);
-            },
-            Qt::DirectConnection);
-        window.installEventFilter(this);
-    }
     analysis_thread_.setObjectName(QStringLiteral("analyses"));
     analysis_thread_.start();
     thread_.setObjectName(QStringLiteral("session"));
     thread_.start();
-    idle_.start();
-    Q_EMIT active_changed();
+}
+
+void Backend::analyze_files() {
+    if (analyst_ != nullptr) {
+        QMetaObject::invokeMethod(analyst_, &Analyst::set_files, on_decks_);
+    }
 }
 
 void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
@@ -169,7 +182,7 @@ void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     // Another kool_spin numbers its tracks afresh.
     on_decks_ = {};
     waveforms_.clear();
-    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, on_decks_);
+    analyze_files();
     loading_.fill(false);
     has_files_ = false;
     has_state_ = false;
@@ -192,7 +205,7 @@ void Backend::on_files(const ipc::msg::DeckFiles& files) {
     files_.update(files);
     on_decks_ = files;
     has_files_ = true;
-    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, files);
+    analyze_files();
     refresh();
 }
 
@@ -363,7 +376,9 @@ void Backend::load(int deck, const QString& path) {
         return;
     }
     line_.request_sent();
-    if (path.startsWith(QLatin1Char{'/'})) {
+    if (connector_ == nullptr) {
+        line_.request_failed("This session can't load anything");
+    } else if (path.startsWith(QLatin1Char{'/'})) {
         loading_[deck] = true;
         QMetaObject::invokeMethod(connector_, &Connector::load, static_cast<quint32>(deck), path);
     } else {
@@ -418,6 +433,9 @@ void Backend::close_as(ui_model::Closing closing) {
     }
     switch (closing) {
     case ui_model::Closing::StopSession:
+        if (connector_ == nullptr) {
+            break;
+        }
         QMetaObject::invokeMethod(connector_, &Connector::stop_session);
         QTimer::singleShot(kStopWait, this, &Backend::finish);
         return;

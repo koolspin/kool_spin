@@ -20,7 +20,7 @@ class QRhiRenderTarget;
 
 namespace ks::ui {
 
-/// How many rows the area has: one for each deck.
+/// The most rows the area has: one for each deck.
 inline constexpr std::size_t kWaveformRows = 4;
 
 /// A deck's row.
@@ -57,12 +57,14 @@ public:
     WaveformRenderer& operator=(WaveformRenderer&&) = delete;
     ~WaveformRenderer();
 
-    /// Draws a frame, in a render pass of its own. `commands` is recording a
-    /// frame of `rhi`, and `target` belongs to it. Says what went wrong if it
-    /// can't.
+    /// Draws a frame, in a render pass of its own: the first `shown` of the rows,
+    /// from 1 to all of them, over the whole target (specs/deck-views/spec.md
+    /// requirement 30). `commands` is recording a frame of `rhi`, and `target`
+    /// belongs to it. Says what went wrong if it can't.
     [[nodiscard]] std::expected<void, std::string> draw(QRhi& rhi, QRhiCommandBuffer& commands,
                                                         QRhiRenderTarget& target,
-                                                        const WaveformRows& rows);
+                                                        const WaveformRows& rows,
+                                                        std::size_t shown = kWaveformRows);
 
     /// Lets go of everything on the graphics device, which must still be
     /// there. The next draw() may be with another QRhi.

@@ -120,6 +120,10 @@ public:
     void start(QQuickWindow& window, const std::filesystem::path& runtime_dir, WindowEvents events,
                WindowOptions options);
 
+    /// What start() does without its threads: shows whatever session on_connected()
+    /// and the other handlers below are told of (MadeUpSession).
+    void follow(QQuickWindow& window, WindowEvents events, WindowOptions options);
+
     [[nodiscard]] bool active() const noexcept { return window_ != nullptr; }
     [[nodiscard]] QString session_line() const { return session_line_; }
     [[nodiscard]] QString output() const { return output_; }
@@ -141,22 +145,26 @@ public:
     /// Sees the window go out of sight, for the frame statistics.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
-Q_SIGNALS:
-    void active_changed();
-    void changed();
-
-private:
+    // What the session's threads say.
     void on_connected(const std::shared_ptr<client::Controls>& controls);
     void on_lost();
     void on_files(const ipc::msg::DeckFiles& files);
     void on_waveform(quint64 track_id,
                      const std::shared_ptr<const ui_model::TrackWaveform>& waveform);
     void on_no_waveform(quint64 track_id, const QString& why);
+
+Q_SIGNALS:
+    void active_changed();
+    void changed();
+
+private:
     void on_load_ended(quint32 deck, const QString& error);
     void on_show(quint32 id, const QString& token);
 
     [[nodiscard]] ui_model::CloseDecision decide() const;
     void close_as(ui_model::Closing closing);
+    /// Has the analyst, if there is one, analyze the tracks on the decks.
+    void analyze_files();
     /// Says finished, once.
     void finish();
     void show();
@@ -181,7 +189,8 @@ private:
     WindowOptions options_;
 
     QThread thread_;
-    /// Lives on thread_, and is deleted there.
+    /// Lives on thread_, and is deleted there. Null without a connection of the
+    /// window's own (follow()), as is analyst_.
     Connector* connector_ = nullptr;
 
     QThread analysis_thread_;

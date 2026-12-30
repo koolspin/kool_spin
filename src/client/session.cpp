@@ -904,6 +904,7 @@ Result<Controls> Session::take_controls() {
         .ring_region = std::exchange(impl_->ring_region, std::nullopt),
         .producer = std::exchange(impl_->producer, std::nullopt),
         .next_sequence = impl_->next_sequence,
+        .slot = impl_->slot,
     });
     return Controls{std::move(controls)};
 }

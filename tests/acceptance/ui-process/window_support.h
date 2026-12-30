@@ -29,6 +29,7 @@
 #include <csignal>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -76,17 +77,19 @@ inline QQuickItem* find_item(QQuickItem* item, const QString& name) {
 }
 
 /// The window, connected to the session in `runtime_dir`, on this thread. The
-/// supervisor sees a UI that was started by hand.
+/// supervisor sees a UI that was started by hand. Without a `runtime_dir`, it
+/// shows a session that the test makes up (specs/deck-views/spec.md requirement
+/// 29).
 class Window {
 public:
     explicit Window(const std::filesystem::path& runtime_dir) {
-        const std::expected<QQuickWindow*, std::string> loaded = ui::load_window(engine_);
-        CAPTURE(loaded.error_or(std::string{}));
-        REQUIRE(loaded.has_value());
-        window_ = *loaded;
-        ui::connect_window(engine_, runtime_dir,
-                           {.log = [this](std::string_view line) { log_.emplace_back(line); },
-                            .finished = [this] { ++finished_; }});
+        load();
+        ui::connect_window(engine_, runtime_dir, events());
+        REQUIRE(until([this] { return window_->isExposed(); }));
+    }
+    Window() {
+        load();
+        made_up_ = std::make_unique<ui::MadeUpSession>(engine_, events());
         REQUIRE(until([this] { return window_->isExposed(); }));
     }
     Window(const Window&) = delete;
@@ -173,10 +176,27 @@ public:
     void close() { window_->close(); }
 
     [[nodiscard]] QQuickWindow& window() const noexcept { return *window_; }
+    /// The session that the test makes up.
+    [[nodiscard]] ui::MadeUpSession& made_up() {
+        REQUIRE(made_up_ != nullptr);
+        return *made_up_;
+    }
     [[nodiscard]] int finished() const noexcept { return finished_; }
     [[nodiscard]] const std::vector<std::string>& log() const noexcept { return log_; }
 
 private:
+    void load() {
+        const std::expected<QQuickWindow*, std::string> loaded = ui::load_window(engine_);
+        CAPTURE(loaded.error_or(std::string{}));
+        REQUIRE(loaded.has_value());
+        window_ = *loaded;
+    }
+
+    [[nodiscard]] ui::WindowEvents events() {
+        return {.log = [this](std::string_view line) { log_.emplace_back(line); },
+                .finished = [this] { ++finished_; }};
+    }
+
     template <typename Done>
     bool run(Done done, Milliseconds timeout) {
         const Clock::time_point deadline = Clock::now() + timeout;
@@ -192,11 +212,16 @@ private:
     }
 
     Arguments arguments_;
-    QGuiApplication application_{arguments_.argc(), arguments_.argv()};
+    /// Null if the test has one already.
+    std::unique_ptr<QGuiApplication> application_ =
+        QCoreApplication::instance() == nullptr
+            ? std::make_unique<QGuiApplication>(arguments_.argc(), arguments_.argv())
+            : nullptr;
     std::vector<std::string> log_;
     int finished_ = 0;
     QQmlApplicationEngine engine_;
     QQuickWindow* window_ = nullptr;
+    std::unique_ptr<ui::MadeUpSession> made_up_;
 };
 
 /// Kills whatever ks-ui a kool_spin that logs in `logs` has started, and that

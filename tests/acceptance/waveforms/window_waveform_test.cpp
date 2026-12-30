@@ -76,7 +76,9 @@ public:
             image_.save(QString::fromStdString(*save + "/window.png"));
         }
         width_ = image_.width();
-        height_ = image_.height() / 4.0;
+        // One row for each deck shown (specs/deck-views/spec.md requirement 3).
+        height_ = image_.height() / area->property("decks").toDouble();
+        REQUIRE(std::isfinite(height_));
         span_ = area->property("span").toInt();
         REQUIRE(span_ > 0);
     }

@@ -47,9 +47,9 @@ target_sources(ks_ui PUBLIC
         include/ks/ui/window.h)
 
 target_link_libraries(ks_ui
-    PUBLIC Qt6::Quick ks::ui_model
+    PUBLIC Qt6::Quick ks::client ks::ipc ks::ui_model
     # QRhi's header is among Qt's private ones (ADR 0005 §10).
-    PRIVATE Qt6::GuiPrivate ks::client ks::ipc ks::warnings)
+    PRIVATE Qt6::GuiPrivate ks::warnings)
 
 # The waveforms' shader, for each graphics API that Qt uses on Linux and macOS
 # (specs/waveforms/spec.md requirement 25).
