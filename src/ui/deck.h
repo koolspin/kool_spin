@@ -11,6 +11,7 @@
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/transport.h>
 
+#include "slider_value.h"
 #include <QtQmlIntegration/qqmlintegration.h>
 
 #include <QObject>
@@ -40,6 +41,7 @@ class Deck : public QObject {
     Q_PROPERTY(bool play_lit READ play_lit NOTIFY changed)
     Q_PROPERTY(bool can_load READ can_load NOTIFY changed)
     Q_PROPERTY(bool can_play READ can_play NOTIFY changed)
+    Q_PROPERTY(ks::ui::SliderValue* tempo_slider READ tempo_slider CONSTANT)
 
 public:
     /// Deck `index`, from 0. It sends through `sender`, which must outlive it.
@@ -62,6 +64,8 @@ public:
     [[nodiscard]] bool can_load() const noexcept { return can_load_; }
     /// There's a track, and an engine that takes commands.
     [[nodiscard]] bool can_play() const noexcept { return can_play_; }
+    /// The rate without a nudge.
+    [[nodiscard]] SliderValue* tempo_slider() const noexcept { return tempo_slider_; }
 
     /// PLAY goes down.
     Q_INVOKABLE void press_play();
@@ -77,6 +81,9 @@ public:
     /// The deck's state, and the last sequence number that the engine has read
     /// from our ring, both from a state that was read whole at `now`.
     void follow(const client::DeckInfo& deck, std::uint64_t read, ui_model::Clock::time_point now);
+    /// Sends what its sliders have waiting, one command for each. Once per frame,
+    /// after follow().
+    void send_waiting();
     /// Nothing can be sent any more: nothing is held, and nothing is awaited.
     void lose() noexcept;
     /// Another session: forgets the last one's state too.
@@ -98,6 +105,8 @@ private:
     std::uint32_t index_;
     Sender* sender_;
     ui_model::Transport transport_;
+    /// A child of this, which deletes it.
+    SliderValue* tempo_slider_;
 
     ui_model::DeckText text_{.name = "empty",
                              .state = {},

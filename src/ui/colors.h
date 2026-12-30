@@ -27,6 +27,9 @@ class Colors : public QObject {
     Q_PROPERTY(QColor held_button READ held_button CONSTANT)
     Q_PROPERTY(QColor lit_button READ lit_button CONSTANT)
     Q_PROPERTY(QColor lit_button_text READ lit_button_text CONSTANT)
+    Q_PROPERTY(QColor groove READ groove CONSTANT)
+    Q_PROPERTY(QColor handle READ handle CONSTANT)
+    Q_PROPERTY(QColor held_handle READ held_handle CONSTANT)
     Q_PROPERTY(QColor focus READ focus CONSTANT)
 
 public:
@@ -41,6 +44,9 @@ public:
     [[nodiscard]] static QColor held_button() { return color(ui_model::kHeldButtonColor); }
     [[nodiscard]] static QColor lit_button() { return color(ui_model::kLitButtonColor); }
     [[nodiscard]] static QColor lit_button_text() { return color(ui_model::kLitButtonTextColor); }
+    [[nodiscard]] static QColor groove() { return color(ui_model::kGrooveColor); }
+    [[nodiscard]] static QColor handle() { return color(ui_model::kHandleColor); }
+    [[nodiscard]] static QColor held_handle() { return color(ui_model::kHeldHandleColor); }
     [[nodiscard]] static QColor focus() { return color(ui_model::kFocusColor); }
 
 private:

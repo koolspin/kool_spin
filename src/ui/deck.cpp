@@ -3,24 +3,37 @@
 #include "deck.h"
 
 #include <ks/client/snapshot.h>
+#include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/transport.h>
 
 #include "sender.h"
+#include "slider_value.h"
 
 #include <QObject>
 #include <QString>
 #include <cstdint>
 #include <format>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace ks::ui {
 
+namespace {
+
+/// The rate of a track that plays as it was recorded.
+constexpr double kOwnSpeed = 1.0;
+
+} // namespace
+
 Deck::Deck(std::uint32_t index, Sender& sender, QObject* parent)
-    : QObject{parent}, index_{index}, sender_{&sender}, transport_{index} {}
+    : QObject{parent}, index_{index}, sender_{&sender}, transport_{index},
+      tempo_slider_{
+          std::make_unique<SliderValue>(ui_model::Slider::Tempo, kOwnSpeed, this).release()} {}
 
 void Deck::press_play() {
     if (can_play_) {
@@ -71,17 +84,39 @@ void Deck::press(const ui_model::Commands& commands, std::string_view what) {
 void Deck::follow(const client::DeckInfo& deck, std::uint64_t read,
                   ui_model::Clock::time_point now) {
     transport_.update(deck, read, now);
+    tempo_slider_->follow(transport_.tempo(), read, now);
+}
+
+void Deck::send_waiting() {
+    const std::optional<double> rate = tempo_slider_->to_send();
+    if (!rate) {
+        return;
+    }
+    const ui_model::Commands commands = transport_.set_tempo(*rate);
+    if (commands.empty()) {
+        // The deck has emptied: there's nothing left to ask for.
+        tempo_slider_->lose();
+        return;
+    }
+    sender_->send(commands.front(),
+                  [this](std::uint64_t sequence, ui_model::Clock::time_point now) {
+                      transport_.sent(sequence, now);
+                      tempo_slider_->sent(sequence, now);
+                  });
 }
 
 void Deck::lose() noexcept {
     transport_.lose();
+    tempo_slider_->lose();
 }
 
 void Deck::start_over() noexcept {
     transport_ = ui_model::Transport{index_};
+    tempo_slider_->start_over();
 }
 
 void Deck::update(ui_model::DeckText text, std::string time_left, bool can_load, bool can_play) {
+    tempo_slider_->show();
     const bool cue_lit = transport_.cue_lit();
     const bool play_lit = transport_.play_lit();
     if (text == text_ && time_left == time_left_ && cue_lit == cue_lit_ && play_lit == play_lit_ &&

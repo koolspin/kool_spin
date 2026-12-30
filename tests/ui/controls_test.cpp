@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The window's frame, its controls, and the engine's answers
-// (specs/deck-views/spec.md requirements 1 to 6, 12 to 17, 22, and 25), with a session that the
-// test makes up.
+// (specs/deck-views/spec.md requirements 1 to 6, 12 to 17, and 22 to 25), with a
+// session that the test makes up.
 
 #include <ks/client/controls.h>
 
@@ -10,13 +10,17 @@
 
 #include "model_support.h"
 #include "stage_support.h"
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <QCoreApplication>
+#include <QPoint>
 #include <QPointF>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
 #include <QVariant>
+#include <QWheelEvent>
 #include <Qt>
 #include <cmath>
 #include <cstddef>
@@ -25,6 +29,7 @@
 
 namespace {
 
+using Catch::Approx;
 using ks::client::seek;
 using ks::client::set_playing;
 using ks::client::set_rate;
@@ -33,6 +38,14 @@ using ks::deck_views::test::Command;
 using ks::deck_views::test::Key;
 using ks::deck_views::test::Stage;
 using Commands = std::vector<Command>;
+
+/// The rate that the one command in `commands` sets.
+double rate_in(const Commands& commands) {
+    CAPTURE(commands);
+    REQUIRE(commands.size() == 1);
+    REQUIRE(commands.front().type == ks::ipc::CommandType::SetRate);
+    return ks::deck_views::test::real(commands.front());
+}
 
 CATCH_REGISTER_LISTENER(ApplicationListener)
 
@@ -281,4 +294,144 @@ TEST_CASE("Controls: PLAY that doesn't fit into the ring", "[ui]") {
     stage.click("deck2Play");
     CHECK(stage.window.text("sessionLine").empty());
     CHECK(stage.commands() == Commands{set_playing(1, true)});
+}
+
+TEST_CASE("Tempo: the slider in the hand", "[ui]") {
+    Stage stage;
+    constexpr const char* kSlider = "deck1TempoSlider";
+    const QPointF from = stage.place(kSlider).center();
+    const auto to = [&stage, from](double part) { return from + stage.way(kSlider, part); };
+    CHECK(stage.position(kSlider) == 0.5);
+    CHECK(stage.property(kSlider, "travel").toDouble() >= 80.0);
+
+    SECTION("follows it at once") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(0.25));
+        CHECK(stage.position(kSlider) == Approx(0.75));
+        CHECK(rate_in(stage.commands()) == Approx(1.04));
+        CHECK(stage.window.text("deck1Rate") == "+4.0 %");
+        // Its neighbour doesn't.
+        CHECK(stage.position("deck2TempoSlider") == 0.5);
+    }
+    SECTION("stops at its end and turns back at once") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(3.0));
+        CHECK(stage.position(kSlider) == 1.0);
+        stage.mouse_move(to(2.75));
+        CHECK(stage.position(kSlider) == Approx(0.75));
+        // Many moves in a frame are one command.
+        CHECK(rate_in(stage.commands()) == Approx(1.04));
+    }
+    SECTION("moves by a tenth with Shift, from where it is") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(0.25));
+        stage.mouse_move(to(0.5), Qt::ShiftModifier);
+        CHECK(stage.position(kSlider) == Approx(0.775));
+        // The last of the way counts too, if it comes with the button's release.
+        stage.mouse_up(to(0.6));
+        CHECK(stage.position(kSlider) == Approx(0.875));
+        CHECK(rate_in(stage.commands()) == Approx(1.06));
+        stage.mouse_move(to(0.0));
+        CHECK(stage.commands().empty());
+    }
+    SECTION("goes to its centre with a double-click") {
+        stage.engine.decks[0].rate = 1.5;
+        stage.frames();
+        CHECK(stage.position(kSlider) == 1.0);
+        stage.click(kSlider);
+        CHECK(stage.commands().empty());
+        stage.double_click(kSlider);
+        CHECK(stage.commands() == Commands{set_rate(0, 1.0)});
+    }
+    SECTION("moves the tempo that a nudge bends") {
+        stage.activate(true);
+        stage.item("deck1Faster").forceActiveFocus(Qt::TabFocusReason);
+        const Key space{.key = Qt::Key_Space, .scan_code = 65};
+        stage.key_down(space);
+        CHECK(rate_in(stage.commands()) == Approx(1.02));
+        stage.wheel(kSlider, 10);
+        CHECK(rate_in(stage.commands()) == Approx(1.01 * 1.02));
+        CHECK(stage.position(kSlider) == Approx(0.5 + (0.01 / 0.16)));
+        stage.key_up(space);
+        CHECK(rate_in(stage.commands()) == Approx(1.01));
+    }
+    SECTION("lets go when the deck empties") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(0.25));
+        stage.engine.decks[0] = {};
+        stage.engine.decks[0].rate = 1.0;
+        CHECK(stage.commands().empty());
+        CHECK(!stage.window.enabled(kSlider));
+        CHECK(stage.position(kSlider) == 0.5);
+        stage.mouse_move(to(0.4));
+        CHECK(stage.commands().empty());
+        // What wasn't sent isn't sent to the next track.
+        stage.load(0);
+        CHECK(stage.commands().empty());
+        CHECK(stage.window.enabled(kSlider));
+    }
+    SECTION("lets go when the engine goes") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(0.25));
+        CHECK(stage.window.until([&stage] { return !stage.window.enabled(kSlider); }));
+        CHECK(stage.position(kSlider) == 0.5);
+    }
+    SECTION("forgets it in another session") {
+        stage.mouse_down(from);
+        stage.mouse_move(to(0.25));
+        stage.window.made_up().connect(stage.engine.controls());
+        CHECK(stage.position(kSlider) == 0.5);
+        stage.mouse_move(to(0.4));
+        CHECK(stage.commands().empty());
+    }
+}
+
+TEST_CASE("Tempo: the wheel", "[ui]") {
+    Stage stage;
+    const auto turn = [&stage](QPoint angle, Qt::KeyboardModifiers modifiers) {
+        const QPointF at = stage.place("deck1TempoSlider").center();
+        QWheelEvent event{at,
+                          stage.window.window().mapToGlobal(at),
+                          QPoint{},
+                          angle,
+                          Qt::NoButton,
+                          modifiers,
+                          Qt::NoScrollPhase,
+                          false};
+        QCoreApplication::sendEvent(&stage.window.window(), &event);
+        return rate_in(stage.commands());
+    };
+    // A touchpad's quarter of a click.
+    CHECK(turn({0, 30}, Qt::NoModifier) == Approx(1.00025).epsilon(1e-9));
+    // Some platforms turn it sideways with Shift.
+    CHECK(turn({-120, 0}, Qt::ShiftModifier) == Approx(1.00015).epsilon(1e-9));
+}
+
+TEST_CASE("Tempo: a slider that waits for room in the ring", "[ui]") {
+    Stage stage;
+    for (std::size_t i = 0; i < ks::ipc::kCommandRingCapacity; ++i) {
+        stage.click("deck1Play");
+    }
+    stage.wheel("deck2TempoSlider", 10);
+    stage.frames();
+    stage.wheel("deck2TempoSlider", 10);
+    stage.frames();
+    // Quietly, and it stands where the hand has put it.
+    CHECK(stage.window.text("sessionLine").empty());
+    CHECK(stage.position("deck2TempoSlider") == Approx(0.625));
+    CHECK(stage.engine.read().size() == ks::ipc::kCommandRingCapacity);
+    // Once there's room, the latest value goes, once.
+    CHECK(rate_in(stage.commands()) == Approx(1.02));
+}
+
+TEST_CASE("Tempo: a slider moved just before the window is out of sight", "[ui]") {
+    Stage stage;
+    stage.wheel("deck1TempoSlider", 10);
+    stage.window.window().hide();
+    Commands commands;
+    CHECK(stage.until([&] {
+        commands = stage.engine.read();
+        return !commands.empty();
+    }));
+    CHECK(rate_in(commands) == Approx(1.01));
 }

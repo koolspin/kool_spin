@@ -89,7 +89,8 @@ public:
 
     /// Reads the engine's state, and shows it.
     void refresh();
-    /// The same, and moves the waveforms on. Once per frame.
+    /// The same, sends what the sliders have waiting, and moves the waveforms on.
+    /// Once per frame.
     Q_INVOKABLE void draw_frame(ks::ui::Waveforms* waveforms);
     Q_INVOKABLE void load(int deck, const QString& path);
     /// Shows `count` decks, 2 or 4, unless it can't.
@@ -126,6 +127,11 @@ private:
     void analyze_files();
     /// Says finished, once.
     void finish();
+    /// refresh(), and sends what the sliders have waiting. Once per frame, or now
+    /// and then while none is drawn.
+    void work();
+    /// What refresh() does, and if `send`, work().
+    void refresh_and(bool send);
     /// Reads the engine's state, and tells whatever waits for the engine's
     /// answer. Sends nothing.
     void read_state();

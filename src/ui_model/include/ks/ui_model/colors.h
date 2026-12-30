@@ -59,6 +59,11 @@ inline constexpr Color kHeldButtonColor = rgb(0x50505E);
 /// While what it turns on is on.
 inline constexpr Color kLitButtonColor = rgb(0xFA992E);
 inline constexpr Color kLitButtonTextColor = rgb(0x101014);
+/// What a slider's handle runs in, and the mark at its centre.
+inline constexpr Color kGrooveColor = rgb(0x50505E);
+inline constexpr Color kHandleColor = rgb(0xB4B4BE);
+/// While the hand is on it.
+inline constexpr Color kHeldHandleColor = rgb(0xFA992E);
 /// Around the control that has the keys.
 inline constexpr Color kFocusColor = rgb(0xE6E6EA);
 

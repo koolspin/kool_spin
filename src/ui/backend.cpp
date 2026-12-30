@@ -79,7 +79,7 @@ Backend::Backend(QObject* parent) : QObject{parent} {
     idle_.setInterval(kIdleRefresh);
     QObject::connect(&idle_, &QTimer::timeout, this, [this] {
         if (ui_model::Clock::now() - refreshed_ >= kIdleRefresh) {
-            refresh();
+            work();
         }
     });
 }
@@ -232,7 +232,7 @@ Backend::waveform_of(const client::DeckInfo& deck) const {
 }
 
 void Backend::draw_frame(Waveforms* waveforms) {
-    refresh();
+    work();
     if (window_ == nullptr || waveforms == nullptr) {
         return;
     }
@@ -323,10 +323,23 @@ void Backend::on_show(quint32 id, const QString& token) {
 }
 
 void Backend::refresh() {
+    refresh_and(false);
+}
+
+void Backend::work() {
+    refresh_and(true);
+}
+
+void Backend::refresh_and(bool send) {
     if (!active() || finished_) {
         return;
     }
     read_state();
+    if (send && can_send(refreshed_)) {
+        for (Deck* const deck : std::as_const(decks_)) {
+            deck->send_waiting();
+        }
+    }
     forget_waveforms();
     if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
         logged_ = true;

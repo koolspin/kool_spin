@@ -18,6 +18,7 @@ qt_add_qml_module(ks_ui
         qml/CloseQuestion.qml
         qml/DeckButton.qml
         qml/DeckPanel.qml
+        qml/HandSlider.qml
         qml/LibraryPlace.qml
         qml/Main.qml
         qml/PlainLabel.qml
@@ -39,6 +40,8 @@ qt_add_qml_module(ks_ui
         run.cpp
         sender.cpp
         sender.h
+        slider_value.cpp
+        slider_value.h
         waveform_renderer.cpp
         waveforms.cpp
         waveforms.h

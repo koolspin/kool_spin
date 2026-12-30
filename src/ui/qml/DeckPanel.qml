@@ -10,6 +10,8 @@ Rectangle {
     required property Deck modelData
     required property int index
     readonly property string prefix: "deck" + (index + 1)
+    /// Kept free at the right, below the title, for the mixer's channel.
+    readonly property int channel_width: 132
 
     objectName: prefix + "Panel"
     color: Colors.panel
@@ -110,8 +112,10 @@ Rectangle {
         }
     }
 
-    // The transport.
+    // Narrow, so that the tempo's slider can be long.
     Row {
+        id: transport
+
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 8
@@ -119,6 +123,7 @@ Rectangle {
 
         DeckButton {
             objectName: panel.prefix + "Cue"
+            width: 64
             text: "Cue"
             lit: panel.modelData.cue_lit
             enabled: panel.modelData.can_play
@@ -128,6 +133,7 @@ Rectangle {
 
         DeckButton {
             objectName: panel.prefix + "Play"
+            width: 64
             text: lit ? "Pause" : "Play"
             lit: panel.modelData.play_lit
             enabled: panel.modelData.can_play
@@ -136,7 +142,7 @@ Rectangle {
 
         DeckButton {
             objectName: panel.prefix + "Slower"
-            width: 36
+            width: 32
             text: "\u2212"
             enabled: panel.modelData.can_play
             onPressed: shift => panel.modelData.press_slower(shift)
@@ -145,11 +151,25 @@ Rectangle {
 
         DeckButton {
             objectName: panel.prefix + "Faster"
-            width: 36
+            width: 32
             text: "+"
             enabled: panel.modelData.can_play
             onPressed: shift => panel.modelData.press_faster(shift)
             onReleased: panel.modelData.release_faster()
         }
+    }
+
+    HandSlider {
+        objectName: panel.prefix + "TempoSlider"
+        anchors.left: transport.right
+        anchors.right: parent.right
+        anchors.leftMargin: 6
+        anchors.rightMargin: panel.channel_width + 16
+        anchors.verticalCenter: transport.verticalCenter
+        height: transport.height
+        label: "Tempo"
+        centred: true
+        value: panel.modelData.tempo_slider
+        enabled: panel.modelData.can_play
     }
 }
