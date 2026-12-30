@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What the acceptance tests leave out of the tempo and the nudges
-// (specs/deck-views/spec.md requirements 16 to 18 and 22): commands that
+// What the acceptance tests leave out of CUE, PLAY, the tempo, and the nudges
+// (specs/deck-views/spec.md requirements 12 to 18 and 22): commands that
 // couldn't be sent, or that the engine doesn't read.
 
 #include <ks/ui_model/transport.h>
@@ -19,6 +19,9 @@ namespace {
 
 using namespace std::chrono_literals;
 using ks::client::DeckInfo;
+using ks::client::seek;
+using ks::client::set_cue_point;
+using ks::client::set_playing;
 using ks::client::set_rate;
 using ks::ui_model::Clock;
 using ks::ui_model::Commands;
@@ -41,6 +44,105 @@ DeckInfo deck_at(double rate) {
 }
 
 } // namespace
+
+TEST_CASE("Transport: CUE and PLAY that aren't sent or read", "[ui-model]") {
+    DeckInfo deck = deck_at(1.0);
+    deck.position = 500.0;
+    deck.cue = 500.0;
+    Transport transport{kDeck};
+    transport.update(deck, 0, kStart);
+    const Commands back{set_playing(kDeck, false), seek(kDeck, 500.0)};
+
+    SECTION("a PLAY that isn't sent lights nothing") {
+        CHECK(transport.press_play() == Commands{set_playing(kDeck, true)});
+        CHECK(!transport.play_lit());
+        CHECK(transport.press_play() == Commands{set_playing(kDeck, true)});
+    }
+    SECTION("a CUE that isn't sent holds nothing") {
+        CHECK(transport.press_cue() == Commands{set_playing(kDeck, true)});
+        CHECK(transport.release_cue().empty());
+        CHECK(transport.release_all().empty());
+    }
+    SECTION("a cue point that isn't sent isn't set") {
+        deck.position = 900.0;
+        transport.update(deck, 0, kStart);
+        CHECK(transport.press_cue() == Commands{set_cue_point(kDeck, 900.0)});
+        CHECK(!transport.cue_lit());
+    }
+    SECTION("a held CUE lasts longer than its command counts") {
+        CHECK(!transport.press_cue().empty());
+        transport.sent(1, kStart);
+        transport.update(deck, 0, kStart + 10s);
+        CHECK(transport.cue_lit());
+        CHECK(!transport.play_lit());
+        CHECK(transport.release_cue() == back);
+    }
+    SECTION("a PLAY that isn't sent leaves CUE held") {
+        CHECK(!transport.press_cue().empty());
+        transport.sent(1, kStart);
+        CHECK(transport.press_play() == Commands{set_playing(kDeck, true)});
+        CHECK(transport.release_cue() == back);
+    }
+    SECTION("a release that isn't sent ends the hold, and the engine's state shows") {
+        CHECK(!transport.press_cue().empty());
+        transport.sent(1, kStart);
+        deck.playing = true;
+        transport.update(deck, 1, kStart + 8ms);
+        CHECK(transport.release_cue() == back);
+        CHECK(transport.play_lit());
+        CHECK(!transport.cue_lit());
+        CHECK(transport.release_cue().empty());
+    }
+    SECTION("only half of going back has been read") {
+        CHECK(!transport.press_cue().empty());
+        transport.sent(1, kStart);
+        CHECK(transport.release_cue() == back);
+        transport.sent(3, kStart);
+        deck.position = 700.0;
+        transport.update(deck, 2, kStart + 8ms);
+        CHECK(transport.cue_lit());
+        CHECK(transport.press_cue() == Commands{set_playing(kDeck, true)});
+    }
+}
+
+TEST_CASE("Transport: PLAY while CUE is held after going back", "[ui-model]") {
+    DeckInfo deck = deck_at(1.0);
+    deck.playing = true;
+    deck.position = 9'000.0;
+    deck.cue = 500.0;
+    Transport transport{kDeck};
+    transport.update(deck, 0, kStart);
+    CHECK(transport.press_cue() == Commands{set_playing(kDeck, false), seek(kDeck, 500.0)});
+    transport.sent(2, kStart);
+    CHECK(transport.press_play() == Commands{set_playing(kDeck, true)});
+    transport.sent(3, kStart);
+    CHECK(transport.play_lit());
+    CHECK(!transport.cue_lit());
+    CHECK(transport.release_cue().empty());
+}
+
+TEST_CASE("Transport: everything let go is one batch", "[ui-model]") {
+    DeckInfo deck = deck_at(1.05);
+    Transport transport{kDeck};
+    transport.update(deck, 0, kStart);
+    CHECK(!transport.press_cue().empty());
+    transport.sent(1, kStart);
+    CHECK(!transport.press_nudge(Nudge::Slower, false).empty());
+    transport.sent(2, kStart);
+    // The nudge's press leaves CUE held.
+    CHECK(transport.cue_lit());
+    CHECK(transport.release_all() ==
+          Commands{set_playing(kDeck, false), seek(kDeck, 0.0), set_rate(kDeck, 1.05)});
+    transport.sent(5, kStart);
+    // All of it counts until the last has been read.
+    deck.playing = true;
+    deck.position = 700.0;
+    deck.rate = 1.05 * (1.0 - kNudge);
+    transport.update(deck, 2, kStart + 8ms);
+    CHECK(!transport.play_lit());
+    CHECK(transport.cue_lit());
+    CHECK(transport.tempo() == 1.05);
+}
 
 TEST_CASE("Transport: a tempo that isn't sent or read", "[ui-model]") {
     Transport transport{kDeck};

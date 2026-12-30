@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CUE and PLAY are stubs: specs/deck-views/plan.md has them written.
-
 #include <ks/ui_model/transport.h>
 
 #include <ks/client/command.h>
 #include <ks/client/snapshot.h>
 #include <ks/ui_model/session_line.h>
 
+#include <cmath>
 #include <cstdint>
 
 namespace ks::ui_model {
@@ -15,10 +14,31 @@ Transport::Transport(std::uint32_t deck) noexcept : deck_{deck} {}
 
 void Transport::update(const client::DeckInfo& deck, std::uint64_t read, Clock::time_point now) {
     state_ = deck;
+    if (hold_ && (!deck.loaded || deck.track_id != hold_->track_id)) {
+        hold_.reset();
+    }
+    playing_.update(read, now);
+    position_.update(read, now);
+    cue_.update(read, now);
     tempo_.update(read, now);
 }
 
 void Transport::sent(std::uint64_t sequence, Clock::time_point now) noexcept {
+    if (asked_.ends_hold) {
+        hold_.reset();
+    }
+    if (asked_.hold) {
+        hold_ = asked_.hold;
+    }
+    if (asked_.playing) {
+        playing_.sent(*asked_.playing, sequence, now);
+    }
+    if (asked_.position) {
+        position_.sent(*asked_.position, sequence, now);
+    }
+    if (asked_.cue) {
+        cue_.sent(*asked_.cue, sequence, now);
+    }
     if (asked_.bend) {
         bend_ = asked_.bend;
         // The nudge's own tempo counts from now on.
@@ -31,22 +51,49 @@ void Transport::sent(std::uint64_t sequence, Clock::time_point now) noexcept {
 }
 
 void Transport::lose() noexcept {
+    hold_.reset();
     bend_.reset();
     asked_ = {};
+    playing_.forget();
+    position_.forget();
+    cue_.forget();
     tempo_.forget();
 }
 
-// NOLINTBEGIN(readability-convert-member-functions-to-static): stubs
 Commands Transport::press_cue() {
-    return {};
+    asked_ = {};
+    if (!state_.loaded) {
+        return {};
+    }
+    const bool preview = !playing() && at_cue();
+    asked_.hold = Hold{.track_id = state_.track_id, .preview = preview};
+    if (playing()) {
+        return go_back();
+    }
+    if (preview) {
+        asked_.playing = true;
+        return {client::set_playing(deck_, true)};
+    }
+    asked_.cue = position();
+    return {client::set_cue_point(deck_, position())};
 }
+
 Commands Transport::release_cue() {
-    return {};
+    asked_ = {};
+    return end_cue();
 }
+
 Commands Transport::press_play() {
-    return {};
+    asked_ = {};
+    if (!state_.loaded) {
+        return {};
+    }
+    // A deck that plays only because CUE is held plays on.
+    const bool play = previewing() || !playing();
+    asked_.ends_hold = true;
+    asked_.playing = play;
+    return {client::set_playing(deck_, play)};
 }
-// NOLINTEND(readability-convert-member-functions-to-static)
 
 Commands Transport::press_nudge(Nudge nudge, bool fast) {
     asked_ = {};
@@ -83,7 +130,23 @@ Commands Transport::set_tempo(double rate) {
 
 Commands Transport::release_all() {
     asked_ = {};
-    return end_nudge();
+    Commands commands = end_cue();
+    for (const client::Command& command : end_nudge()) {
+        commands.push_back(command);
+    }
+    return commands;
+}
+
+Commands Transport::end_cue() {
+    const bool back = previewing();
+    hold_.reset();
+    return back ? go_back() : Commands{};
+}
+
+Commands Transport::go_back() {
+    asked_.playing = false;
+    asked_.position = cue();
+    return {client::set_playing(deck_, false), client::seek(deck_, cue())};
 }
 
 Commands Transport::end_nudge() {
@@ -101,13 +164,32 @@ double Transport::tempo() const noexcept {
     return bend_ ? bend_->tempo : tempo_.value().value_or(state_.rate);
 }
 
-// NOLINTBEGIN(readability-convert-member-functions-to-static): stubs
 bool Transport::cue_lit() const noexcept {
-    return false;
+    return state_.loaded && (hold_ || (!playing() && at_cue()));
 }
+
 bool Transport::play_lit() const noexcept {
-    return false;
+    return state_.loaded && playing() && !previewing();
 }
-// NOLINTEND(readability-convert-member-functions-to-static)
+
+bool Transport::playing() const noexcept {
+    return playing_.value().value_or(state_.playing);
+}
+
+double Transport::position() const noexcept {
+    return position_.value().value_or(state_.position);
+}
+
+double Transport::cue() const noexcept {
+    return cue_.value().value_or(state_.cue);
+}
+
+bool Transport::at_cue() const noexcept {
+    return std::abs(position() - cue()) <= kAtCue;
+}
+
+bool Transport::previewing() const noexcept {
+    return hold_ && hold_->preview;
+}
 
 } // namespace ks::ui_model

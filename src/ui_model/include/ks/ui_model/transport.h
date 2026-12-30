@@ -69,9 +69,24 @@ private:
         double factor = 1.0;
         double tempo = 1.0;
     };
+    /// A CUE that's held.
+    struct Hold {
+        /// The track that it began on. Another one ends it.
+        std::uint64_t track_id = 0;
+        /// The deck plays only because of it, and goes back when it's let go.
+        bool preview = false;
+    };
     /// What the commands returned last ask for. It counts from sent() on: if
     /// they couldn't be sent, it never does.
     struct Asked {
+        /// The CUE that's held from then on.
+        std::optional<Hold> hold;
+        /// PLAY: a CUE that's held doesn't count any more.
+        bool ends_hold = false;
+        std::optional<bool> playing;
+        /// In track frames, like the cue point.
+        std::optional<double> position;
+        std::optional<double> cue;
         /// The nudge that's held from then on, or its new tempo.
         std::optional<Bend> bend;
         /// The tempo, without a nudge.
@@ -80,12 +95,30 @@ private:
 
     /// Whatever the state says: a deck keeps its rate without a track.
     [[nodiscard]] Commands end_nudge();
+    /// Whatever the state says, which may not show the start yet.
+    [[nodiscard]] Commands end_cue();
+    /// Pauses, and then seeks to the cue point. In the other order, the deck
+    /// could play on from there for a block.
+    [[nodiscard]] Commands go_back();
+
+    /// The state, with what the engine hasn't read yet laid over it.
+    [[nodiscard]] bool playing() const noexcept;
+    [[nodiscard]] double position() const noexcept;
+    [[nodiscard]] double cue() const noexcept;
+    [[nodiscard]] bool at_cue() const noexcept;
+    /// The deck plays only for as long as CUE is held.
+    [[nodiscard]] bool previewing() const noexcept;
 
     std::uint32_t deck_;
     /// As the engine published it last.
     client::DeckInfo state_;
+    std::optional<Hold> hold_;
     std::optional<Bend> bend_;
     Asked asked_;
+    // Each until its own command has been read.
+    Unread<bool> playing_;
+    Unread<double> position_;
+    Unread<double> cue_;
     /// The tempo sent while no nudge was held.
     Unread<double> tempo_;
 };
