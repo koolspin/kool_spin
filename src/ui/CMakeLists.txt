@@ -40,6 +40,8 @@ qt_add_qml_module(ks_ui
         log.h
         mixer.cpp
         mixer.h
+        overview.cpp
+        overview.h
         raise.cpp
         raise.h
         run.cpp

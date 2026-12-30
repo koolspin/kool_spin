@@ -18,6 +18,10 @@ class Colors : public QObject {
     QML_ELEMENT
     QML_SINGLETON
 
+    /// Behind the waveforms.
+    Q_PROPERTY(QColor row READ row CONSTANT)
+    Q_PROPERTY(QColor playhead READ playhead CONSTANT)
+    Q_PROPERTY(QColor cue_point READ cue_point CONSTANT)
     Q_PROPERTY(QColor window READ window CONSTANT)
     Q_PROPERTY(QColor panel READ panel CONSTANT)
     Q_PROPERTY(QColor text READ text CONSTANT)
@@ -35,6 +39,9 @@ class Colors : public QObject {
 public:
     using QObject::QObject;
 
+    [[nodiscard]] static QColor row() { return color(ui_model::kRowColor); }
+    [[nodiscard]] static QColor playhead() { return color(ui_model::kPlayheadColor); }
+    [[nodiscard]] static QColor cue_point() { return color(ui_model::kCuePointColor); }
     [[nodiscard]] static QColor window() { return color(ui_model::kWindowColor); }
     [[nodiscard]] static QColor panel() { return color(ui_model::kPanelColor); }
     [[nodiscard]] static QColor text() { return color(ui_model::kTextColor); }

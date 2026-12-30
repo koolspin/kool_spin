@@ -5,20 +5,29 @@
 
 #include <ks/client/controls.h>
 
+#include <ks/analysis/results.h>
 #include <ks/client/command.h>
 #include <ks/client/snapshot.h>
+#include <ks/ipc/analysis_segment.h>
 #include <ks/ipc/command.h>
+#include <ks/ipc/track_segment.h>
+#include <ks/ui_model/colors.h>
+#include <ks/ui_model/waveform.h>
 
 #include "model_support.h"
 #include "stage_support.h"
+#include "waveform_support.h"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QImage>
 #include <QMetaObject>
 #include <QMouseEvent>
+#include <QObject>
 #include <QPoint>
 #include <QPointF>
 #include <QQuickItem>
@@ -28,6 +37,7 @@
 #include <QWheelEvent>
 #include <Qt>
 #include <QtGlobal>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -738,7 +748,8 @@ TEST_CASE("Mixer: it fits into the smallest window", "[ui]") {
             places.emplace_back(name, place);
         }
     };
-    check("deck1Panel", {"deck1Name", "deck1PanelTempo", "deck1Length", "deck1TempoSlider",
+    check("deck1Panel", {"deck1Name", "deck1PanelTempo", "deck1State", "deck1Position", "deck1Left",
+                         "deck1Length", "deck1Overview", "deck1Cue", "deck1TempoSlider",
                          "deck1Fader", "deck1Trim", "deck1TrimText", "deck1Phones", "deck1SideA",
                          "deck1SideThru", "deck1SideB"});
     check("mixerStrip", {"mainLevel", "mainLevelText", "headphoneLevel", "headphoneLevelText",
@@ -751,8 +762,87 @@ TEST_CASE("Mixer: it fits into the smallest window", "[ui]") {
     }
     CHECK(stage.property("deck1Fader", "travel").toDouble() >= 60.0);
     if (qEnvironmentVariableIsSet("KS_SAVE_PICTURES")) {
+        stage.analyze(0, {.low = 200, .mid = 100, .high = 50});
+        stage.engine.decks[0].position = 220'500.0;
+        stage.engine.decks[0].cue = 88'200.0;
         CHECK(stage.picture().width() == 1'152);
     }
+}
+
+TEST_CASE("Overview: the picture is the track's", "[ui]") {
+    Stage stage{2};
+    const auto pictures = [&stage] { return stage.property("deck1Overview", "pictures").toInt(); };
+    const auto has = [&stage] { return stage.property("deck1Overview", "has_picture").toBool(); };
+    CHECK(!has());
+    CHECK(pictures() == 0);
+    // Silence, but for its second half.
+    ks::analysis::Analysis analysis = ks::waveforms::test::make_analysis(441'000, 44'100);
+    std::vector<ks::ipc::WaveformPoint>& points = analysis.waveform.points;
+    std::fill(points.begin() + static_cast<std::ptrdiff_t>(points.size() / 2), points.end(),
+              ks::ipc::WaveformPoint{.low = 64, .mid = 0, .high = 0});
+    stage.window.made_up().set_waveform(1, std::make_shared<const ks::ui_model::TrackWaveform>(
+                                               ks::ui_model::make_waveform(analysis, 44'100)));
+    stage.frames();
+    CHECK(has());
+    CHECK(pictures() == 1);
+
+    SECTION("each part of it in its place and as high as in the row") {
+        const QImage image = stage.picture();
+        const QRectF place = stage.place("deck1Overview");
+        const auto at = [&](double along, double from_middle) {
+            const QPointF point{place.left() + (along * place.width()),
+                                place.center().y() + (from_middle * place.height() / 2.0)};
+            return image.pixelColor(point.toPoint()).name().toStdString();
+        };
+        const auto name = [](ks::ui_model::Color color) {
+            return QColor{color.red, color.green, color.blue}.name().toStdString();
+        };
+        const std::string low = name(ks::ui_model::kLowBandColor);
+        const std::string background = name(ks::ui_model::kRowColor);
+        CHECK(at(0.48, 0.0) == background);
+        CHECK(at(0.52, 0.0) == low);
+        // The square root of 64 / 255 is half.
+        CHECK(at(0.75, -0.4) == low);
+        CHECK(at(0.75, 0.4) == low);
+        CHECK(at(0.75, -0.6) == background);
+        CHECK(at(0.75, 0.6) == background);
+    }
+    SECTION("and goes with it") {
+        stage.load(0);
+        stage.engine.decks[0].track_id = 9;
+        stage.frames();
+        CHECK(!has());
+        CHECK(stage.window.visible("deck1OverviewPosition"));
+        // The first one, back again.
+        stage.load(0);
+        stage.frames();
+        CHECK(has());
+        CHECK(pictures() == 2);
+    }
+    SECTION("and needs a length") {
+        stage.engine.decks[0].complete = false;
+        stage.engine.decks[0].track_frames = ks::ipc::kMaxTrackFrames;
+        stage.frames();
+        CHECK(!has());
+    }
+}
+
+TEST_CASE("Overview: the lines move by whole pixels", "[ui]") {
+    Stage stage{1};
+    const double width = stage.place("deck1Overview").width();
+    REQUIRE(width > 200.0);
+    const double frames_per_pixel = 441'000.0 / width;
+    int moves = 0;
+    QObject::connect(stage.item("deck1Overview").findChild<QQuickItem*>("deck1OverviewPosition"),
+                     &QQuickItem::xChanged, &stage.window.window(), [&moves] { ++moves; });
+    // 5 pixels, in 50 steps.
+    for (int step = 1; step <= 50; ++step) {
+        stage.engine.decks[0].position = step * frames_per_pixel / 10.0;
+        stage.frames(1);
+    }
+    stage.frames();
+    CHECK(moves == 5);
+    CHECK(stage.property("deck1Overview", "position_x").toDouble() == 5.0);
 }
 
 TEST_CASE("Tempo: a slider moved just before the window is out of sight", "[ui]") {

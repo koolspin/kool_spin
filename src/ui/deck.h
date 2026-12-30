@@ -10,6 +10,7 @@
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/transport.h>
+#include <ks/ui_model/waveform.h>
 
 #include "slider_value.h"
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -17,6 +18,7 @@
 #include <QObject>
 #include <QString>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -92,9 +94,21 @@ public:
     /// What it shows, from now on.
     void update(ui_model::DeckText text, std::string time_left, bool can_load, bool can_play);
     void update_waveform(const QString& tempo, const QString& waveform);
+    /// After follow(), or a command: the track, and its waveform, or null.
+    void update_track(const std::shared_ptr<const ui_model::TrackWaveform>& waveform);
+
+    /// For the overview, as update_track() left them: the deck as the engine
+    /// published it, but as it was asked to be until the engine has read that.
+    [[nodiscard]] const client::DeckInfo& track() const noexcept { return track_; }
+    [[nodiscard]] const std::shared_ptr<const ui_model::TrackWaveform>&
+    track_waveform() const noexcept {
+        return track_waveform_;
+    }
 
 Q_SIGNALS:
     void changed();
+    /// track() or track_waveform() has, as in every frame while the deck plays.
+    void track_changed();
     /// A button has been worked, which the window doesn't show yet.
     void worked();
 
@@ -118,6 +132,8 @@ private:
     std::string time_left_;
     QString tempo_;
     QString waveform_;
+    client::DeckInfo track_;
+    std::shared_ptr<const ui_model::TrackWaveform> track_waveform_;
     bool cue_lit_ = false;
     bool play_lit_ = false;
     bool can_load_ = false;

@@ -113,6 +113,49 @@ Rectangle {
         }
     }
 
+    // The whole track, beside the mixer's channel.
+    Overview {
+        id: overview
+
+        objectName: panel.prefix + "Overview"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: transport.top
+        anchors.leftMargin: 8
+        anchors.rightMargin: panel.channel_width + 16
+        anchors.bottomMargin: 4
+        height: 48
+        deck: panel.modelData
+        enabled: panel.modelData.can_play
+
+        // Dims what has been played.
+        Rectangle {
+            visible: overview.has_picture && overview.has_position
+            width: overview.position_x
+            height: parent.height
+            color: Colors.row
+            opacity: 0.55
+        }
+
+        Rectangle {
+            objectName: panel.prefix + "OverviewCue"
+            visible: overview.has_cue
+            x: overview.cue_x - width / 2
+            width: 2
+            height: parent.height
+            color: Colors.cue_point
+        }
+
+        Rectangle {
+            objectName: panel.prefix + "OverviewPosition"
+            visible: overview.has_position
+            x: overview.position_x - width / 2
+            width: 2
+            height: parent.height
+            color: Colors.playhead
+        }
+    }
+
     // Narrow, so that the tempo's slider can be long.
     Row {
         id: transport

@@ -414,6 +414,7 @@ void Backend::show_once() {
         decks_[index]->update_waveform(QString::fromStdString(ui_model::tempo_text(
                                            waveform.value_or(nullptr).get(), deck.rate)),
                                        waveform.error_or(QString{}));
+        decks_[index]->update_track(waveform.value_or(nullptr));
         ++index;
     }
     mixer_->update(sends);

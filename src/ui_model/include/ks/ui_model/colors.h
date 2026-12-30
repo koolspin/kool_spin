@@ -40,7 +40,10 @@ inline constexpr Color kRowEdgeColor = rgb(0x33333A);
 inline constexpr Color kGridLineColor = rgb(0x6E6E78);
 /// The lines at a track's start and its end.
 inline constexpr Color kTrackEdgeColor = rgb(0x8A8A94);
+/// In a deck's row, and the position's line in its overview.
 inline constexpr Color kPlayheadColor = rgb(0xFF4040);
+/// The cue point's line.
+inline constexpr Color kCuePointColor = rgb(0x3CE06E);
 
 // ---- The rest of the window --------------------------------------------------------
 

@@ -7,6 +7,7 @@
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/transport.h>
+#include <ks/ui_model/waveform.h>
 
 #include "sender.h"
 #include "slider_value.h"
@@ -137,6 +138,15 @@ void Deck::update_waveform(const QString& tempo, const QString& waveform) {
         tempo_ = tempo;
         waveform_ = waveform;
         Q_EMIT changed();
+    }
+}
+
+void Deck::update_track(const std::shared_ptr<const ui_model::TrackWaveform>& waveform) {
+    const client::DeckInfo track = transport_.state();
+    if (track != track_ || waveform != track_waveform_) {
+        track_ = track;
+        track_waveform_ = waveform;
+        Q_EMIT track_changed();
     }
 }
 
