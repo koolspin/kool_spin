@@ -21,6 +21,7 @@ qt_add_qml_module(ks_ui
         qml/HandSlider.qml
         qml/LibraryPlace.qml
         qml/Main.qml
+        qml/MixerStrip.qml
         qml/PlainLabel.qml
         qml/RowLabel.qml
     SOURCES
@@ -35,6 +36,8 @@ qt_add_qml_module(ks_ui
         deck.h
         log.cpp
         log.h
+        mixer.cpp
+        mixer.h
         raise.cpp
         raise.h
         run.cpp

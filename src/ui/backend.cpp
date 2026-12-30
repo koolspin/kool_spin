@@ -21,6 +21,7 @@
 #include "analyst.h"
 #include "connector.h"
 #include "deck.h"
+#include "mixer.h"
 #include "raise.h"
 #include "waveforms.h"
 
@@ -68,7 +69,9 @@ constexpr int kDisplayDelay = 2;
 
 } // namespace
 
-Backend::Backend(QObject* parent) : QObject{parent} {
+Backend::Backend(QObject* parent)
+    : QObject{parent}, mixer_{std::make_unique<Mixer>(sender_, this).release()} {
+    QObject::connect(mixer_, &Mixer::worked, this, &Backend::show);
     for (std::uint32_t i = 0; i < ipc::kStateDecks; ++i) {
         // The Backend, their parent, deletes them.
         decks_.append(std::make_unique<Deck>(i, sender_, this).release());
@@ -167,6 +170,7 @@ void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     for (Deck* const deck : std::as_const(decks_)) {
         deck->start_over();
     }
+    mixer_->start_over();
     snapshot_ = {};
     files_.clear();
     // Another kool_spin numbers its tracks afresh, so one on deck 3 or 4 is new
@@ -339,6 +343,7 @@ void Backend::refresh_and(bool send) {
         for (Deck* const deck : std::as_const(decks_)) {
             deck->send_waiting();
         }
+        mixer_->send_waiting();
     }
     forget_waveforms();
     if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
@@ -365,6 +370,7 @@ void Backend::read_state() {
                 decks_[index]->follow(deck, read, now);
                 ++index;
             }
+            mixer_->follow(snapshot_, read, now);
             ui_model::DecksShown shown = decks_shown_;
             shown.update(snapshot_.decks);
             set_decks_shown(shown);
@@ -375,6 +381,7 @@ void Backend::read_state() {
         for (Deck* const deck : std::as_const(decks_)) {
             deck->lose();
         }
+        mixer_->lose();
     }
 }
 
@@ -409,6 +416,7 @@ void Backend::show_once() {
                                        waveform.error_or(QString{}));
         ++index;
     }
+    mixer_->update(sends);
     QString line = QString::fromStdString(line_.text(now));
     QString output = QString::fromStdString(ui_model::output_text(snapshot_.engine));
     if (line != session_line_ || output != output_) {

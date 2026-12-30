@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The window's frame, its controls, and the engine's answers
-// (specs/deck-views/spec.md requirements 1 to 6, 12 to 17, and 22 to 25), with a
+// (specs/deck-views/spec.md requirements 1 to 6, 12 to 17, and 19 to 25), with a
 // session that the test makes up.
 
 #include <ks/client/controls.h>
 
 #include <ks/client/command.h>
+#include <ks/client/snapshot.h>
 #include <ks/ipc/command.h>
 
 #include "model_support.h"
 #include "stage_support.h"
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QCoreApplication>
 #include <QPoint>
@@ -22,22 +24,33 @@
 #include <QVariant>
 #include <QWheelEvent>
 #include <Qt>
+#include <QtGlobal>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using Catch::Approx;
 using ks::client::seek;
+using ks::client::set_channel_cue;
+using ks::client::set_crossfader_assign;
 using ks::client::set_playing;
 using ks::client::set_rate;
 using ks::deck_views::test::ApplicationListener;
 using ks::deck_views::test::Command;
 using ks::deck_views::test::Key;
+using ks::deck_views::test::real;
 using ks::deck_views::test::Stage;
+using ks::ipc::CommandType;
 using Commands = std::vector<Command>;
+
+/// What set_crossfader_assign() calls no side.
+constexpr std::uint32_t kThru = 2;
 
 /// The rate that the one command in `commands` sets.
 double rate_in(const Commands& commands) {
@@ -422,6 +435,118 @@ TEST_CASE("Tempo: a slider that waits for room in the ring", "[ui]") {
     CHECK(stage.engine.read().size() == ks::ipc::kCommandRingCapacity);
     // Once there's room, the latest value goes, once.
     CHECK(rate_in(stage.commands()) == Approx(1.02));
+}
+
+TEST_CASE("Mixer: it works without a track", "[ui]") {
+    Stage stage{0};
+    stage.click("showFour");
+    stage.click("deck4Phones");
+    CHECK(stage.lit("deck4Phones"));
+    stage.click("deck3SideThru");
+    CHECK(stage.lit("deck3SideThru"));
+    CHECK(!stage.lit("deck3SideA"));
+    CHECK(stage.commands() == Commands{set_channel_cue(3, true), set_crossfader_assign(2, kThru)});
+    CHECK(stage.lit("deck4Phones"));
+    CHECK(stage.lit("deck3SideThru"));
+}
+
+TEST_CASE("Mixer: one command per frame for each slider", "[ui]") {
+    Stage stage;
+    for (const char* const name : {"cueMix", "crossfader", "deck2Trim"}) {
+        for (int i = 0; i < 5; ++i) {
+            stage.wheel(name, 1);
+        }
+    }
+    CHECK(stage.window.text("deck2TrimText") == "+2.5 dB");
+    const Commands commands = stage.commands();
+    CAPTURE(commands);
+    REQUIRE(commands.size() == 3);
+    CHECK(commands[0].type == CommandType::SetTrim);
+    CHECK(commands[0].target == 1);
+    CHECK(real(commands[0]) == Approx(2.5));
+    CHECK(commands[1].type == CommandType::SetCueMix);
+    CHECK(real(commands[1]) == Approx(0.1));
+    CHECK(commands[2].type == CommandType::SetCrossfader);
+    CHECK(real(commands[2]) == Approx(0.6));
+}
+
+TEST_CASE("Mixer: a button that doesn't fit into the ring", "[ui]") {
+    Stage stage;
+    for (std::size_t i = 0; i < ks::ipc::kCommandRingCapacity; ++i) {
+        stage.click("deck1Play");
+    }
+    stage.click("deck2Phones");
+    CHECK(stage.window.text("sessionLine") ==
+          "Can't switch the headphones of deck 2: the ring is full");
+    CHECK(!stage.lit("deck2Phones"));
+    stage.click("deck2SideA");
+    CHECK(stage.window.text("sessionLine") ==
+          "Can't change the crossfader's side of deck 2: the ring is full");
+    CHECK(stage.lit("deck2SideB"));
+}
+
+TEST_CASE("Mixer: what isn't answered", "[ui]") {
+    Stage stage;
+    stage.click("deck1Phones");
+    stage.click("deck1SideB");
+    const QPointF from = stage.place("mainLevel").center();
+    stage.mouse_down(from);
+    stage.mouse_move(from + stage.way("mainLevel", -0.5));
+    CHECK(stage.position("mainLevel") == Approx(0.5));
+
+    SECTION("is forgotten once the engine has gone") {
+        CHECK(stage.window.until([&stage] { return !stage.window.enabled("mainLevel"); }));
+        CHECK(!stage.window.enabled("deck1Phones"));
+        // A press does nothing.
+        stage.click("deck1Phones");
+    }
+    SECTION("is forgotten in another session") {
+        stage.window.made_up().connect(stage.engine.controls());
+        CHECK(stage.window.enabled("deck1Phones"));
+    }
+    CHECK(!stage.lit("deck1Phones"));
+    CHECK(stage.lit("deck1SideA"));
+    CHECK(stage.position("mainLevel") == 1.0);
+}
+
+TEST_CASE("Mixer: it fits into the smallest window", "[ui]") {
+    const int shown = GENERATE(2, 4);
+    CAPTURE(shown);
+    Stage stage{static_cast<std::size_t>(shown)};
+    stage.window.window().resize(1'152, 720);
+    for (ks::client::ChannelInfo& channel : stage.engine.channels) {
+        channel.trim_db = -12.0;
+    }
+    stage.frames();
+    const auto check = [&stage](const std::string& around, const std::vector<std::string>& names) {
+        const QRectF outer = stage.place(around);
+        std::vector<std::pair<std::string, QRectF>> places;
+        for (const std::string& name : names) {
+            const QRectF place = stage.place(name);
+            CAPTURE(name);
+            CHECK(outer.contains(place));
+            for (const auto& [other, taken] : places) {
+                CAPTURE(other);
+                CHECK(!place.intersects(taken));
+            }
+            places.emplace_back(name, place);
+        }
+    };
+    check("deck1Panel", {"deck1Name", "deck1PanelTempo", "deck1Length", "deck1TempoSlider",
+                         "deck1Fader", "deck1Trim", "deck1TrimText", "deck1Phones", "deck1SideA",
+                         "deck1SideThru", "deck1SideB"});
+    check("mixerStrip", {"mainLevel", "mainLevelText", "headphoneLevel", "headphoneLevelText",
+                         "cueMix", "crossfader"});
+    // All of the values can be read.
+    CHECK(stage.window.text("deck1TrimText") == "-12.0 dB");
+    for (const char* const name : {"deck1TrimText", "mainLevelText", "headphoneLevelText"}) {
+        CAPTURE(name);
+        CHECK(!stage.property(name, "truncated").toBool());
+    }
+    CHECK(stage.property("deck1Fader", "travel").toDouble() >= 60.0);
+    if (qEnvironmentVariableIsSet("KS_SAVE_PICTURES")) {
+        CHECK(stage.picture().width() == 1'152);
+    }
 }
 
 TEST_CASE("Tempo: a slider moved just before the window is out of sight", "[ui]") {

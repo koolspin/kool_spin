@@ -10,7 +10,8 @@ Rectangle {
     required property Deck modelData
     required property int index
     readonly property string prefix: "deck" + (index + 1)
-    /// Kept free at the right, below the title, for the mixer's channel.
+    readonly property Channel channel: Backend.mixer.channels[index]
+    /// The mixer's channel is at the right, below the title.
     readonly property int channel_width: 132
 
     objectName: prefix + "Panel"
@@ -171,5 +172,118 @@ Rectangle {
         centred: true
         value: panel.modelData.tempo_slider
         enabled: panel.modelData.can_play
+    }
+
+    HandSlider {
+        id: fader
+
+        objectName: panel.prefix + "Fader"
+        anchors.right: parent.right
+        anchors.top: title.bottom
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        anchors.topMargin: 4
+        width: 24
+        label: "Fader"
+        value: panel.channel.fader
+        enabled: panel.channel.can_work
+    }
+
+    // In the smallest window, there's only room for it beside the length.
+    PlainLabel {
+        objectName: panel.prefix + "TrimText"
+        anchors.right: fader.left
+        anchors.top: title.bottom
+        anchors.rightMargin: 6
+        anchors.topMargin: 2
+        width: 54
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
+        font.pixelSize: 12
+        text: panel.channel.trim.text
+    }
+
+    Column {
+        anchors.right: fader.left
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 6
+        anchors.bottomMargin: 8
+        width: panel.channel_width - fader.width - 6
+        spacing: 6
+
+        Row {
+            spacing: 4
+
+            PlainLabel {
+                id: trim_label
+
+                height: trim.height
+                verticalAlignment: Text.AlignVCenter
+                font.pixelSize: 12
+                color: Colors.dim_text
+                text: "Trim"
+            }
+
+            HandSlider {
+                id: trim
+
+                objectName: panel.prefix + "Trim"
+                width: panel.channel_width - fader.width - 6 - trim_label.width - parent.spacing
+                height: 20
+                label: "Trim"
+                centred: true
+                value: panel.channel.trim
+                enabled: panel.channel.can_work
+            }
+        }
+
+        DeckButton {
+            objectName: panel.prefix + "Phones"
+            width: parent.width
+            height: 24
+            font_size: 12
+            text: "PHONES"
+            lit: panel.channel.phones
+            enabled: panel.channel.can_work
+            onPressed: panel.channel.press_phones()
+        }
+
+        // The crossfader's side.
+        Row {
+            spacing: 4
+
+            DeckButton {
+                objectName: panel.prefix + "SideA"
+                width: 26
+                height: 24
+                font_size: 12
+                text: "A"
+                lit: panel.channel.side === Channel.A
+                enabled: panel.channel.can_work
+                onPressed: panel.channel.press_side(Channel.A)
+            }
+
+            DeckButton {
+                objectName: panel.prefix + "SideThru"
+                width: 42
+                height: 24
+                font_size: 12
+                text: "THRU"
+                lit: panel.channel.side === Channel.Thru
+                enabled: panel.channel.can_work
+                onPressed: panel.channel.press_side(Channel.Thru)
+            }
+
+            DeckButton {
+                objectName: panel.prefix + "SideB"
+                width: 26
+                height: 24
+                font_size: 12
+                text: "B"
+                lit: panel.channel.side === Channel.B
+                enabled: panel.channel.can_work
+                onPressed: panel.channel.press_side(Channel.B)
+            }
+        }
     }
 }

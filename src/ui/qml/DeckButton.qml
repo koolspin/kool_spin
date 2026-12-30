@@ -10,6 +10,7 @@ Rectangle {
     id: button
 
     property string text
+    property int font_size: 16
     /// What it turns on is on.
     property bool lit: false
     /// The hand is on it.
@@ -84,6 +85,7 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
+        font.pixelSize: button.font_size
         color: button.lit ? Colors.lit_button_text : Colors.text
         text: button.text
     }

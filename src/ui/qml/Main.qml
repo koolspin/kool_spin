@@ -160,14 +160,15 @@ Window {
                 }
             }
 
-            Rectangle {
+            MixerStrip {
                 id: strip
 
+                objectName: "mixerStrip"
                 x: Math.round((parent.width - width) / 2)
                 y: panels.gap
                 width: 176
                 height: parent.height - panels.gap
-                color: Colors.panel
+                mixer: Backend.mixer
             }
         }
 

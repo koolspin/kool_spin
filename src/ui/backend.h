@@ -18,6 +18,7 @@
 #include <ks/ui_model/waveform.h>
 
 #include "deck.h"
+#include "mixer.h"
 #include "sender.h"
 #include "waveforms.h"
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -57,6 +58,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString waveforms_text READ waveforms_text NOTIFY changed)
     /// All of them, shown or not.
     Q_PROPERTY(QList<ks::ui::Deck*> decks READ decks CONSTANT)
+    Q_PROPERTY(ks::ui::Mixer* mixer READ mixer CONSTANT)
     /// How many decks are shown, from the first one: 2 or 4.
     Q_PROPERTY(int decks_shown READ decks_shown NOTIFY decks_shown_changed)
     /// False while deck 3 or 4 plays.
@@ -84,6 +86,7 @@ public:
     [[nodiscard]] QString output() const { return output_; }
     [[nodiscard]] QString waveforms_text() const { return waveforms_text_; }
     [[nodiscard]] QList<Deck*> decks() const { return decks_; }
+    [[nodiscard]] Mixer* mixer() const noexcept { return mixer_; }
     [[nodiscard]] int decks_shown() const noexcept { return decks_shown_.count(); }
     [[nodiscard]] bool can_show_two() const noexcept { return decks_shown_.can_show_two(); }
 
@@ -201,6 +204,8 @@ private:
     QString output_;
     QString waveforms_text_;
     QList<Deck*> decks_;
+    /// A child of this, which deletes it.
+    Mixer* mixer_;
     ui_model::DecksShown decks_shown_;
     /// Whether each deck has a load in flight.
     QList<bool> loading_;
