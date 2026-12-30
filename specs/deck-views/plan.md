@@ -41,7 +41,7 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - The acceptance tests' headers don't have these, but requirement 31 puts their logic here. They have unit tests only, in `tests/ui_model/`, added to `ks_ui_model_tests`.
   - `Transport::seek_to(frame)` returns the `Seek`, and its target counts as the position until it's read. Without that, CUE pressed just after a drag would set the cue point where the deck was before it.
   - A new `Seeker` (`<ks/ui_model/seeker.h>`), one per deck, with two holds:
-    - **The overview:** grabbed and moved to an x; the line follows; letting go gives one target, through `overview_frame()`; cancelling gives none.
+    - **The overview:** grabbed and moved to an x; the line follows; letting go gives one target, through `overview_frame()`; cancelling gives none. Another track on the deck, or none, ends it for good, as for the row: otherwise letting go would seek in the new track.
     - **The row:** grabbed with the position at that moment. Each move gives the total distance from there, not a step, so nothing adds up. It gives at most one target per frame, the latest, and keeps it if the ring is full. It ends for good once the deck plays (counting an unread PLAY) or has another track, and doesn't start on a deck that plays or is empty.
   - A `Switch` in `controls.h`, for `PHONES` and the crossfader's side: the engine's value, or the one sent until it's read. Two quick presses of `PHONES` must be on and then off.
   - Unit tests: every rule above, a lost ring during each hold, 500 ms without an answer, and CUE straight after a drag.
@@ -86,6 +86,8 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
 - [ ] 13. **Who gets the keys, and letting go** (requirements 27 and 28). (advances: **The keys' owner**)
   - A press of the mouse anywhere gives the keys back to the window. Do it in one place: `KeyArea` watches its window's events, and takes the focus before the press is delivered, so that a field that's pressed then takes it for itself. Only if the focus is inside `KeyArea` (not in the closing question), and not if the press is on the field that has it already, which would lose its selection.
   - Everything held is let go when the window stops being active (`QWindow::activeChanged`), and in `Backend::close()` when it returns that the user must be asked: CUE, nudges, sliders, and both kinds of seek.
+  - **A control that's disabled while it has the focus** mustn't leave the keyboard dead. Qt then gives the active focus to the window's `contentItem`, `KeyArea`'s parent, so no key reaches `KeyArea`, and a held CUE would miss its release. An example: Tab to `showTwo`, then `X`: deck 3 plays, and `showTwo` is disabled. So when the window's `activeFocusItem` becomes its `contentItem`, or null, `KeyArea` takes the focus, unless the closing question is open. Don't make `KeyArea` a focus scope instead: taking the focus would then give it back to the field that had it. (Checked by the maintainer's review with Qt 6.12.1.)
+  - A unit test of that example, in `tests/ui/`, with a session that the test makes up, so that it runs in the sandbox: after `X`, the keys still work, and a CUE held by key while the focused control is disabled is still let go by its key.
   - `Tab` reaches every control.
   - Passes "Panels: who gets the keys", but for its clicks on `deckNOverview`, which task 14 adds.
 - [ ] 14. **The overview's picture** (requirements 7 and 8). (advances: **The overview's picture**)
