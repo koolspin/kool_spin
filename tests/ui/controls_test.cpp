@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The window's frame, its controls, and the engine's answers
-// (specs/deck-views/spec.md requirements 1 to 6 and 22), with a session that the
+// (specs/deck-views/spec.md requirements 1 to 6, 12 to 17, 22, and 25), with a session that the
 // test makes up.
 
 #include <ks/client/controls.h>
@@ -12,9 +12,12 @@
 #include "stage_support.h"
 #include <catch2/catch_test_macros.hpp>
 
+#include <QPointF>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
 #include <QVariant>
+#include <Qt>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -22,9 +25,12 @@
 
 namespace {
 
+using ks::client::seek;
 using ks::client::set_playing;
+using ks::client::set_rate;
 using ks::deck_views::test::ApplicationListener;
 using ks::deck_views::test::Command;
+using ks::deck_views::test::Key;
 using ks::deck_views::test::Stage;
 using Commands = std::vector<Command>;
 
@@ -163,6 +169,99 @@ TEST_CASE("Controls: PLAY after a supervisor crash", "[ui]") {
     CHECK(stage.window.text("deck1Play") == "Pause");
     stage.click("deck1Play");
     CHECK(stage.commands() == Commands{set_playing(0, true), set_playing(0, false)});
+}
+
+TEST_CASE("Controls: a button acts when it goes down", "[ui]") {
+    Stage stage;
+
+    SECTION("whatever it does") {
+        stage.mouse_down("showTwo");
+        CHECK(stage.lit("showTwo"));
+        stage.mouse_up("showTwo");
+        CHECK(stage.lit("showTwo"));
+    }
+    SECTION("and is held until the mouse button is let go, wherever that is") {
+        stage.mouse_down("deck1Cue");
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        CHECK(stage.property("deck1Cue", "held").toBool());
+        const QPointF elsewhere = stage.place("deck2Name").center();
+        stage.mouse_move(elsewhere);
+        CHECK(stage.commands().empty());
+        stage.mouse_up(elsewhere);
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+        CHECK(!stage.property("deck1Cue", "held").toBool());
+    }
+    SECTION("but not while it's disabled") {
+        stage.engine.decks[0] = {};
+        stage.frames();
+        for (const char* const name : {"deck1Cue", "deck1Play", "deck1Slower", "deck1Faster"}) {
+            CAPTURE(name);
+            CHECK(!stage.window.enabled(name));
+            stage.double_click(name);
+        }
+        CHECK(stage.commands().empty());
+    }
+}
+
+TEST_CASE("Controls: a button that's disabled in the hand is let go", "[ui]") {
+    Stage stage;
+    stage.mouse_down("deck1Faster");
+    CHECK(stage.commands() == Commands{set_rate(0, 1.02)});
+    // The deck empties, but keeps its rate.
+    stage.engine.decks[0] = {};
+    stage.engine.decks[0].rate = 1.02;
+    CHECK(stage.commands() == Commands{set_rate(0, 1.0)});
+    CHECK(!stage.property("deck1Faster", "held").toBool());
+    stage.mouse_up("deck1Faster");
+    CHECK(stage.commands().empty());
+}
+
+TEST_CASE("Controls: Space works the button that has the keys", "[ui]") {
+    Stage stage;
+    stage.activate(true);
+    const Key space{.key = Qt::Key_Space, .scan_code = 65};
+    const auto focus = [&stage](const char* name) {
+        stage.item(name).forceActiveFocus(Qt::TabFocusReason);
+        REQUIRE(stage.item(name).hasActiveFocus());
+    };
+    focus("deck1Cue");
+
+    SECTION("held, whatever its repeats") {
+        stage.key_down(space);
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        stage.key_up(space, Qt::NoModifier, true);
+        stage.key_down(space, Qt::NoModifier, true);
+        CHECK(stage.commands().empty());
+        stage.key_up(space);
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+    }
+    SECTION("with Shift") {
+        focus("deck1Slower");
+        stage.key_down(space, Qt::ShiftModifier);
+        CHECK(stage.commands() == Commands{set_rate(0, 0.96)});
+        stage.key_up(space);
+        CHECK(stage.commands() == Commands{set_rate(0, 1.0)});
+    }
+    SECTION("not with Ctrl") {
+        stage.key_down(space, Qt::ControlModifier);
+        stage.key_up(space, Qt::ControlModifier);
+        CHECK(stage.commands().empty());
+    }
+    SECTION("until another control has them") {
+        stage.key_down(space);
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        focus("deck1Play");
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+        stage.key_up(space);
+        CHECK(stage.commands().empty());
+    }
+    SECTION("alone, while the mouse is on it too") {
+        stage.key_down(space);
+        stage.click("deck1Cue");
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        stage.key_up(space);
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+    }
 }
 
 TEST_CASE("Controls: PLAY that doesn't fit into the ring", "[ui]") {

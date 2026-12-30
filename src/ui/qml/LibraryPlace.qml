@@ -60,7 +60,7 @@ Item {
                     }
                 }
 
-                Button {
+                DeckButton {
                     id: load
 
                     objectName: deck.prefix + "Load"
@@ -68,10 +68,8 @@ Item {
                     width: 80
                     height: 40
                     text: "Load"
-                    // On macOS, a click would otherwise leave the keys to a field.
-                    focusPolicy: Qt.StrongFocus
                     enabled: deck.modelData.can_load
-                    onClicked: Backend.load(deck.index, path.text)
+                    onPressed: Backend.load(deck.index, path.text)
                 }
             }
         }

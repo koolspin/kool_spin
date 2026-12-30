@@ -23,6 +23,11 @@ class Colors : public QObject {
     Q_PROPERTY(QColor text READ text CONSTANT)
     Q_PROPERTY(QColor dim_text READ dim_text CONSTANT)
     Q_PROPERTY(QColor warning_text READ warning_text CONSTANT)
+    Q_PROPERTY(QColor button READ button CONSTANT)
+    Q_PROPERTY(QColor held_button READ held_button CONSTANT)
+    Q_PROPERTY(QColor lit_button READ lit_button CONSTANT)
+    Q_PROPERTY(QColor lit_button_text READ lit_button_text CONSTANT)
+    Q_PROPERTY(QColor focus READ focus CONSTANT)
 
 public:
     using QObject::QObject;
@@ -32,6 +37,11 @@ public:
     [[nodiscard]] static QColor text() { return color(ui_model::kTextColor); }
     [[nodiscard]] static QColor dim_text() { return color(ui_model::kDimTextColor); }
     [[nodiscard]] static QColor warning_text() { return color(ui_model::kWarningTextColor); }
+    [[nodiscard]] static QColor button() { return color(ui_model::kButtonColor); }
+    [[nodiscard]] static QColor held_button() { return color(ui_model::kHeldButtonColor); }
+    [[nodiscard]] static QColor lit_button() { return color(ui_model::kLitButtonColor); }
+    [[nodiscard]] static QColor lit_button_text() { return color(ui_model::kLitButtonTextColor); }
+    [[nodiscard]] static QColor focus() { return color(ui_model::kFocusColor); }
 
 private:
     static QColor color(ui_model::Color color) {

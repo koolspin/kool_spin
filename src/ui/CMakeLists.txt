@@ -16,6 +16,7 @@ qt_add_qml_module(ks_ui
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/KoolSpin"
     QML_FILES
         qml/CloseQuestion.qml
+        qml/DeckButton.qml
         qml/DeckPanel.qml
         qml/LibraryPlace.qml
         qml/Main.qml

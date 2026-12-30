@@ -53,4 +53,13 @@ inline constexpr Color kDimTextColor = rgb(0x8A8A94);
 /// The session's line.
 inline constexpr Color kWarningTextColor = rgb(0xFFB454);
 
+inline constexpr Color kButtonColor = rgb(0x33333D);
+/// While the hand is on it.
+inline constexpr Color kHeldButtonColor = rgb(0x50505E);
+/// While what it turns on is on.
+inline constexpr Color kLitButtonColor = rgb(0xFA992E);
+inline constexpr Color kLitButtonTextColor = rgb(0x101014);
+/// Around the control that has the keys.
+inline constexpr Color kFocusColor = rgb(0xE6E6EA);
+
 } // namespace ks::ui_model

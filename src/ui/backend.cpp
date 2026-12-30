@@ -370,6 +370,19 @@ bool Backend::can_send(ui_model::Clock::time_point now) const {
 }
 
 void Backend::show() {
+    show_again_ = true;
+    if (showing_) {
+        return;
+    }
+    showing_ = true;
+    while (show_again_) {
+        show_again_ = false;
+        show_once();
+    }
+    showing_ = false;
+}
+
+void Backend::show_once() {
     const ui_model::Clock::time_point now = ui_model::Clock::now();
     const bool connected = line_.link() == ui_model::Link::Connected;
     const bool sends = can_send(now);

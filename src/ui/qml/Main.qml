@@ -3,7 +3,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
 
 // The main window, from top to bottom (specs/deck-views/spec.md requirement 1):
 // a header, the waveforms, the decks' panels around the mixer, the session's
@@ -81,30 +80,23 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
 
-                Button {
-                    readonly property bool lit: Backend.decks_shown === 2
-
+                DeckButton {
                     objectName: "showTwo"
                     width: 80
                     height: 28
                     text: "2 decks"
-                    highlighted: lit
-                    // On macOS, a click would otherwise leave the keys to a field.
-                    focusPolicy: Qt.StrongFocus
+                    lit: Backend.decks_shown === 2
                     enabled: Backend.can_show_two
-                    onClicked: Backend.show_decks(2)
+                    onPressed: Backend.show_decks(2)
                 }
 
-                Button {
-                    readonly property bool lit: Backend.decks_shown === 4
-
+                DeckButton {
                     objectName: "showFour"
                     width: 80
                     height: 28
                     text: "4 decks"
-                    highlighted: lit
-                    focusPolicy: Qt.StrongFocus
-                    onClicked: Backend.show_decks(4)
+                    lit: Backend.decks_shown === 4
+                    onPressed: Backend.show_decks(4)
                 }
             }
         }

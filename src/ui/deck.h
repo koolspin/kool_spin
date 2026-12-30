@@ -36,6 +36,7 @@ class Deck : public QObject {
     Q_PROPERTY(QString rate READ rate NOTIFY changed)
     Q_PROPERTY(QString tempo READ tempo NOTIFY changed)
     Q_PROPERTY(QString waveform READ waveform NOTIFY changed)
+    Q_PROPERTY(bool cue_lit READ cue_lit NOTIFY changed)
     Q_PROPERTY(bool play_lit READ play_lit NOTIFY changed)
     Q_PROPERTY(bool can_load READ can_load NOTIFY changed)
     Q_PROPERTY(bool can_play READ can_play NOTIFY changed)
@@ -54,7 +55,9 @@ public:
     [[nodiscard]] QString tempo() const { return tempo_; }
     /// Why there's no waveform; empty if there is one, or no track.
     [[nodiscard]] QString waveform() const { return waveform_; }
-    /// As the engine says, or as PLAY has asked until the engine has read it.
+    /// Both as the engine says, or as a button has asked until the engine has
+    /// read it.
+    [[nodiscard]] bool cue_lit() const noexcept { return cue_lit_; }
     [[nodiscard]] bool play_lit() const noexcept { return play_lit_; }
     [[nodiscard]] bool can_load() const noexcept { return can_load_; }
     /// There's a track, and an engine that takes commands.
@@ -62,6 +65,14 @@ public:
 
     /// PLAY goes down.
     Q_INVOKABLE void press_play();
+    /// CUE goes down, and is let go.
+    Q_INVOKABLE void press_cue();
+    Q_INVOKABLE void release_cue();
+    /// A nudge goes down, a bigger one if `fast`, and is let go.
+    Q_INVOKABLE void press_slower(bool fast);
+    Q_INVOKABLE void release_slower();
+    Q_INVOKABLE void press_faster(bool fast);
+    Q_INVOKABLE void release_faster();
 
     /// The deck's state, and the last sequence number that the engine has read
     /// from our ring, both from a state that was read whole at `now`.
@@ -98,6 +109,7 @@ private:
     std::string time_left_;
     QString tempo_;
     QString waveform_;
+    bool cue_lit_ = false;
     bool play_lit_ = false;
     bool can_load_ = false;
     bool can_play_ = false;

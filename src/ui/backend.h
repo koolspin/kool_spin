@@ -131,8 +131,10 @@ private:
     void read_state();
     /// There's a ring, and an engine that reads it.
     [[nodiscard]] bool can_send(ui_model::Clock::time_point now) const;
-    /// Shows the state that was read last.
+    /// Shows the state that was read last. A button that this disables while it's
+    /// held is let go, which must be shown too: that waits until the first is done.
     void show();
+    void show_once();
     /// From now on, which decks are shown is as `next` says.
     void set_decks_shown(const ui_model::DecksShown& next);
     /// Shows why the waveforms can't be drawn, and logs it.
@@ -152,6 +154,9 @@ private:
     WindowEvents events_;
     bool closing_ = false;
     bool finished_ = false;
+    /// In show(), and whether something has changed meanwhile.
+    bool showing_ = false;
+    bool show_again_ = false;
 
     WindowOptions options_;
 

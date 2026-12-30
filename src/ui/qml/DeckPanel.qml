@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls.Basic
 
 // One deck's panel: what's on it, and its controls. Every text has a width of
 // its own, and is cut short rather than drawn over its neighbour.
@@ -111,17 +110,46 @@ Rectangle {
         }
     }
 
-    Button {
-        objectName: panel.prefix + "Play"
+    // The transport.
+    Row {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 8
-        width: 72
-        height: 36
-        text: panel.modelData.play_lit ? "Pause" : "Play"
-        // On macOS, a click would otherwise leave the keys to a field.
-        focusPolicy: Qt.StrongFocus
-        enabled: panel.modelData.can_play
-        onClicked: panel.modelData.press_play()
+        spacing: 6
+
+        DeckButton {
+            objectName: panel.prefix + "Cue"
+            text: "Cue"
+            lit: panel.modelData.cue_lit
+            enabled: panel.modelData.can_play
+            onPressed: panel.modelData.press_cue()
+            onReleased: panel.modelData.release_cue()
+        }
+
+        DeckButton {
+            objectName: panel.prefix + "Play"
+            text: lit ? "Pause" : "Play"
+            lit: panel.modelData.play_lit
+            enabled: panel.modelData.can_play
+            onPressed: panel.modelData.press_play()
+        }
+
+        DeckButton {
+            objectName: panel.prefix + "Slower"
+            width: 36
+            text: "\u2212"
+            enabled: panel.modelData.can_play
+            onPressed: shift => panel.modelData.press_slower(shift)
+            onReleased: panel.modelData.release_slower()
+        }
+
+        DeckButton {
+            objectName: panel.prefix + "Faster"
+            width: 36
+            text: "+"
+            enabled: panel.modelData.can_play
+            onPressed: shift => panel.modelData.press_faster(shift)
+            onReleased: panel.modelData.release_faster()
+        }
     }
 }
