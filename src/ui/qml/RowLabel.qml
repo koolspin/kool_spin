@@ -8,12 +8,13 @@ Item {
 
     required property Deck modelData
     required property int index
-    required property Item area
+    required property Waveforms area
     readonly property string prefix: "deck" + (index + 1)
 
     y: index * height
     width: area.width
-    height: area.height / 4
+    height: area.height / area.decks
+    visible: index < area.decks
 
     Column {
         x: 12

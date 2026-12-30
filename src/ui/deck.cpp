@@ -13,6 +13,7 @@
 #include <QString>
 #include <cstdint>
 #include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -48,12 +49,14 @@ void Deck::start_over() noexcept {
     transport_ = ui_model::Transport{index_};
 }
 
-void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
+void Deck::update(ui_model::DeckText text, std::string time_left, bool can_load, bool can_play) {
     const bool play_lit = transport_.play_lit();
-    if (text == text_ && play_lit == play_lit_ && can_load == can_load_ && can_play == can_play_) {
+    if (text == text_ && time_left == time_left_ && play_lit == play_lit_ &&
+        can_load == can_load_ && can_play == can_play_) {
         return;
     }
     text_ = std::move(text);
+    time_left_ = std::move(time_left);
     play_lit_ = play_lit;
     can_load_ = can_load;
     can_play_ = can_play;

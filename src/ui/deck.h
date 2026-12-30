@@ -16,6 +16,7 @@
 #include <QObject>
 #include <QString>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace ks::ui {
@@ -30,6 +31,7 @@ class Deck : public QObject {
     Q_PROPERTY(QString name READ name NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(QString position READ position NOTIFY changed)
+    Q_PROPERTY(QString time_left READ time_left NOTIFY changed)
     Q_PROPERTY(QString length READ length NOTIFY changed)
     Q_PROPERTY(QString rate READ rate NOTIFY changed)
     Q_PROPERTY(QString tempo READ tempo NOTIFY changed)
@@ -45,6 +47,7 @@ public:
     [[nodiscard]] QString name() const { return QString::fromStdString(text_.name); }
     [[nodiscard]] QString state() const { return QString::fromStdString(text_.state); }
     [[nodiscard]] QString position() const { return QString::fromStdString(text_.position); }
+    [[nodiscard]] QString time_left() const { return QString::fromStdString(time_left_); }
     [[nodiscard]] QString length() const { return QString::fromStdString(text_.length); }
     [[nodiscard]] QString rate() const { return QString::fromStdString(text_.rate); }
     /// As it plays; empty if it isn't known.
@@ -69,7 +72,7 @@ public:
     void start_over() noexcept;
 
     /// What it shows, from now on.
-    void update(ui_model::DeckText text, bool can_load, bool can_play);
+    void update(ui_model::DeckText text, std::string time_left, bool can_load, bool can_play);
     void update_waveform(const QString& tempo, const QString& waveform);
 
 Q_SIGNALS:
@@ -92,6 +95,7 @@ private:
                              .rate = {},
                              .loaded = false,
                              .playing = false};
+    std::string time_left_;
     QString tempo_;
     QString waveform_;
     bool play_lit_ = false;

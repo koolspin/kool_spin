@@ -45,6 +45,8 @@ inline constexpr Color kPlayheadColor = rgb(0xFF4040);
 // ---- The rest of the window --------------------------------------------------------
 
 inline constexpr Color kWindowColor = rgb(0x101014);
+/// Behind a deck's panel, and the mixer.
+inline constexpr Color kPanelColor = rgb(0x1C1C22);
 inline constexpr Color kTextColor = rgb(0xE6E6EA);
 /// Labels, and what stands in for a waveform.
 inline constexpr Color kDimTextColor = rgb(0x8A8A94);

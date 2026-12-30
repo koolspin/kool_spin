@@ -9,8 +9,10 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/state.h>
 #include <ks/ui/window.h>
+#include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/frame_stats.h>
+#include <ks/ui_model/overview.h>
 #include <ks/ui_model/playhead.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/text.h>
@@ -167,7 +169,11 @@ void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     }
     snapshot_ = {};
     files_.clear();
-    // Another kool_spin numbers its tracks afresh.
+    // Another kool_spin numbers its tracks afresh, so one on deck 3 or 4 is new
+    // there, whatever its ID.
+    ui_model::DecksShown shown = decks_shown_;
+    shown.update(snapshot_.decks);
+    set_decks_shown(shown);
     on_decks_ = {};
     waveforms_.clear();
     analyze_files();
@@ -346,6 +352,9 @@ void Backend::read_state() {
                 decks_[index]->follow(deck, read, now);
                 ++index;
             }
+            ui_model::DecksShown shown = decks_shown_;
+            shown.update(snapshot_.decks);
+            set_decks_shown(shown);
         }
         line_.beat(snapshot_.engine.heartbeat, now);
     }
@@ -366,8 +375,8 @@ void Backend::show() {
     const bool sends = can_send(now);
     qsizetype index = 0;
     for (const client::DeckInfo& deck : snapshot_.decks) {
-        decks_[index]->update(ui_model::deck_text(deck, files_), connected && !loading_[index],
-                              sends && deck.loaded);
+        decks_[index]->update(ui_model::deck_text(deck, files_), ui_model::time_left_text(deck),
+                              connected && !loading_[index], sends && deck.loaded);
         const auto waveform = waveform_of(deck);
         decks_[index]->update_waveform(QString::fromStdString(ui_model::tempo_text(
                                            waveform.value_or(nullptr).get(), deck.rate)),
@@ -398,6 +407,21 @@ void Backend::load(int deck, const QString& path) {
             std::format("Can't load on deck {}: it needs the file's full path", deck + 1));
     }
     show();
+}
+
+void Backend::show_decks(int count) {
+    ui_model::DecksShown shown = decks_shown_;
+    shown.show(count);
+    set_decks_shown(shown);
+}
+
+void Backend::set_decks_shown(const ui_model::DecksShown& next) {
+    const bool differs =
+        next.count() != decks_shown_.count() || next.can_show_two() != decks_shown_.can_show_two();
+    decks_shown_ = next;
+    if (differs) {
+        Q_EMIT decks_shown_changed();
+    }
 }
 
 ui_model::CloseDecision Backend::decide() const {

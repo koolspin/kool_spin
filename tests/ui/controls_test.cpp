@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The window's controls and the engine's answers (specs/deck-views/spec.md
-// requirement 22), with a session that the test makes up.
+// The window's frame, its controls, and the engine's answers
+// (specs/deck-views/spec.md requirements 1 to 6 and 22), with a session that the
+// test makes up.
 
 #include <ks/client/controls.h>
 
@@ -11,6 +12,10 @@
 #include "stage_support.h"
 #include <catch2/catch_test_macros.hpp>
 
+#include <QQuickWindow>
+#include <QRectF>
+#include <QVariant>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -62,6 +67,92 @@ TEST_CASE("Controls: PLAY counts as done until the engine has read it", "[ui]") 
         CHECK(stage.window.until([&stage] { return !stage.window.enabled("deck2Play"); }));
         CHECK(stage.window.text("deck2Play") == "Play");
     }
+}
+
+TEST_CASE("Frame: how many decks are shown", "[ui]") {
+    Stage stage{2};
+    const auto shown = [&stage] { return stage.property("waveforms", "decks").toInt(); };
+    REQUIRE(shown() == 2);
+    CHECK(stage.lit("showTwo"));
+    CHECK(!stage.lit("showFour"));
+    CHECK(!stage.window.visible("deck3Panel"));
+    CHECK(!stage.window.visible("deck3Tempo"));
+
+    SECTION("by hand") {
+        stage.click("showFour");
+        stage.frames();
+        CHECK(shown() == 4);
+        CHECK(stage.lit("showFour"));
+        CHECK(stage.window.visible("deck4Panel"));
+        CHECK(stage.window.visible("deck4Tempo"));
+        stage.click("showTwo");
+        CHECK(shown() == 2);
+    }
+    SECTION("4 for a track on deck 3 and again for one of another session") {
+        stage.load(2);
+        stage.frames();
+        CHECK(shown() == 4);
+        stage.click("showTwo");
+        stage.frames();
+        CHECK(shown() == 2);
+        // What's on a hidden deck stays up to date.
+        CHECK(stage.window.text("deck3Name") == "a track.wav");
+        // The same ID, from a kool_spin that has counted afresh.
+        stage.window.made_up().connect(stage.engine.controls());
+        stage.frames();
+        CHECK(shown() == 4);
+    }
+    SECTION("4 for as long as deck 4 plays") {
+        stage.load(3);
+        stage.engine.decks[3].playing = true;
+        stage.frames();
+        CHECK(shown() == 4);
+        CHECK(!stage.window.enabled("showTwo"));
+        stage.click("showTwo");
+        stage.frames();
+        CHECK(shown() == 4);
+    }
+}
+
+TEST_CASE("Frame: a message moves nothing", "[ui]") {
+    Stage stage;
+    REQUIRE(stage.window.text("sessionLine").empty());
+    const QRectF rows = stage.place("waveforms");
+    const QRectF panel = stage.place("deck4Panel");
+    const QRectF library = stage.place("library");
+    stage.window.made_up().lose();
+    stage.frames();
+    REQUIRE(!stage.window.text("sessionLine").empty());
+    CHECK(stage.place("waveforms") == rows);
+    CHECK(stage.place("deck4Panel") == panel);
+    CHECK(stage.place("library") == library);
+    // All of the longest one can be read, even in the smallest window.
+    stage.window.window().resize(1'152, 720);
+    stage.frames();
+    CHECK(!stage.property("sessionLine", "truncated").toBool());
+}
+
+TEST_CASE("Frame: a row for each deck shown", "[ui]") {
+    Stage stage;
+    const QRectF four = stage.place("waveforms");
+    // Its label is in the middle of its row.
+    CHECK(std::abs(stage.place("deck4Waveform").center().y() -
+                   (four.top() + (four.height() * 7.0 / 8.0))) <= 1.0);
+    stage.click("showTwo");
+    stage.frames();
+    const QRectF two = stage.place("waveforms");
+    CHECK(std::abs(stage.place("deck2Waveform").center().y() -
+                   (two.top() + (two.height() * 3.0 / 4.0))) <= 1.0);
+}
+
+TEST_CASE("Frame: the time left", "[ui]") {
+    Stage stage{1};
+    stage.engine.decks[0].position = 44'100.0 * 2.5;
+    stage.frames();
+    CHECK(stage.window.text("deck1Position") == "0:02.5");
+    CHECK(stage.window.text("deck1Left") == "-0:07.5");
+    CHECK(stage.window.text("deck1Length") == "0:10.0");
+    CHECK(stage.window.text("deck2Left").empty());
 }
 
 TEST_CASE("Controls: PLAY after a supervisor crash", "[ui]") {

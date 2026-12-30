@@ -10,6 +10,7 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/state.h>
 #include <ks/ui/window.h>
+#include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/frame_stats.h>
 #include <ks/ui_model/playhead.h>
@@ -54,7 +55,12 @@ class Backend : public QObject {
     Q_PROPERTY(QString output READ output NOTIFY changed)
     /// Why the waveforms can't be drawn; empty if they can.
     Q_PROPERTY(QString waveforms_text READ waveforms_text NOTIFY changed)
+    /// All of them, shown or not.
     Q_PROPERTY(QList<ks::ui::Deck*> decks READ decks CONSTANT)
+    /// How many decks are shown, from the first one: 2 or 4.
+    Q_PROPERTY(int decks_shown READ decks_shown NOTIFY decks_shown_changed)
+    /// False while deck 3 or 4 plays.
+    Q_PROPERTY(bool can_show_two READ can_show_two NOTIFY decks_shown_changed)
 
 public:
     explicit Backend(QObject* parent = nullptr);
@@ -78,12 +84,16 @@ public:
     [[nodiscard]] QString output() const { return output_; }
     [[nodiscard]] QString waveforms_text() const { return waveforms_text_; }
     [[nodiscard]] QList<Deck*> decks() const { return decks_; }
+    [[nodiscard]] int decks_shown() const noexcept { return decks_shown_.count(); }
+    [[nodiscard]] bool can_show_two() const noexcept { return decks_shown_.can_show_two(); }
 
     /// Reads the engine's state, and shows it.
     void refresh();
     /// The same, and moves the waveforms on. Once per frame.
     Q_INVOKABLE void draw_frame(ks::ui::Waveforms* waveforms);
     Q_INVOKABLE void load(int deck, const QString& path);
+    /// Shows `count` decks, 2 or 4, unless it can't.
+    Q_INVOKABLE void show_decks(int count);
     /// The user wants the window closed. True if they must be asked first;
     /// otherwise it's on its way.
     Q_INVOKABLE bool close();
@@ -104,6 +114,7 @@ public:
 Q_SIGNALS:
     void active_changed();
     void changed();
+    void decks_shown_changed();
 
 private:
     void on_load_ended(quint32 deck, const QString& error);
@@ -122,6 +133,8 @@ private:
     [[nodiscard]] bool can_send(ui_model::Clock::time_point now) const;
     /// Shows the state that was read last.
     void show();
+    /// From now on, which decks are shown is as `next` says.
+    void set_decks_shown(const ui_model::DecksShown& next);
     /// Shows why the waveforms can't be drawn, and logs it.
     void cannot_draw(const QString& why);
     /// Forgets the waveforms of tracks that are on no deck.
@@ -177,6 +190,7 @@ private:
     QString output_;
     QString waveforms_text_;
     QList<Deck*> decks_;
+    ui_model::DecksShown decks_shown_;
     /// Whether each deck has a load in flight.
     QList<bool> loading_;
     /// Reads the state while no frame is drawn.

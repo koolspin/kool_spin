@@ -19,6 +19,7 @@ class Colors : public QObject {
     QML_SINGLETON
 
     Q_PROPERTY(QColor window READ window CONSTANT)
+    Q_PROPERTY(QColor panel READ panel CONSTANT)
     Q_PROPERTY(QColor text READ text CONSTANT)
     Q_PROPERTY(QColor dim_text READ dim_text CONSTANT)
     Q_PROPERTY(QColor warning_text READ warning_text CONSTANT)
@@ -27,6 +28,7 @@ public:
     using QObject::QObject;
 
     [[nodiscard]] static QColor window() { return color(ui_model::kWindowColor); }
+    [[nodiscard]] static QColor panel() { return color(ui_model::kPanelColor); }
     [[nodiscard]] static QColor text() { return color(ui_model::kTextColor); }
     [[nodiscard]] static QColor dim_text() { return color(ui_model::kDimTextColor); }
     [[nodiscard]] static QColor warning_text() { return color(ui_model::kWarningTextColor); }
