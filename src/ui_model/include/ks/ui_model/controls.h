@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -137,6 +138,10 @@ public:
     [[nodiscard]] std::optional<KeyPress> release(std::uint32_t place);
     /// All of them go up.
     [[nodiscard]] std::vector<KeyPress> release_all();
+
+private:
+    /// What each key that's down holds, by its place: CUE and the nudges only.
+    std::map<std::uint32_t, KeyPress> held_;
 };
 
 // ---- 2 or 4 decks ------------------------------------------------------------------
@@ -150,10 +155,14 @@ public:
     void show(int count) noexcept;
     [[nodiscard]] int count() const noexcept { return count_; }
     /// False while deck 3 or 4 plays.
-    [[nodiscard]] bool can_show_two() const noexcept;
+    [[nodiscard]] bool can_show_two() const noexcept { return !must_show_four_; }
 
 private:
     int count_ = 2;
+    /// Whether deck 3 or 4 plays.
+    bool must_show_four_ = false;
+    /// The tracks on decks 3 and 4, as of the last update().
+    std::array<std::optional<std::uint64_t>, ipc::kStateDecks - 2> tracks_;
 };
 
 } // namespace ks::ui_model

@@ -18,10 +18,11 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - `level_text()` rounds to tenths before it chooses the sign, as `rate_text()` does.
   - Passes "Controls: sliders" and "Controls: the hand and the engine".
   - **Done (pass 1):** as planned; 2 of this feature's 17 acceptance tests pass, the two above. The rule about what was sent is `Unread<Value>`, in `<ks/ui_model/unread.h>`, which also has `kUnreadFor` now. It's a public header, not a private one, because the public classes have it as a member. `SliderControl` pushed against its end sends nothing and keeps a value beyond it, such as a rate of 1.5.
-- [ ] 2. **The keys, and how many decks are shown** (requirements 3, 26, and 27). (advances: **The keys**, **2 or 4 decks**)
+- [x] 2. **The keys, and how many decks are shown** (requirements 3, 26, and 27). (advances: **The keys**, **2 or 4 decks**)
   - `Keys`: the table as one `constexpr` array, and a map from place to what that key holds, for CUE and the nudges only. `release()` goes by place alone, so a deck that has been hidden meanwhile is still let go.
   - `DecksShown`: remembers the track IDs of decks 3 and 4. A track ID that's new, or a deck that plays, shows 4.
   - Passes "Controls: keys" and "Controls: decks shown".
+  - **Done (pass 2):** as planned; 4 of this feature's 17 acceptance tests pass, all of "Controls". `release()` and `release_all()` return the press as it was made, so `fast` says whether it had Shift. The same track unloaded and loaded again shows 4 decks again.
 - [ ] 3. **The overview's arithmetic** (requirements 6, 7, and 9 to 11). (advances: **The overview**)
   - `src/ui_model/overview.cpp`. `overview_columns()` takes the coarsest level whose points are at most one column wide, and the highest of the points that touch each column. Work out the ranges in whole numbers (`std::uint64_t`), so that rounding can't lose a peak. With fewer points than columns, that's level 0.
   - `dragged_frame()` and `cue_x()` need `row_view()`'s scale, and the overview needs the length as `row_view()` counts it. Both are private to `waveform.cpp`: share them through a private header rather than copying them.

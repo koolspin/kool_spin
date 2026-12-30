@@ -9,11 +9,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ks::ui_model {
@@ -63,6 +66,56 @@ std::optional<double> centre(Slider slider) noexcept {
         break;
     }
     return std::nullopt;
+}
+
+/// A key: what's on it, and what it does.
+struct Key {
+    char32_t character;
+    KeyAction action;
+    std::uint32_t deck;
+};
+
+/// The table of requirement 26.
+constexpr std::array kKeys{
+    Key{.character = U'A', .action = KeyAction::Cue, .deck = 0},
+    Key{.character = U'S', .action = KeyAction::Play, .deck = 0},
+    Key{.character = U'D', .action = KeyAction::Phones, .deck = 0},
+    Key{.character = U'Q', .action = KeyAction::Slower, .deck = 0},
+    Key{.character = U'W', .action = KeyAction::Faster, .deck = 0},
+
+    Key{.character = U'K', .action = KeyAction::Cue, .deck = 1},
+    Key{.character = U'L', .action = KeyAction::Play, .deck = 1},
+    Key{.character = U'J', .action = KeyAction::Phones, .deck = 1},
+    Key{.character = U'O', .action = KeyAction::Slower, .deck = 1},
+    Key{.character = U'P', .action = KeyAction::Faster, .deck = 1},
+
+    Key{.character = U'Z', .action = KeyAction::Cue, .deck = 2},
+    Key{.character = U'X', .action = KeyAction::Play, .deck = 2},
+    Key{.character = U'C', .action = KeyAction::Phones, .deck = 2},
+    Key{.character = U'E', .action = KeyAction::Slower, .deck = 2},
+    Key{.character = U'R', .action = KeyAction::Faster, .deck = 2},
+
+    Key{.character = U',', .action = KeyAction::Cue, .deck = 3},
+    Key{.character = U'.', .action = KeyAction::Play, .deck = 3},
+    Key{.character = U'M', .action = KeyAction::Phones, .deck = 3},
+    Key{.character = U'U', .action = KeyAction::Slower, .deck = 3},
+    Key{.character = U'I', .action = KeyAction::Faster, .deck = 3},
+
+    Key{.character = U'V', .action = KeyAction::CrossfaderToA, .deck = 0},
+    Key{.character = U'N', .action = KeyAction::CrossfaderToB, .deck = 0},
+    Key{.character = U'B', .action = KeyAction::CrossfaderCentre, .deck = 0},
+    Key{.character = U'+', .action = KeyAction::ZoomIn, .deck = 0},
+    Key{.character = U'-', .action = KeyAction::ZoomOut, .deck = 0},
+};
+
+bool is_nudge(KeyAction action) noexcept {
+    return action == KeyAction::Slower || action == KeyAction::Faster;
+}
+
+/// The rest are the crossfader's and the zoom's.
+bool is_for_a_deck(KeyAction action) noexcept {
+    return action == KeyAction::Cue || action == KeyAction::Play || action == KeyAction::Phones ||
+           is_nudge(action);
 }
 
 } // namespace
@@ -194,24 +247,67 @@ double SliderControl::position() const noexcept {
     return slider_position(slider_, value());
 }
 
-// NOLINTBEGIN(readability-convert-member-functions-to-static): stubs, which
-// specs/deck-views/plan.md has written next.
-std::optional<KeyPress> Keys::press(char32_t /*character*/, std::uint32_t /*place*/, bool /*shift*/,
-                                    bool /*repeat*/, int /*shown*/) {
-    return std::nullopt;
-}
-std::optional<KeyPress> Keys::release(std::uint32_t /*place*/) {
-    return std::nullopt;
-}
-std::vector<KeyPress> Keys::release_all() {
-    return {};
+std::optional<KeyPress> Keys::press(char32_t character, std::uint32_t place, bool shift,
+                                    bool repeat, int shown) {
+    const std::span<const Key> keys{kKeys};
+    const auto key = std::ranges::find(keys, character, &Key::character);
+    if (key == keys.end()) {
+        return std::nullopt;
+    }
+    if (is_for_a_deck(key->action) && (repeat || !std::cmp_less(key->deck, shown))) {
+        return std::nullopt;
+    }
+    const KeyPress pressed{
+        .action = key->action, .deck = key->deck, .fast = shift && is_nudge(key->action)};
+    if (is_nudge(key->action) || key->action == KeyAction::Cue) {
+        held_.insert_or_assign(place, pressed);
+    }
+    return pressed;
 }
 
-void DecksShown::update(const std::array<client::DeckInfo, ipc::kStateDecks>& /*decks*/) noexcept {}
-void DecksShown::show(int /*count*/) noexcept {}
-bool DecksShown::can_show_two() const noexcept {
-    return false;
+std::optional<KeyPress> Keys::release(std::uint32_t place) {
+    const auto held = held_.find(place);
+    if (held == held_.end()) {
+        return std::nullopt;
+    }
+    const KeyPress released = held->second;
+    held_.erase(held);
+    return released;
 }
-// NOLINTEND(readability-convert-member-functions-to-static)
+
+std::vector<KeyPress> Keys::release_all() {
+    std::vector<KeyPress> released;
+    released.reserve(held_.size());
+    for (const auto& [place, pressed] : held_) {
+        released.push_back(pressed);
+    }
+    held_.clear();
+    return released;
+}
+
+void DecksShown::update(const std::array<client::DeckInfo, ipc::kStateDecks>& decks) noexcept {
+    must_show_four_ = false;
+    bool new_track = false;
+    const std::span before_now{tracks_};
+    const auto extra = std::span{decks}.last(before_now.size());
+    for (std::size_t i = 0; i < extra.size(); ++i) {
+        const client::DeckInfo& deck = extra[i];
+        std::optional<std::uint64_t>& before = before_now[i];
+        const std::optional<std::uint64_t> track =
+            deck.loaded ? std::optional{deck.track_id} : std::nullopt;
+        new_track = new_track || (track && track != before);
+        before = track;
+        must_show_four_ = must_show_four_ || deck.playing;
+    }
+    if (new_track || must_show_four_) {
+        count_ = 4;
+    }
+}
+
+void DecksShown::show(int count) noexcept {
+    if (count == 4 || (count == 2 && can_show_two())) {
+        count_ = count;
+    }
+}
 
 } // namespace ks::ui_model
