@@ -27,6 +27,7 @@ target_sources(ks_ui_model PUBLIC
         include/ks/ui_model/session_line.h
         include/ks/ui_model/text.h
         include/ks/ui_model/transport.h
+        include/ks/ui_model/unread.h
         include/ks/ui_model/waveform.h)
 
 target_link_libraries(ks_ui_model

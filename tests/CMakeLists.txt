@@ -221,7 +221,9 @@ target_compile_definitions(ks_worker_app_tests PRIVATE
 add_dependencies(ks_worker_app_tests ks-worker)
 
 ks_add_test(ks_ui_model_tests
-    SOURCES ui_model/frame_stats_test.cpp
+    SOURCES
+        ui_model/controls_test.cpp
+        ui_model/frame_stats_test.cpp
     LIBRARIES ks::ui_model)
 
 if(KS_BUILD_UI)

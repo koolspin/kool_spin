@@ -10,13 +10,14 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
 
 ### The model
 
-- [ ] 1. **Sliders** (requirements 16, 19, 20, and 22 to 24). (advances: **Sliders**, **In the hand**)
+- [x] 1. **Sliders** (requirements 16, 19, 20, and 22 to 24). (advances: **Sliders**, **In the hand**)
   - In `src/ui_model/controls.cpp`: `slider_position()`, `slider_value()`, `level_text()`, and `SliderControl`. Levels: gain is the position squared, so dB is `40 log10(position)`.
   - The centres must be exact (`1 + range × (2p − 1)`), and `reset()` sets the value itself, not one worked out from a position.
   - `SliderControl` keeps the hand's value; a drag goes from the clamped position. A movement that changes nothing, such as one past an end, sends nothing. An unsent value never expires, since a full ring may last; only a sent one does, after `kUnreadFor`. After `lose()`, `drag()` does nothing until the next `grab()`.
   - The rule "what was sent counts until it has been read, or for `kUnreadFor`" is needed again in tasks 4 to 6. Write it once, as a small private header `src/ui_model/unread.h`.
   - `level_text()` rounds to tenths before it chooses the sign, as `rate_text()` does.
   - Passes "Controls: sliders" and "Controls: the hand and the engine".
+  - **Done (pass 1):** as planned; 2 of this feature's 17 acceptance tests pass, the two above. The rule about what was sent is `Unread<Value>`, in `<ks/ui_model/unread.h>`, which also has `kUnreadFor` now. It's a public header, not a private one, because the public classes have it as a member. `SliderControl` pushed against its end sends nothing and keeps a value beyond it, such as a rate of 1.5.
 - [ ] 2. **The keys, and how many decks are shown** (requirements 3, 26, and 27). (advances: **The keys**, **2 or 4 decks**)
   - `Keys`: the table as one `constexpr` array, and a map from place to what that key holds, for CUE and the nudges only. `release()` goes by place alone, so a deck that has been hidden meanwhile is still let go.
   - `DecksShown`: remembers the track IDs of decks 3 and 4. A track ID that's new, or a deck that plays, shows 4.
@@ -136,4 +137,6 @@ What a later pass, or the maintainer, should know.
 - **`Stage` works in the sandbox:** the window opens offscreen, and its frames advance. The rows themselves aren't drawn there (Qt's software renderer), but everything else is.
 - **The state's order is safe:** the engine publishes the decks and the mixer before the status block, and `read_state()` reads the status block first. So a command that the status says has been read already shows in the decks.
 - **How long the tests took:** about 7 minutes for all of `debug`, as four `ctest` commands at once with `-j 4` each (`-LE acceptance`, and `-L acceptance` in thirds with `-I 1,,3`, `-I 2,,3`, and `-I 3,,3`). Many of the failures are 30 s waits, for PipeWire or an X server. Each `ctest` overwrites `LastTest.log`, so read a failure from the command's own output.
+- **"Worker: analysis streams"** takes about 90 s by itself in `debug`, and can fail while `tools/lint.sh` uses every core. Run it alone before believing a failure.
+- **Lint takes over 10 minutes,** so run it in the background, and through `grep -E "error|Info:|lint:"`, not `tail`, which cuts off clang-tidy's errors. Its line about an unused import in `Main.qml` is only information, and was there before pass 1. The mistake that it finds most easily is `a + b * c` without parentheses around the product.
 - **Only `debug`, `release`, and `asan` build the UI.** `rtsan` still builds and tests `ks::ui_model`.

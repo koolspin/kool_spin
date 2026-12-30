@@ -9,8 +9,8 @@
 #include <ks/client/command.h>
 #include <ks/client/snapshot.h>
 #include <ks/ui_model/session_line.h>
+#include <ks/ui_model/unread.h>
 
-#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -21,8 +21,6 @@ inline constexpr double kAtCue = 1.0;
 /// How far a nudge bends the tempo, and with Shift.
 inline constexpr double kNudge = 0.02;
 inline constexpr double kFastNudge = 0.04;
-/// How long a command that the engine hasn't read counts as done.
-inline constexpr std::chrono::milliseconds kUnreadFor{500};
 
 enum class Nudge : std::uint8_t { Slower, Faster };
 

@@ -8,6 +8,7 @@
 #include <ks/client/snapshot.h>
 #include <ks/ipc/state.h>
 #include <ks/ui_model/session_line.h>
+#include <ks/ui_model/unread.h>
 
 #include <array>
 #include <cstdint>
@@ -83,8 +84,16 @@ public:
     [[nodiscard]] double position() const noexcept;
 
 private:
+    void move_to(double value) noexcept;
+
     Slider slider_;
+    bool held_ = false;
+    /// Whether wanted_ is still to be sent. It then waits for as long as it takes.
+    bool unsent_ = false;
     double engine_ = 0.0;
+    /// The hand's value, which counts while held_ or unsent_.
+    double wanted_ = 0.0;
+    Unread<double> unread_;
 };
 
 // ---- The keyboard ------------------------------------------------------------------
