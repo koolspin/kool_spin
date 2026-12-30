@@ -28,11 +28,15 @@ qt_add_qml_module(ks_ui
         colors.h
         connector.cpp
         connector.h
+        deck.cpp
+        deck.h
         log.cpp
         log.h
         raise.cpp
         raise.h
         run.cpp
+        sender.cpp
+        sender.h
         waveform_renderer.cpp
         waveforms.cpp
         waveforms.h

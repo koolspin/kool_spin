@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// Private to ks::ui: one deck, as the window shows it and works it
+/// (specs/ui-process/spec.md requirement 23, specs/deck-views/spec.md). On the
+/// main thread.
+
+#include <ks/client/snapshot.h>
+#include <ks/ui_model/decks.h>
+#include <ks/ui_model/session_line.h>
+#include <ks/ui_model/transport.h>
+
+#include <QtQmlIntegration/qqmlintegration.h>
+
+#include <QObject>
+#include <QString>
+#include <cstdint>
+#include <string_view>
+
+namespace ks::ui {
+
+class Sender;
+
+class Deck : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("the Backend has them")
+
+    Q_PROPERTY(QString name READ name NOTIFY changed)
+    Q_PROPERTY(QString state READ state NOTIFY changed)
+    Q_PROPERTY(QString position READ position NOTIFY changed)
+    Q_PROPERTY(QString length READ length NOTIFY changed)
+    Q_PROPERTY(QString rate READ rate NOTIFY changed)
+    Q_PROPERTY(QString tempo READ tempo NOTIFY changed)
+    Q_PROPERTY(QString waveform READ waveform NOTIFY changed)
+    Q_PROPERTY(bool play_lit READ play_lit NOTIFY changed)
+    Q_PROPERTY(bool can_load READ can_load NOTIFY changed)
+    Q_PROPERTY(bool can_play READ can_play NOTIFY changed)
+
+public:
+    /// Deck `index`, from 0. It sends through `sender`, which must outlive it.
+    Deck(std::uint32_t index, Sender& sender, QObject* parent);
+
+    [[nodiscard]] QString name() const { return QString::fromStdString(text_.name); }
+    [[nodiscard]] QString state() const { return QString::fromStdString(text_.state); }
+    [[nodiscard]] QString position() const { return QString::fromStdString(text_.position); }
+    [[nodiscard]] QString length() const { return QString::fromStdString(text_.length); }
+    [[nodiscard]] QString rate() const { return QString::fromStdString(text_.rate); }
+    /// As it plays; empty if it isn't known.
+    [[nodiscard]] QString tempo() const { return tempo_; }
+    /// Why there's no waveform; empty if there is one, or no track.
+    [[nodiscard]] QString waveform() const { return waveform_; }
+    /// As the engine says, or as PLAY has asked until the engine has read it.
+    [[nodiscard]] bool play_lit() const noexcept { return play_lit_; }
+    [[nodiscard]] bool can_load() const noexcept { return can_load_; }
+    /// There's a track, and an engine that takes commands.
+    [[nodiscard]] bool can_play() const noexcept { return can_play_; }
+
+    /// PLAY goes down.
+    Q_INVOKABLE void press_play();
+
+    /// The deck's state, and the last sequence number that the engine has read
+    /// from our ring, both from a state that was read whole at `now`.
+    void follow(const client::DeckInfo& deck, std::uint64_t read, ui_model::Clock::time_point now);
+    /// Nothing can be sent any more: nothing is held, and nothing is awaited.
+    void lose() noexcept;
+    /// Another session: forgets the last one's state too.
+    void start_over() noexcept;
+
+    /// What it shows, from now on.
+    void update(ui_model::DeckText text, bool can_load, bool can_play);
+    void update_waveform(const QString& tempo, const QString& waveform);
+
+Q_SIGNALS:
+    void changed();
+    /// A button has been worked, which the window doesn't show yet.
+    void worked();
+
+private:
+    /// Sends the transport's `commands`, which `what` the deck.
+    void press(const ui_model::Commands& commands, std::string_view what);
+
+    std::uint32_t index_;
+    Sender* sender_;
+    ui_model::Transport transport_;
+
+    ui_model::DeckText text_{.name = "empty",
+                             .state = {},
+                             .position = {},
+                             .length = {},
+                             .rate = {},
+                             .loaded = false,
+                             .playing = false};
+    QString tempo_;
+    QString waveform_;
+    bool play_lit_ = false;
+    bool can_load_ = false;
+    bool can_play_ = false;
+};
+
+} // namespace ks::ui

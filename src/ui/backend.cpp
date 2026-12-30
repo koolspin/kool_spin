@@ -18,6 +18,7 @@
 
 #include "analyst.h"
 #include "connector.h"
+#include "deck.h"
 #include "raise.h"
 #include "waveforms.h"
 
@@ -65,28 +66,11 @@ constexpr int kDisplayDelay = 2;
 
 } // namespace
 
-void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
-    if (text == text_ && can_load == can_load_ && can_play == can_play_) {
-        return;
-    }
-    text_ = std::move(text);
-    can_load_ = can_load;
-    can_play_ = can_play;
-    Q_EMIT changed();
-}
-
-void Deck::update_waveform(const QString& tempo, const QString& waveform) {
-    if (tempo != tempo_ || waveform != waveform_) {
-        tempo_ = tempo;
-        waveform_ = waveform;
-        Q_EMIT changed();
-    }
-}
-
 Backend::Backend(QObject* parent) : QObject{parent} {
-    for (std::size_t i = 0; i < ipc::kStateDecks; ++i) {
+    for (std::uint32_t i = 0; i < ipc::kStateDecks; ++i) {
         // The Backend, their parent, deletes them.
-        decks_.append(std::make_unique<Deck>(this).release());
+        decks_.append(std::make_unique<Deck>(i, sender_, this).release());
+        QObject::connect(decks_.constLast(), &Deck::worked, this, &Backend::show);
         loading_.append(false);
     }
     session_line_ = QString::fromStdString(line_.text(ui_model::Clock::now()));
@@ -177,6 +161,10 @@ void Backend::analyze_files() {
 
 void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     controls_ = controls;
+    sender_.use(controls);
+    for (Deck* const deck : std::as_const(decks_)) {
+        deck->start_over();
+    }
     snapshot_ = {};
     files_.clear();
     // Another kool_spin numbers its tracks afresh.
@@ -332,12 +320,7 @@ void Backend::refresh() {
     if (!active() || finished_) {
         return;
     }
-    const ui_model::Clock::time_point now = ui_model::Clock::now();
-    refreshed_ = now;
-    if (controls_) {
-        has_state_ = controls_->read(snapshot_) || has_state_;
-        line_.beat(snapshot_.engine.heartbeat, now);
-    }
+    read_state();
     forget_waveforms();
     if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
         logged_ = true;
@@ -348,14 +331,43 @@ void Backend::refresh() {
     show();
 }
 
+void Backend::read_state() {
+    const ui_model::Clock::time_point now = ui_model::Clock::now();
+    refreshed_ = now;
+    if (controls_) {
+        // Whole, or else the blocks may be from different moments: the status
+        // could say that a command has been read which a deck doesn't show yet.
+        if (controls_->read(snapshot_)) {
+            has_state_ = true;
+            const std::optional<std::uint32_t> slot = controls_->slot();
+            const std::uint64_t read = slot ? std::span{snapshot_.clients}[*slot].last_sequence : 0;
+            qsizetype index = 0;
+            for (const client::DeckInfo& deck : snapshot_.decks) {
+                decks_[index]->follow(deck, read, now);
+                ++index;
+            }
+        }
+        line_.beat(snapshot_.engine.heartbeat, now);
+    }
+    if (!can_send(now)) {
+        for (Deck* const deck : std::as_const(decks_)) {
+            deck->lose();
+        }
+    }
+}
+
+bool Backend::can_send(ui_model::Clock::time_point now) const {
+    return controls_ && controls_->has_ring() && line_.engine_alive(now);
+}
+
 void Backend::show() {
     const ui_model::Clock::time_point now = ui_model::Clock::now();
     const bool connected = line_.link() == ui_model::Link::Connected;
-    const bool has_ring = controls_ && controls_->has_ring() && line_.engine_alive(now);
+    const bool sends = can_send(now);
     qsizetype index = 0;
     for (const client::DeckInfo& deck : snapshot_.decks) {
         decks_[index]->update(ui_model::deck_text(deck, files_), connected && !loading_[index],
-                              has_ring && deck.loaded);
+                              sends && deck.loaded);
         const auto waveform = waveform_of(deck);
         decks_[index]->update_waveform(QString::fromStdString(ui_model::tempo_text(
                                            waveform.value_or(nullptr).get(), deck.rate)),
@@ -384,20 +396,6 @@ void Backend::load(int deck, const QString& path) {
     } else {
         line_.request_failed(
             std::format("Can't load on deck {}: it needs the file's full path", deck + 1));
-    }
-    show();
-}
-
-void Backend::play_or_pause(int deck) {
-    if (deck < 0 || deck >= decks_.size() || !decks_[deck]->can_play()) {
-        return;
-    }
-    line_.request_sent();
-    if (const auto sent = controls_->send(
-            client::set_playing(static_cast<std::uint32_t>(deck), !decks_[deck]->playing()));
-        !sent) {
-        line_.request_failed(
-            std::format("Can't play or pause deck {}: {}", deck + 1, sent.error().text));
     }
     show();
 }

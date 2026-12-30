@@ -84,10 +84,10 @@ Column {
 
         Button {
             objectName: view.prefix + "Play"
-            text: view.modelData.playing ? "Pause" : "Play"
+            text: view.modelData.play_lit ? "Pause" : "Play"
             focusPolicy: Qt.StrongFocus
             enabled: view.modelData.can_play
-            onClicked: Backend.play_or_pause(view.index)
+            onClicked: view.modelData.press_play()
         }
     }
 }

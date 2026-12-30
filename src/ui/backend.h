@@ -16,6 +16,8 @@
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/waveform.h>
 
+#include "deck.h"
+#include "sender.h"
 #include "waveforms.h"
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -40,59 +42,6 @@ namespace ks::ui {
 class Analyst;
 class Connector;
 class Waveforms;
-
-/// One deck, as the window shows it.
-class Deck : public QObject {
-    Q_OBJECT
-    QML_ELEMENT
-    QML_UNCREATABLE("the Backend has them")
-
-    Q_PROPERTY(QString name READ name NOTIFY changed)
-    Q_PROPERTY(QString state READ state NOTIFY changed)
-    Q_PROPERTY(QString position READ position NOTIFY changed)
-    Q_PROPERTY(QString length READ length NOTIFY changed)
-    Q_PROPERTY(QString rate READ rate NOTIFY changed)
-    Q_PROPERTY(QString tempo READ tempo NOTIFY changed)
-    Q_PROPERTY(QString waveform READ waveform NOTIFY changed)
-    Q_PROPERTY(bool playing READ playing NOTIFY changed)
-    Q_PROPERTY(bool can_load READ can_load NOTIFY changed)
-    Q_PROPERTY(bool can_play READ can_play NOTIFY changed)
-
-public:
-    using QObject::QObject;
-
-    [[nodiscard]] QString name() const { return QString::fromStdString(text_.name); }
-    [[nodiscard]] QString state() const { return QString::fromStdString(text_.state); }
-    [[nodiscard]] QString position() const { return QString::fromStdString(text_.position); }
-    [[nodiscard]] QString length() const { return QString::fromStdString(text_.length); }
-    [[nodiscard]] QString rate() const { return QString::fromStdString(text_.rate); }
-    /// As it plays; empty if it isn't known.
-    [[nodiscard]] QString tempo() const { return tempo_; }
-    /// Why there's no waveform; empty if there is one, or no track.
-    [[nodiscard]] QString waveform() const { return waveform_; }
-    [[nodiscard]] bool playing() const noexcept { return text_.playing; }
-    [[nodiscard]] bool can_load() const noexcept { return can_load_; }
-    [[nodiscard]] bool can_play() const noexcept { return can_play_; }
-
-    void update(ui_model::DeckText text, bool can_load, bool can_play);
-    void update_waveform(const QString& tempo, const QString& waveform);
-
-Q_SIGNALS:
-    void changed();
-
-private:
-    ui_model::DeckText text_{.name = "empty",
-                             .state = {},
-                             .position = {},
-                             .length = {},
-                             .rate = {},
-                             .loaded = false,
-                             .playing = false};
-    QString tempo_;
-    QString waveform_;
-    bool can_load_ = false;
-    bool can_play_ = false;
-};
 
 class Backend : public QObject {
     Q_OBJECT
@@ -135,7 +84,6 @@ public:
     /// The same, and moves the waveforms on. Once per frame.
     Q_INVOKABLE void draw_frame(ks::ui::Waveforms* waveforms);
     Q_INVOKABLE void load(int deck, const QString& path);
-    Q_INVOKABLE void play_or_pause(int deck);
     /// The user wants the window closed. True if they must be asked first;
     /// otherwise it's on its way.
     Q_INVOKABLE bool close();
@@ -167,6 +115,12 @@ private:
     void analyze_files();
     /// Says finished, once.
     void finish();
+    /// Reads the engine's state, and tells whatever waits for the engine's
+    /// answer. Sends nothing.
+    void read_state();
+    /// There's a ring, and an engine that reads it.
+    [[nodiscard]] bool can_send(ui_model::Clock::time_point now) const;
+    /// Shows the state that was read last.
     void show();
     /// Shows why the waveforms can't be drawn, and logs it.
     void cannot_draw(const QString& why);
@@ -201,6 +155,7 @@ private:
     client::Snapshot snapshot_;
     ui_model::TrackFiles files_;
     ui_model::SessionLine line_;
+    Sender sender_{line_};
     /// The tracks on the decks, as kool_spin last said.
     ipc::msg::DeckFiles on_decks_;
     /// By track ID: the tracks that have been analyzed, or can't be. One stays
