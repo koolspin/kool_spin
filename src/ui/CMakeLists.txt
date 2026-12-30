@@ -34,6 +34,8 @@ qt_add_qml_module(ks_ui
         connector.h
         deck.cpp
         deck.h
+        key_area.cpp
+        key_area.h
         log.cpp
         log.h
         mixer.cpp

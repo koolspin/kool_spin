@@ -71,6 +71,11 @@ void SliderValue::reset() {
     show();
 }
 
+void SliderValue::move(double travel) {
+    control_.move(travel);
+    show();
+}
+
 void SliderValue::follow(double value, std::uint64_t read,
                          ui_model::Clock::time_point now) noexcept {
     control_.update(value, read, now);

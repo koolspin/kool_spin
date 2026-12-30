@@ -41,6 +41,8 @@ public:
     Q_INVOKABLE void let_go();
     Q_INVOKABLE void wheel(double clicks, bool fine);
     Q_INVOKABLE void reset();
+    /// A key moves it.
+    void move(double travel);
 
     // These show nothing until show() is called.
 

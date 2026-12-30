@@ -31,21 +31,18 @@ Window {
         onTriggered: Backend.draw_frame(waveforms)
     }
 
-    Item {
+    // Around every control: a key that the one with the focus doesn't take comes
+    // here.
+    KeyArea {
         id: keys
 
         anchors.fill: parent
         focus: true
-        // Not while text is being written: a field takes these for itself.
-        Keys.onPressed: event => {
-            if (event.key === Qt.Key_Plus) {
-                waveforms.zoom_in();
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Minus) {
-                waveforms.zoom_out();
-                event.accepted = true;
-            }
-        }
+        decks: Backend.decks
+        mixer: Backend.mixer
+        shown: Backend.decks_shown
+        onZoomed_in: waveforms.zoom_in()
+        onZoomed_out: waveforms.zoom_out()
 
         // Behind everything else: a click on nothing in particular takes the
         // keys back from a field.

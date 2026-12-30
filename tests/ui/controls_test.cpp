@@ -290,6 +290,84 @@ TEST_CASE("Controls: Space works the button that has the keys", "[ui]") {
     }
 }
 
+TEST_CASE("Keys: held whatever happens meanwhile", "[ui]") {
+    Stage stage;
+    stage.activate(true);
+    const Key cue{.key = Qt::Key_A, .scan_code = 38};
+    const Key faster{.key = Qt::Key_W, .scan_code = 25};
+
+    SECTION("CUE while a field takes the focus") {
+        stage.key_down(cue);
+        CHECK(stage.commands() == Commands{set_playing(0, true)});
+        stage.item("deck2Path").forceActiveFocus(Qt::TabFocusReason);
+        stage.key_up(cue);
+        CHECK(stage.commands() == Commands{set_playing(0, false), seek(0, 0.0)});
+        // The field has the next one.
+        stage.type(cue);
+        CHECK(stage.commands().empty());
+    }
+    SECTION("a nudge let go with Ctrl") {
+        stage.key_down(faster, Qt::ShiftModifier);
+        CHECK(stage.commands() == Commands{set_rate(0, 1.04)});
+        stage.key_up(faster, Qt::ControlModifier);
+        CHECK(stage.commands() == Commands{set_rate(0, 1.0)});
+    }
+    SECTION("CUE of a deck that's hidden") {
+        const Key third{.key = Qt::Key_Z, .scan_code = 52};
+        stage.key_down(third);
+        stage.click("showTwo");
+        CHECK(!stage.window.visible("deck3Panel"));
+        stage.key_up(third);
+        CHECK(stage.commands() ==
+              Commands{set_playing(2, true), set_playing(2, false), seek(2, 0.0)});
+        // It has no keys now.
+        stage.type(third);
+        CHECK(stage.commands().empty());
+    }
+    SECTION("while a button has the focus") {
+        stage.item("deck2Play").forceActiveFocus(Qt::TabFocusReason);
+        stage.type(cue);
+        CHECK(stage.commands() ==
+              Commands{set_playing(0, true), set_playing(0, false), seek(0, 0.0)});
+    }
+}
+
+TEST_CASE("Keys: what can't work does nothing", "[ui]") {
+    const Key to_b{.key = Qt::Key_N, .scan_code = 57};
+    const Key centre{.key = Qt::Key_B, .scan_code = 56};
+    const Key phones{.key = Qt::Key_D, .scan_code = 40};
+    const Key cue{.key = Qt::Key_A, .scan_code = 38};
+    const Key faster{.key = Qt::Key_W, .scan_code = 25};
+
+    SECTION("without a ring") {
+        Stage stage{4, false};
+        stage.engine.mixer.crossfader = 0.75;
+        stage.frames();
+        for (const Key& key : {to_b, centre, phones, cue, faster}) {
+            stage.type(key);
+        }
+        CHECK(stage.position("crossfader") == 0.75);
+        CHECK(!stage.lit("deck1Phones"));
+        CHECK(stage.commands().empty());
+    }
+    SECTION("on an empty deck, but for the mixer") {
+        Stage stage{0};
+        for (const Key& key : {cue, faster}) {
+            stage.type(key);
+        }
+        CHECK(stage.commands().empty());
+        stage.type(phones);
+        CHECK(stage.commands() == Commands{set_channel_cue(0, true)});
+    }
+    SECTION("with a key that isn't ours") {
+        Stage stage;
+        for (const Qt::Key key : {Qt::Key_1, Qt::Key_Return, Qt::Key_Shift, Qt::Key_unknown}) {
+            stage.type({.key = key, .scan_code = 10});
+        }
+        CHECK(stage.commands().empty());
+    }
+}
+
 TEST_CASE("Controls: PLAY that doesn't fit into the ring", "[ui]") {
     Stage stage;
     // A ring's sender counts its own commands, so the window's must be the one
