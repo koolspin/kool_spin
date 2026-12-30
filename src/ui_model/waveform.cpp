@@ -9,6 +9,8 @@
 #include <ks/ipc/state.h>
 #include <ks/ipc/track_segment.h>
 
+#include "waveform_parts.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -29,15 +31,15 @@ constexpr double kMaxPointsPerPixel = 2.0;
 /// Positions beyond this many frames are all alike: no track is as long.
 constexpr double kFarthest = 4.0 * static_cast<double>(ipc::kMaxTrackFrames);
 
+} // namespace
+
 ipc::WaveformPoint higher(ipc::WaveformPoint a, ipc::WaveformPoint b) noexcept {
     return {.low = std::max(a.low, b.low),
             .mid = std::max(a.mid, b.mid),
             .high = std::max(a.high, b.high)};
 }
 
-/// The deck's length, in frames: what has been decoded once that has ended, and
-/// the estimate until then. Infinite without one, as in deck_text().
-double length(const client::DeckInfo& deck) noexcept {
+double track_length(const client::DeckInfo& deck) noexcept {
     if (deck.complete) {
         return static_cast<double>(deck.frames_ready);
     }
@@ -45,7 +47,17 @@ double length(const client::DeckInfo& deck) noexcept {
                                                     : std::numeric_limits<double>::infinity();
 }
 
-} // namespace
+std::optional<RowScale> row_scale(const client::DeckInfo& deck, std::optional<double> position,
+                                  int span, double width) noexcept {
+    const auto sample_rate = static_cast<double>(deck.track_sample_rate);
+    if (!position || !std::isfinite(*position) || !(width > 0.0) || span <= 0 ||
+        !(std::abs(deck.rate) <= ipc::kMaxDeckRate) || !(sample_rate > 0.0)) {
+        return std::nullopt;
+    }
+    const double rate = std::max(std::abs(deck.rate), kMinDrawnRate);
+    return RowScale{.at = std::clamp(*position, -kFarthest, kFarthest),
+                    .pixels_per_frame = width / (span * rate * sample_rate)};
+}
 
 TrackWaveform make_waveform(const analysis::Analysis& analysis, std::uint32_t sample_rate) {
     TrackWaveform waveform{.sample_rate = sample_rate,
@@ -97,21 +109,18 @@ void Zoom::out() noexcept {
 
 RowView row_view(const client::DeckInfo& deck, std::optional<double> position,
                  const TrackWaveform* waveform, int span, double width) noexcept {
-    const auto sample_rate = static_cast<double>(deck.track_sample_rate);
-    if (!position || !std::isfinite(*position) || !(width > 0.0) || span <= 0 ||
-        !(std::abs(deck.rate) <= ipc::kMaxDeckRate) || !(sample_rate > 0.0)) {
+    const std::optional<RowScale> scale = row_scale(deck, position, span, width);
+    if (!scale) {
         return {};
     }
-    const double rate = std::max(std::abs(deck.rate), kMinDrawnRate);
-    const double pixels_per_frame = width / (span * rate * sample_rate);
-    const double at = std::clamp(*position, -kFarthest, kFarthest);
+    const auto [at, pixels_per_frame] = *scale;
     const double middle = width / 2.0;
     const double left = at - (middle / pixels_per_frame);
 
     RowView view;
     view.empty = false;
     view.start = middle - (at * pixels_per_frame);
-    view.end = middle + ((length(deck) - at) * pixels_per_frame);
+    view.end = middle + ((track_length(deck) - at) * pixels_per_frame);
     if (waveform == nullptr) {
         return view;
     }
@@ -130,7 +139,8 @@ RowView row_view(const client::DeckInfo& deck, std::optional<double> position,
         view.first_point = left / frames_per_point;
     }
     if (waveform->grid && waveform->grid->bpm > 0.0) {
-        const double beat = 60.0 / waveform->grid->bpm * sample_rate;
+        const double beat =
+            60.0 / waveform->grid->bpm * static_cast<double>(deck.track_sample_rate);
         if (beat * pixels_per_frame >= kMinLineSpacing) {
             const double first = waveform->grid->first_beat;
             // The first line that isn't left of the row, nor before the first

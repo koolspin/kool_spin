@@ -5,9 +5,12 @@
 #include <ks/client/snapshot.h>
 #include <ks/ipc/state.h>
 
+#include "tenths.h"
+
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -34,13 +37,21 @@ std::string_view output_name(client::OutputState state) {
 
 } // namespace
 
-std::string time_text(double seconds) {
+std::optional<std::uint64_t> shown_tenths(double seconds) noexcept {
     const bool in_range = seconds >= 0.0 && seconds < kMaxSeconds; // Not NaN.
     if (!in_range) {
-        return std::string{kNoTime};
+        return std::nullopt;
     }
-    const auto tenths = static_cast<std::uint64_t>(seconds * 10.0);
+    return static_cast<std::uint64_t>(seconds * 10.0);
+}
+
+std::string tenths_text(std::uint64_t tenths) {
     return std::format("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10);
+}
+
+std::string time_text(double seconds) {
+    const std::optional<std::uint64_t> tenths = shown_tenths(seconds);
+    return tenths ? tenths_text(*tenths) : std::string{kNoTime};
 }
 
 std::string rate_text(double rate) {

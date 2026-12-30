@@ -224,6 +224,7 @@ ks_add_test(ks_ui_model_tests
     SOURCES
         ui_model/controls_test.cpp
         ui_model/frame_stats_test.cpp
+        ui_model/overview_test.cpp
     LIBRARIES ks::ui_model)
 
 if(KS_BUILD_UI)

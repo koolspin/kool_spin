@@ -23,11 +23,12 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - `DecksShown`: remembers the track IDs of decks 3 and 4. A track ID that's new, or a deck that plays, shows 4.
   - Passes "Controls: keys" and "Controls: decks shown".
   - **Done (pass 2):** as planned; 4 of this feature's 17 acceptance tests pass, all of "Controls". `release()` and `release_all()` return the press as it was made, so `fast` says whether it had Shift. The same track unloaded and loaded again shows 4 decks again.
-- [ ] 3. **The overview's arithmetic** (requirements 6, 7, and 9 to 11). (advances: **The overview**)
+- [x] 3. **The overview's arithmetic** (requirements 6, 7, and 9 to 11). (advances: **The overview**)
   - `src/ui_model/overview.cpp`. `overview_columns()` takes the coarsest level whose points are at most one column wide, and the highest of the points that touch each column. Work out the ranges in whole numbers (`std::uint64_t`), so that rounding can't lose a peak. With fewer points than columns, that's level 0.
   - `dragged_frame()` and `cue_x()` need `row_view()`'s scale, and the overview needs the length as `row_view()` counts it. Both are private to `waveform.cpp`: share them through a private header rather than copying them.
   - `time_left_text()` subtracts whole tenths, as shown, so that the time played and the time left add up to the length.
   - Passes "Overview: columns and positions".
+  - **Done (pass 3):** as planned; 5 of this feature's 17 acceptance tests pass. The columns go by the track's frames, not its points, whose last one may be short. `src/ui_model/waveform_parts.h` shares the length and `row_scale()`, and `tenths.h` the tenths that `time_text()` shows. `overview_frame()` and `dragged_frame()` already stop at what has been decoded, so `Seeker` (task 6) needn't.
 - [ ] 4. **Tempo and nudge** (requirements 16 to 18 and 22). (advances: **Tempo and nudge**)
   - In `src/ui_model/transport.cpp`: `update()`, `sent()`, `lose()`, `set_tempo()`, `press_nudge()`, `release_nudge()`, and `tempo()`.
   - What a press asks for counts only from `sent()` on. If the caller couldn't send it, the engine's state is what shows.
