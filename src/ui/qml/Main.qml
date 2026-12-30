@@ -140,7 +140,7 @@ Window {
 
             /// Around each panel.
             readonly property int gap: 8
-            readonly property int row_height: 200
+            readonly property int row_height: 160
 
             anchors.top: waveforms.bottom
             anchors.left: parent.left
