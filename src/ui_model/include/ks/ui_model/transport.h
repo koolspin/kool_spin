@@ -12,6 +12,7 @@
 #include <ks/ui_model/unread.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace ks::ui_model {
@@ -62,7 +63,31 @@ public:
     [[nodiscard]] bool play_lit() const noexcept;
 
 private:
-    [[maybe_unused]] std::uint32_t deck_ = 0;
+    /// A nudge that's held, and the tempo that it bends.
+    struct Bend {
+        Nudge nudge = Nudge::Slower;
+        double factor = 1.0;
+        double tempo = 1.0;
+    };
+    /// What the commands returned last ask for. It counts from sent() on: if
+    /// they couldn't be sent, it never does.
+    struct Asked {
+        /// The nudge that's held from then on, or its new tempo.
+        std::optional<Bend> bend;
+        /// The tempo, without a nudge.
+        std::optional<double> tempo;
+    };
+
+    /// Whatever the state says: a deck keeps its rate without a track.
+    [[nodiscard]] Commands end_nudge();
+
+    std::uint32_t deck_;
+    /// As the engine published it last.
+    client::DeckInfo state_;
+    std::optional<Bend> bend_;
+    Asked asked_;
+    /// The tempo sent while no nudge was held.
+    Unread<double> tempo_;
 };
 
 } // namespace ks::ui_model

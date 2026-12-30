@@ -29,12 +29,13 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - `time_left_text()` subtracts whole tenths, as shown, so that the time played and the time left add up to the length.
   - Passes "Overview: columns and positions".
   - **Done (pass 3):** as planned; 5 of this feature's 17 acceptance tests pass. The columns go by the track's frames, not its points, whose last one may be short. `src/ui_model/waveform_parts.h` shares the length and `row_scale()`, and `tenths.h` the tenths that `time_text()` shows. `overview_frame()` and `dragged_frame()` already stop at what has been decoded, so `Seeker` (task 6) needn't.
-- [ ] 4. **Tempo and nudge** (requirements 16 to 18 and 22). (advances: **Tempo and nudge**)
+- [x] 4. **Tempo and nudge** (requirements 16 to 18 and 22). (advances: **Tempo and nudge**)
   - In `src/ui_model/transport.cpp`: `update()`, `sent()`, `lose()`, `set_tempo()`, `press_nudge()`, `release_nudge()`, and `tempo()`.
   - What a press asks for counts only from `sent()` on. If the caller couldn't send it, the engine's state is what shows.
   - A held nudge keeps the tempo it bends, and its release sends exactly that number, never the engine's rate divided by the factor. It outlives a change of track.
   - Before "Transport: cue and play" can pass, both this and task 5 are needed: one of its sections holds a nudge too. That's why this comes first.
   - Passes "Transport: tempo and nudge".
+  - **Done (pass 4):** as planned; 6 of this feature's 17 acceptance tests pass. What a press asks for waits in `asked_`, which `sent()` applies and every later press or release clears: task 5 adds its playing, position, and cue point there. `release_all()` ends only the nudge so far. A release that can't be sent still ends the hold, and the engine's rate then shows.
 - [ ] 5. **CUE and PLAY** (requirements 12 to 15, 18, and 22). (advances: **CUE and PLAY**, **With the real engine**)
   - `press_cue()`, `release_cue()`, `press_play()`, `release_all()`, `cue_lit()`, and `play_lit()`. They decide by the state with whatever is unread laid over it: playing, position, and cue point each until its own command has been read.
   - Going back is `SetPlaying` 0, then `Seek`, and is sent on release whatever the state says. A held CUE remembers the track it began on, and another track, or an empty deck, ends it.
@@ -140,5 +141,5 @@ What a later pass, or the maintainer, should know.
 - **The state's order is safe:** the engine publishes the decks and the mixer before the status block, and `read_state()` reads the status block first. So a command that the status says has been read already shows in the decks.
 - **How long the tests took:** about 7 minutes for all of `debug`, as four `ctest` commands at once with `-j 4` each (`-LE acceptance`, and `-L acceptance` in thirds with `-I 1,,3`, `-I 2,,3`, and `-I 3,,3`). Many of the failures are 30 s waits, for PipeWire or an X server. Each `ctest` overwrites `LastTest.log`, so read a failure from the command's own output.
 - **"Worker: analysis streams"** takes about 90 s by itself in `debug`, and can fail while `tools/lint.sh` uses every core. Run it alone before believing a failure.
-- **Lint takes over 10 minutes,** so run it in the background, and through `grep -E "error|Info:|lint:"`, not `tail`, which cuts off clang-tidy's errors. Its line about an unused import in `Main.qml` is only information, and was there before pass 1. The mistake that it finds most easily is `a + b * c` without parentheses around the product.
+- **Lint takes over 10 minutes,** so run it in the background, and through `grep --line-buffered -E "error|Info:|lint:|^== "`, which shows a formatting mistake within seconds, not `tail`, which cuts off clang-tidy's errors. Its line about an unused import in `Main.qml` is only information, and was there before pass 1. The mistake that it finds most easily is `a + b * c` without parentheses around the product.
 - **Only `debug`, `release`, and `asan` build the UI.** `rtsan` still builds and tests `ks::ui_model`.
