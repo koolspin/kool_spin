@@ -15,6 +15,13 @@ namespace {
 /// The limiter's gain becomes 1 once it's releasing to 1 and this close.
 constexpr double kReleaseSnap = 1e-4;
 
+/// A meter's level falls by 20 dB in this long: 10^(−1 / (this × sample rate))
+/// in each frame.
+constexpr double kLevelFallSeconds = 1.7;
+
+/// A level below this, −120 dB, is 0.
+constexpr double kLowestLevel = 1e-6;
+
 /// Longer fades are treated as this long, so frame counts can't overflow.
 constexpr std::chrono::milliseconds kMaxFade = std::chrono::hours{24};
 
@@ -56,6 +63,7 @@ void SafetyStage::set_sample_rate(std::uint32_t sample_rate) noexcept KS_NONBLOC
     sample_rate_ = sample_rate;
     fade_frames_ = to_frames(config_.fade, sample_rate);
     release_step_ = release_step(config_.release, sample_rate);
+    level_fall_ = std::pow(10.0, -1.0 / (kLevelFallSeconds * static_cast<double>(sample_rate)));
     fade_position_ = std::min(fade_position_, fade_frames_);
 }
 
@@ -68,6 +76,8 @@ void SafetyStage::process(const Block& block, bool muted) noexcept KS_NONBLOCKIN
     }
     muted_ = muted;
     const std::uint64_t target = muted ? 0 : fade_frames_;
+    // A channel that the block doesn't have has no level.
+    std::ranges::fill(std::span{meters_.levels}.subspan(block.channels.size()), 0.0);
 
     for (std::size_t i = 0; i < block.frames; ++i) {
         // 1. NaN and Inf become 0, and silence the frame.
@@ -82,8 +92,15 @@ void SafetyStage::process(const Block& block, bool muted) noexcept KS_NONBLOCKIN
         for (std::size_t first = 0; first < block.channels.size(); first += 2) {
             const std::span<const std::span<float>> pair = block.channels.subspan(
                 first, std::min<std::size_t>(2, block.channels.size() - first));
-            const float limiter_gain = limit(first / 2, scale(pair, i, fade));
-            limited = limited || limiter_gain < 1.0F;
+            const float peak = scale(pair, i, fade);
+            for (std::size_t c = 0; c < pair.size(); ++c) {
+                measure(first + c, pair[c][i]);
+            }
+            const float limiter_gain = limit(first / 2, peak);
+            if (limiter_gain < 1.0F) {
+                limited = true;
+                ++std::span{meters_.limited_frames}[first / 2];
+            }
             for (const std::span<float> channel : pair) {
                 float& sample = channel[i];
                 sample = std::clamp(sample * limiter_gain, -ceiling_, ceiling_);
@@ -130,6 +147,12 @@ float SafetyStage::scale(std::span<const std::span<float>> channels, std::size_t
         peak = std::max(peak, std::abs(sample));
     }
     return peak;
+}
+
+void SafetyStage::measure(std::size_t channel, float sample) noexcept KS_NONBLOCKING {
+    double& level = std::span{meters_.levels}[channel];
+    const double fallen = level * level_fall_;
+    level = std::max(fallen < kLowestLevel ? 0.0 : fallen, std::abs(static_cast<double>(sample)));
 }
 
 float SafetyStage::limit(std::size_t group, float peak) noexcept KS_NONBLOCKING {

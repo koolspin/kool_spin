@@ -85,6 +85,10 @@ private:
     static float scale(std::span<const std::span<float>> channels, std::size_t frame,
                        float gain) noexcept KS_NONBLOCKING;
 
+    /// Moves channel `channel`'s level by one frame, whose sample is `sample`
+    /// (specs/level-meter/spec.md requirement 2).
+    void measure(std::size_t channel, float sample) noexcept KS_NONBLOCKING;
+
     /// Moves the limiter gain of stereo pair `group` for a frame whose peak
     /// is `peak`, and returns it.
     float limit(std::size_t group, float peak) noexcept KS_NONBLOCKING;
@@ -99,6 +103,8 @@ private:
     std::uint64_t fade_frames_ = 0;
     /// 1 − e^(−1 / (release × sample rate)).
     double release_step_ = 1.0;
+    /// What a level is multiplied by in each frame.
+    double level_fall_ = 0.0;
 
     /// The fade position, p: the fade gain is p / n.
     std::uint64_t fade_position_ = 0;

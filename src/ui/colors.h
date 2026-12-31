@@ -35,6 +35,12 @@ class Colors : public QObject {
     Q_PROPERTY(QColor handle READ handle CONSTANT)
     Q_PROPERTY(QColor held_handle READ held_handle CONSTANT)
     Q_PROPERTY(QColor focus READ focus CONSTANT)
+    /// The main output's meter.
+    Q_PROPERTY(QColor meter READ meter CONSTANT)
+    Q_PROPERTY(QColor meter_loud READ meter_loud CONSTANT)
+    Q_PROPERTY(QColor meter_over READ meter_over CONSTANT)
+    Q_PROPERTY(QColor meter_empty READ meter_empty CONSTANT)
+    Q_PROPERTY(QColor meter_ceiling READ meter_ceiling CONSTANT)
 
 public:
     using QObject::QObject;
@@ -55,6 +61,11 @@ public:
     [[nodiscard]] static QColor handle() { return color(ui_model::kHandleColor); }
     [[nodiscard]] static QColor held_handle() { return color(ui_model::kHeldHandleColor); }
     [[nodiscard]] static QColor focus() { return color(ui_model::kFocusColor); }
+    [[nodiscard]] static QColor meter() { return color(ui_model::kMeterColor); }
+    [[nodiscard]] static QColor meter_loud() { return color(ui_model::kMeterLoudColor); }
+    [[nodiscard]] static QColor meter_over() { return color(ui_model::kMeterOverColor); }
+    [[nodiscard]] static QColor meter_empty() { return color(ui_model::kMeterEmptyColor); }
+    [[nodiscard]] static QColor meter_ceiling() { return color(ui_model::kMeterCeilingColor); }
 
 private:
     static QColor color(ui_model::Color color) {

@@ -21,6 +21,7 @@ qt_add_qml_module(ks_ui
         qml/HandSlider.qml
         qml/LibraryPlace.qml
         qml/Main.qml
+        qml/MainMeter.qml
         qml/MixerStrip.qml
         qml/PlainLabel.qml
         qml/RowLabel.qml
@@ -36,6 +37,8 @@ qt_add_qml_module(ks_ui
         deck.h
         key_area.cpp
         key_area.h
+        level_meter.cpp
+        level_meter.h
         log.cpp
         log.h
         mixer.cpp

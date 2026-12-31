@@ -146,6 +146,7 @@ RenderResult RenderCore::try_render(const Block& block, DriverId driver) noexcep
     stats.output_state = output_state_.load(std::memory_order_acquire);
     stats.muted = muted;
     stats.silenced = muted && safety_.silenced();
+    stats.meters = safety_.meters();
 
     blocks_rendered_.store(stats.blocks_rendered, std::memory_order_relaxed);
     frames_rendered_.store(stats.frames_rendered, std::memory_order_relaxed);

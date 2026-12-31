@@ -72,6 +72,7 @@ TEST_CASE("Status lines: every field, in order", "[play_app][status]") {
                       .cue_mix = 0.75,
                       .bus_main = 2,
                       .bus_cue = 4};
+    snapshot.meters = {.main_left = 0.1, .main_right = 10.0, .main_limited_frames = 77};
     snapshot.clients[3] = {.attached = true,
                            .corrupt = false,
                            .commands_read = 10,
@@ -80,7 +81,7 @@ TEST_CASE("Status lines: every field, in order", "[play_app][status]") {
                            .last_rejection = Rejection::BadValue};
 
     const std::vector<std::string> lines = format(snapshot);
-    REQUIRE(lines.size() == 11);
+    REQUIRE(lines.size() == 12);
     CHECK(lines[0] ==
           "engine heartbeat=1234 state=playing sample_rate=48000 muted=1 silenced=0 late_blocks=7 "
           "non_finite_samples=5 limited_frames=6 render_load=0.25 peak_render_load=0.5");
@@ -97,8 +98,9 @@ TEST_CASE("Status lines: every field, in order", "[play_app][status]") {
     CHECK(lines[8] == "channel 3 trim_db=0 fader=0 side=thru cue=0");
     CHECK(lines[9] == "mixer crossfader=0.25 curve=0.5 main_db=-6 headphone_db=-9 cue_mix=0.75 "
                       "bus_main=2 bus_cue=4");
+    CHECK(lines[10] == "meter main_left_db=-20 main_right_db=20 main_limited_frames=77");
     CHECK(
-        lines[10] ==
+        lines[11] ==
         "client 3 corrupt=0 commands_read=10 last_sequence=9 rejected=1 last_rejection=bad_value");
 }
 
@@ -125,9 +127,10 @@ TEST_CASE("Status lines: reals use %.6g, NaN and infinities included", "[play_ap
     snapshot.mixer.crossfader_transition = 1.0e-7;
     snapshot.decks[0].position = 123'456'789.0;
     const std::vector<std::string> lines = format(snapshot);
-    REQUIRE(lines.size() == 10);
+    REQUIRE(lines.size() == 11);
     CHECK(lines[9] == "mixer crossfader=nan curve=1e-07 main_db=-inf headphone_db=inf "
                       "cue_mix=0.333333 bus_main=0 bus_cue=0");
+    CHECK(lines[10] == "meter main_left_db=-inf main_right_db=-inf main_limited_frames=0");
     CHECK(lines[1].find(" position=1.23457e+08 ") != std::string::npos);
 }
 
@@ -141,13 +144,13 @@ TEST_CASE("Status lines: client slots attached or corrupt, rejections with _",
     snapshot.clients[7] = {.attached = true, .last_rejection = Rejection::NonzeroPadding};
 
     const std::vector<std::string> lines = format(snapshot);
-    REQUIRE(lines.size() == 14);
-    CHECK(lines[10] == "client 0 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
+    REQUIRE(lines.size() == 15);
+    CHECK(lines[11] == "client 0 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
                        "last_rejection=unknown_type");
-    CHECK(lines[11] == "client 2 corrupt=1 commands_read=0 last_sequence=0 rejected=0 "
+    CHECK(lines[12] == "client 2 corrupt=1 commands_read=0 last_sequence=0 rejected=0 "
                        "last_rejection=none");
-    CHECK(lines[12] == "client 5 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
+    CHECK(lines[13] == "client 5 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
                        "last_rejection=bad_target");
-    CHECK(lines[13] == "client 7 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
+    CHECK(lines[14] == "client 7 corrupt=0 commands_read=0 last_sequence=0 rejected=0 "
                        "last_rejection=nonzero_padding");
 }

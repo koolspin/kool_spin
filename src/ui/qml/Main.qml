@@ -55,12 +55,21 @@ Window {
             PlainLabel {
                 objectName: "outputText"
                 anchors.left: parent.left
-                anchors.right: counts.left
+                anchors.right: meter.left
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 text: Backend.output
+            }
+
+            MainMeter {
+                id: meter
+
+                objectName: "mainMeter"
+                x: Math.round((parent.width - width) / 2)
+                height: parent.height
+                meter: Backend.main_meter
             }
 
             Row {
