@@ -83,9 +83,22 @@ struct JournalChannel {
     bool operator==(const JournalChannel&) const = default;
 };
 
-/// The mixer's settings. The defaults are the engine's.
-struct JournalMixer {
+/// The channels of a new session: 1 and 3 on side A, 2 and 4 on side B
+/// (specs/deck-views/spec.md requirement 21).
+[[nodiscard]] constexpr std::array<JournalChannel, kJournalDecks> new_session_channels() noexcept {
     std::array<JournalChannel, kJournalDecks> channels{};
+    JournalSide side = JournalSide::A;
+    for (JournalChannel& channel : channels) {
+        channel.side = side;
+        side = side == JournalSide::A ? JournalSide::B : JournalSide::A;
+    }
+    return channels;
+}
+
+/// The mixer's settings. The defaults are a new session's, as ks-engine starts:
+/// a journal with these, and no tracks, has nothing to restore.
+struct JournalMixer {
+    std::array<JournalChannel, kJournalDecks> channels = new_session_channels();
     double crossfader = 0.5;
     double crossfader_transition = 1.0;
     double main_level_db = 0.0;
@@ -99,7 +112,7 @@ struct JournalMixer {
 };
 
 /// A session, as the journal holds it (requirement 2). A default Journal is an
-/// empty session, with the engine's default mixer, written by no engine.
+/// empty session, with a new session's mixer, written by no engine.
 struct Journal {
     /// The boot ID of the machine that wrote it; nothing for `none`.
     std::optional<std::string> boot;

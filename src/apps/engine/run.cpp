@@ -533,6 +533,9 @@ void EngineProcess::build_engine(ipc::EngineState& state) {
             report(ipc::LogLevel::Info, std::format("resumed from generation {}", *generation));
         }
     }
+    if (!engine_->resume_outcome().generation) {
+        engine_->alternate_sides();
+    }
 }
 
 bool EngineProcess::wait_start_delay() {

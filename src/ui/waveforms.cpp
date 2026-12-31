@@ -15,6 +15,7 @@
 #include <Qt>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <expected>
 #include <memory>
 #include <string>
@@ -33,12 +34,13 @@ protected:
     void synchronize(QQuickRhiItem* item) override {
         item_ = qobject_cast<Waveforms*>(item);
         rows_ = item_->rows();
+        shown_ = static_cast<std::size_t>(item_->decks());
     }
 
     void render(QRhiCommandBuffer* commands) override {
         if (!failed_) {
             const std::expected<void, std::string> drawn =
-                renderer_.draw(*rhi(), *commands, *renderTarget(), rows_);
+                renderer_.draw(*rhi(), *commands, *renderTarget(), rows_, shown_);
             if (drawn) {
                 return;
             }
@@ -52,6 +54,7 @@ protected:
 private:
     WaveformRenderer renderer_;
     WaveformRows rows_;
+    std::size_t shown_ = kWaveformRows;
     /// Outlives this.
     Waveforms* item_ = nullptr;
     /// It stays so until Qt has a new graphics device, and makes a new Renderer.
@@ -77,6 +80,15 @@ void Waveforms::set_rows(WaveformRows rows) {
         return;
     }
     rows_ = std::move(rows);
+    update();
+}
+
+void Waveforms::set_decks(int decks) {
+    if (decks == decks_ || (decks != 2 && decks != 4)) {
+        return;
+    }
+    decks_ = decks;
+    Q_EMIT decks_changed();
     update();
 }
 

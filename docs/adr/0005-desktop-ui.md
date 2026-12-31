@@ -113,6 +113,7 @@ Horizontal, stacked waveforms: one row for each deck, across the full width, at 
 - **Time, not track frames,** is the horizontal scale: a deck playing 2% faster is drawn 2% narrower. Two decks in time therefore show their grid lines at the same places, across all the rows.
 - **2 decks by default, or 4,** which adds two rows and makes the panels a block of 2 by 2.
 - **Mixer controls:** each panel also has its channel's fader and headphone cue button, with the crossfader between the panels (not in the drawing). The engine has had these since Phase 1, and without them on screen, mixing would need `ks-play` until controllers arrive in Phase 4.
+- **Added in step 5** (`specs/deck-views/spec.md`): each panel also has a tempo slider, nudge buttons, a trim, and its channel's side of the crossfader, and the strip between the panels has the main and headphone levels and the cue mix. The main level meter in the drawing waits until the engine publishes levels, in a step of its own before the closeout.
 - **The keyboard** controls play, cue, search, and loading.
 
 ### 6. The waveform

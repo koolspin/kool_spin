@@ -623,3 +623,37 @@ TEST_CASE("Engine: a handover that waits is held only once applied", "[engine]")
     render_block(*engine);
     CHECK(engine->handovers_held() == given);
 }
+
+TEST_CASE("Engine: alternating crossfader sides", "[engine]") {
+    const auto state = std::make_unique<ks::ipc::EngineState>();
+    const auto sides = [&state] {
+        std::array<std::uint64_t, ks::ipc::kStateDecks> codes{};
+        const auto mixer =
+            ks::ipc::SeqlockReader<ks::ipc::MixerState>{state->mixer}.try_read().value_or(
+                ks::ipc::MixerState{});
+        std::ranges::transform(mixer.channels, codes.begin(),
+                               [](const ks::ipc::ChannelState& channel) { return channel.side; });
+        return codes;
+    };
+    Engine engine{*state};
+    ks::engine::RenderCore core{engine};
+    // The core has the engine publish its state.
+    const auto render = [&core] {
+        std::array<std::array<float, 64>, kChannels> out{};
+        const std::array<std::span<float>, kChannels> views{out[0], out[1], out[2], out[3]};
+        REQUIRE(core.try_render(Block{.channels = views,
+                                      .frames = 64,
+                                      .sample_rate = kRate,
+                                      .host_time = {},
+                                      .resumed = false}) == ks::engine::RenderResult::Rendered);
+    };
+    SECTION("thru, unless it's asked") {
+        render();
+        CHECK(sides() == std::array<std::uint64_t, 4>{2, 2, 2, 2});
+    }
+    SECTION("1 and 3 on A, 2 and 4 on B") {
+        engine.alternate_sides();
+        render();
+        CHECK(sides() == std::array<std::uint64_t, 4>{0, 1, 0, 1});
+    }
+}

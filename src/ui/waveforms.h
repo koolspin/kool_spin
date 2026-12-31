@@ -24,11 +24,15 @@ class Waveforms : public QQuickRhiItem {
 
     /// The seconds from its left edge to its right one.
     Q_PROPERTY(int span READ span NOTIFY span_changed)
+    /// How many decks it shows, from the first one: 2 or 4.
+    Q_PROPERTY(int decks READ decks WRITE set_decks NOTIFY decks_changed)
 
 public:
     explicit Waveforms(QQuickItem* parent = nullptr);
 
     [[nodiscard]] int span() const noexcept { return zoom_.span(); }
+    [[nodiscard]] int decks() const noexcept { return decks_; }
+    void set_decks(int decks);
     /// Its width in the pixels that the rows' views are in.
     [[nodiscard]] double pixels() const;
     [[nodiscard]] const WaveformRows& rows() const noexcept { return rows_; }
@@ -40,6 +44,7 @@ public:
 
 Q_SIGNALS:
     void span_changed();
+    void decks_changed();
     /// Drawing went wrong. Emitted on the thread that draws.
     void failed(const QString& why);
 
@@ -52,6 +57,7 @@ protected:
 private:
     ui_model::Zoom zoom_;
     WaveformRows rows_;
+    int decks_ = static_cast<int>(kWaveformRows);
     /// How far the wheel has turned towards its next click.
     int turned_ = 0;
 };

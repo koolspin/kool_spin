@@ -10,12 +10,16 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/state.h>
 #include <ks/ui/window.h>
+#include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/frame_stats.h>
 #include <ks/ui_model/playhead.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/waveform.h>
 
+#include "deck.h"
+#include "mixer.h"
+#include "sender.h"
 #include "waveforms.h"
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -41,59 +45,6 @@ class Analyst;
 class Connector;
 class Waveforms;
 
-/// One deck, as the window shows it.
-class Deck : public QObject {
-    Q_OBJECT
-    QML_ELEMENT
-    QML_UNCREATABLE("the Backend has them")
-
-    Q_PROPERTY(QString name READ name NOTIFY changed)
-    Q_PROPERTY(QString state READ state NOTIFY changed)
-    Q_PROPERTY(QString position READ position NOTIFY changed)
-    Q_PROPERTY(QString length READ length NOTIFY changed)
-    Q_PROPERTY(QString rate READ rate NOTIFY changed)
-    Q_PROPERTY(QString tempo READ tempo NOTIFY changed)
-    Q_PROPERTY(QString waveform READ waveform NOTIFY changed)
-    Q_PROPERTY(bool playing READ playing NOTIFY changed)
-    Q_PROPERTY(bool can_load READ can_load NOTIFY changed)
-    Q_PROPERTY(bool can_play READ can_play NOTIFY changed)
-
-public:
-    using QObject::QObject;
-
-    [[nodiscard]] QString name() const { return QString::fromStdString(text_.name); }
-    [[nodiscard]] QString state() const { return QString::fromStdString(text_.state); }
-    [[nodiscard]] QString position() const { return QString::fromStdString(text_.position); }
-    [[nodiscard]] QString length() const { return QString::fromStdString(text_.length); }
-    [[nodiscard]] QString rate() const { return QString::fromStdString(text_.rate); }
-    /// As it plays; empty if it isn't known.
-    [[nodiscard]] QString tempo() const { return tempo_; }
-    /// Why there's no waveform; empty if there is one, or no track.
-    [[nodiscard]] QString waveform() const { return waveform_; }
-    [[nodiscard]] bool playing() const noexcept { return text_.playing; }
-    [[nodiscard]] bool can_load() const noexcept { return can_load_; }
-    [[nodiscard]] bool can_play() const noexcept { return can_play_; }
-
-    void update(ui_model::DeckText text, bool can_load, bool can_play);
-    void update_waveform(const QString& tempo, const QString& waveform);
-
-Q_SIGNALS:
-    void changed();
-
-private:
-    ui_model::DeckText text_{.name = "empty",
-                             .state = {},
-                             .position = {},
-                             .length = {},
-                             .rate = {},
-                             .loaded = false,
-                             .playing = false};
-    QString tempo_;
-    QString waveform_;
-    bool can_load_ = false;
-    bool can_play_ = false;
-};
-
 class Backend : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -105,7 +56,13 @@ class Backend : public QObject {
     Q_PROPERTY(QString output READ output NOTIFY changed)
     /// Why the waveforms can't be drawn; empty if they can.
     Q_PROPERTY(QString waveforms_text READ waveforms_text NOTIFY changed)
+    /// All of them, shown or not.
     Q_PROPERTY(QList<ks::ui::Deck*> decks READ decks CONSTANT)
+    Q_PROPERTY(ks::ui::Mixer* mixer READ mixer CONSTANT)
+    /// How many decks are shown, from the first one: 2 or 4.
+    Q_PROPERTY(int decks_shown READ decks_shown NOTIFY decks_shown_changed)
+    /// False while deck 3 or 4 plays.
+    Q_PROPERTY(bool can_show_two READ can_show_two NOTIFY decks_shown_changed)
 
 public:
     explicit Backend(QObject* parent = nullptr);
@@ -120,18 +77,27 @@ public:
     void start(QQuickWindow& window, const std::filesystem::path& runtime_dir, WindowEvents events,
                WindowOptions options);
 
+    /// What start() does without its threads: shows whatever session on_connected()
+    /// and the other handlers below are told of (MadeUpSession).
+    void follow(QQuickWindow& window, WindowEvents events, WindowOptions options);
+
     [[nodiscard]] bool active() const noexcept { return window_ != nullptr; }
     [[nodiscard]] QString session_line() const { return session_line_; }
     [[nodiscard]] QString output() const { return output_; }
     [[nodiscard]] QString waveforms_text() const { return waveforms_text_; }
     [[nodiscard]] QList<Deck*> decks() const { return decks_; }
+    [[nodiscard]] Mixer* mixer() const noexcept { return mixer_; }
+    [[nodiscard]] int decks_shown() const noexcept { return decks_shown_.count(); }
+    [[nodiscard]] bool can_show_two() const noexcept { return decks_shown_.can_show_two(); }
 
     /// Reads the engine's state, and shows it.
     void refresh();
-    /// The same, and moves the waveforms on. Once per frame.
+    /// The same, sends what the sliders and the rows have waiting, and moves the
+    /// waveforms on. Once per frame.
     Q_INVOKABLE void draw_frame(ks::ui::Waveforms* waveforms);
     Q_INVOKABLE void load(int deck, const QString& path);
-    Q_INVOKABLE void play_or_pause(int deck);
+    /// Shows `count` decks, 2 or 4, unless it can't.
+    Q_INVOKABLE void show_decks(int count);
     /// The user wants the window closed. True if they must be asked first;
     /// otherwise it's on its way.
     Q_INVOKABLE bool close();
@@ -141,25 +107,45 @@ public:
     /// Sees the window go out of sight, for the frame statistics.
     bool eventFilter(QObject* watched, QEvent* event) override;
 
-Q_SIGNALS:
-    void active_changed();
-    void changed();
-
-private:
+    // What the session's threads say.
     void on_connected(const std::shared_ptr<client::Controls>& controls);
     void on_lost();
     void on_files(const ipc::msg::DeckFiles& files);
     void on_waveform(quint64 track_id,
                      const std::shared_ptr<const ui_model::TrackWaveform>& waveform);
     void on_no_waveform(quint64 track_id, const QString& why);
+
+Q_SIGNALS:
+    void active_changed();
+    void changed();
+    void decks_shown_changed();
+
+private:
     void on_load_ended(quint32 deck, const QString& error);
     void on_show(quint32 id, const QString& token);
 
     [[nodiscard]] ui_model::CloseDecision decide() const;
     void close_as(ui_model::Closing closing);
+    /// Has the analyst, if there is one, analyze the tracks on the decks.
+    void analyze_files();
     /// Says finished, once.
     void finish();
+    /// refresh(), and sends what the sliders and the rows have waiting. Once per
+    /// frame, or now and then while none is drawn.
+    void work();
+    /// What refresh() does, and if `send`, work().
+    void refresh_and(bool send);
+    /// Reads the engine's state, and tells whatever waits for the engine's
+    /// answer. Sends nothing.
+    void read_state();
+    /// There's a ring, and an engine that reads it.
+    [[nodiscard]] bool can_send(ui_model::Clock::time_point now) const;
+    /// Shows the state that was read last. A button that this disables while it's
+    /// held is let go, which must be shown too: that waits until the first is done.
     void show();
+    void show_once();
+    /// From now on, which decks are shown is as `next` says.
+    void set_decks_shown(const ui_model::DecksShown& next);
     /// Shows why the waveforms can't be drawn, and logs it.
     void cannot_draw(const QString& why);
     /// Forgets the waveforms of tracks that are on no deck.
@@ -177,11 +163,15 @@ private:
     WindowEvents events_;
     bool closing_ = false;
     bool finished_ = false;
+    /// In show(), and whether something has changed meanwhile.
+    bool showing_ = false;
+    bool show_again_ = false;
 
     WindowOptions options_;
 
     QThread thread_;
-    /// Lives on thread_, and is deleted there.
+    /// Lives on thread_, and is deleted there. Null without a connection of the
+    /// window's own (follow()), as is analyst_.
     Connector* connector_ = nullptr;
 
     QThread analysis_thread_;
@@ -192,6 +182,7 @@ private:
     client::Snapshot snapshot_;
     ui_model::TrackFiles files_;
     ui_model::SessionLine line_;
+    Sender sender_{line_};
     /// The tracks on the decks, as kool_spin last said.
     ipc::msg::DeckFiles on_decks_;
     /// By track ID: the tracks that have been analyzed, or can't be. One stays
@@ -213,6 +204,9 @@ private:
     QString output_;
     QString waveforms_text_;
     QList<Deck*> decks_;
+    /// A child of this, which deletes it.
+    Mixer* mixer_;
+    ui_model::DecksShown decks_shown_;
     /// Whether each deck has a load in flight.
     QList<bool> loading_;
     /// Reads the state while no frame is drawn.

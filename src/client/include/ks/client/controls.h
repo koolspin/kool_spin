@@ -8,11 +8,13 @@
 
 #include <ks/client/command.h>
 #include <ks/client/snapshot.h>
+#include <ks/ipc/region.h>
 #include <ks/ipc/state.h>
 
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 
 namespace ks::client {
 
@@ -32,6 +34,10 @@ public:
     /// True if the session had a ring.
     [[nodiscard]] bool has_ring() const noexcept;
 
+    /// The ring's client slot, below ipc::kStateClients: whose ClientInfo says
+    /// which commands the engine has read. Nothing without a ring.
+    [[nodiscard]] std::optional<std::uint32_t> slot() const noexcept;
+
     /// As Session::send(): writes `command` into the ring, and returns its
     /// sequence number. NoRing without one, and RingUnavailable if it's full
     /// or corrupt.
@@ -42,11 +48,19 @@ public:
 
 private:
     friend class Session;
+    friend Controls make_controls(ipc::Region state, ipc::Region ring, std::uint32_t slot);
     struct Impl;
     explicit Controls(std::unique_ptr<Impl> impl) noexcept;
 
     std::unique_ptr<Impl> impl_;
 };
+
+/// Controls over an engine-state segment, `state`, and a command-ring segment,
+/// `ring`, that a test has made and mapped, with the ring's `slot`
+/// (specs/deck-views/spec.md requirement 29). Without a ring if `ring` is too
+/// small for one or `slot` is ipc::kStateClients or more. `state` must be of
+/// ipc::kEngineStateSegmentSize.
+[[nodiscard]] Controls make_controls(ipc::Region state, ipc::Region ring, std::uint32_t slot);
 
 /// Reads each block of `state` into `snapshot`, trying each one once. A block
 /// that is being written, or that holds an invalid value, leaves its part of

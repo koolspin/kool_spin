@@ -54,7 +54,7 @@ build/debug/src/apps/tone/ks-tone --backend alsa     # or pulseaudio, jack, core
 build/release/bin/kool_spin --ui
 ```
 
-This starts the engine and opens the window, which for now shows the four decks as text, and loads, plays, and pauses. If the window crashes, the music plays on and a new window opens. Closing the window ends the session. While a session is running, the same command brings its window to the front.
+This starts the engine and opens the window, which shows 2 or 4 decks, each with its waveform, overview, transport, and tempo, and the mixer between them. For now, a track is loaded by its path. If the window crashes, the music plays on and a new window opens. Closing the window ends the session. While a session is running, the same command brings its window to the front.
 
 Without `--ui`, kool_spin runs without a window, and `ks-play` controls it from the command line.
 

@@ -94,7 +94,7 @@ Run the engine in its own process under a supervisor. `kool_spin` starts `ks-eng
    1. it checks that `--supervisor-fd` is an open stream socket and `--state-fd` is an open descriptor, and makes both close-on-exec;
    2. it takes the `engine` lock in the runtime directory;
    3. it maps the state segment read-write, as kind `EngineState` at `kEngineStateLayoutVersion`;
-   4. it builds the engine on that segment, starting clean (step 7 adds resuming);
+   4. it builds the engine on that segment, starting clean (step 7 adds resuming). If it doesn't resume, decks 1 and 3 start on the crossfader's side A, and 2 and 4 on side B (`specs/deck-views/spec.md` requirement 21);
    5. it opens the device source with the output options. If no backend initializes, that's a failure;
    6. it starts an `OutputController`. A device that can't open isn't a failure: the controller freewheels;
    7. it sends `Ready`.

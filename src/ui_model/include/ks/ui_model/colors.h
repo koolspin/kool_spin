@@ -40,15 +40,34 @@ inline constexpr Color kRowEdgeColor = rgb(0x33333A);
 inline constexpr Color kGridLineColor = rgb(0x6E6E78);
 /// The lines at a track's start and its end.
 inline constexpr Color kTrackEdgeColor = rgb(0x8A8A94);
+/// In a deck's row, and the position's line in its overview.
 inline constexpr Color kPlayheadColor = rgb(0xFF4040);
+/// The cue point's line.
+inline constexpr Color kCuePointColor = rgb(0x3CE06E);
 
 // ---- The rest of the window --------------------------------------------------------
 
 inline constexpr Color kWindowColor = rgb(0x101014);
+/// Behind a deck's panel, and the mixer.
+inline constexpr Color kPanelColor = rgb(0x1C1C22);
 inline constexpr Color kTextColor = rgb(0xE6E6EA);
 /// Labels, and what stands in for a waveform.
 inline constexpr Color kDimTextColor = rgb(0x8A8A94);
 /// The session's line.
 inline constexpr Color kWarningTextColor = rgb(0xFFB454);
+
+inline constexpr Color kButtonColor = rgb(0x33333D);
+/// While the hand is on it.
+inline constexpr Color kHeldButtonColor = rgb(0x50505E);
+/// While what it turns on is on.
+inline constexpr Color kLitButtonColor = rgb(0xFA992E);
+inline constexpr Color kLitButtonTextColor = rgb(0x101014);
+/// What a slider's handle runs in, and the mark at its centre.
+inline constexpr Color kGrooveColor = rgb(0x50505E);
+inline constexpr Color kHandleColor = rgb(0xB4B4BE);
+/// While the hand is on it.
+inline constexpr Color kHeldHandleColor = rgb(0xFA992E);
+/// Around the control that has the keys.
+inline constexpr Color kFocusColor = rgb(0xE6E6EA);
 
 } // namespace ks::ui_model

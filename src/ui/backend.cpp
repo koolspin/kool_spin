@@ -9,8 +9,10 @@
 #include <ks/ipc/messages.h>
 #include <ks/ipc/state.h>
 #include <ks/ui/window.h>
+#include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
 #include <ks/ui_model/frame_stats.h>
+#include <ks/ui_model/overview.h>
 #include <ks/ui_model/playhead.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/text.h>
@@ -18,6 +20,8 @@
 
 #include "analyst.h"
 #include "connector.h"
+#include "deck.h"
+#include "mixer.h"
 #include "raise.h"
 #include "waveforms.h"
 
@@ -65,35 +69,20 @@ constexpr int kDisplayDelay = 2;
 
 } // namespace
 
-void Deck::update(ui_model::DeckText text, bool can_load, bool can_play) {
-    if (text == text_ && can_load == can_load_ && can_play == can_play_) {
-        return;
-    }
-    text_ = std::move(text);
-    can_load_ = can_load;
-    can_play_ = can_play;
-    Q_EMIT changed();
-}
-
-void Deck::update_waveform(const QString& tempo, const QString& waveform) {
-    if (tempo != tempo_ || waveform != waveform_) {
-        tempo_ = tempo;
-        waveform_ = waveform;
-        Q_EMIT changed();
-    }
-}
-
-Backend::Backend(QObject* parent) : QObject{parent} {
-    for (std::size_t i = 0; i < ipc::kStateDecks; ++i) {
+Backend::Backend(QObject* parent)
+    : QObject{parent}, mixer_{std::make_unique<Mixer>(sender_, this).release()} {
+    QObject::connect(mixer_, &Mixer::worked, this, &Backend::show);
+    for (std::uint32_t i = 0; i < ipc::kStateDecks; ++i) {
         // The Backend, their parent, deletes them.
-        decks_.append(std::make_unique<Deck>(this).release());
+        decks_.append(std::make_unique<Deck>(i, sender_, this).release());
+        QObject::connect(decks_.constLast(), &Deck::worked, this, &Backend::show);
         loading_.append(false);
     }
     session_line_ = QString::fromStdString(line_.text(ui_model::Clock::now()));
     idle_.setInterval(kIdleRefresh);
     QObject::connect(&idle_, &QTimer::timeout, this, [this] {
         if (ui_model::Clock::now() - refreshed_ >= kIdleRefresh) {
-            refresh();
+            work();
         }
     });
 }
@@ -105,14 +94,35 @@ Backend::~Backend() {
     analysis_thread_.wait();
 }
 
-void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
-                    WindowEvents events, WindowOptions options) {
+void Backend::follow(QQuickWindow& window, WindowEvents events, WindowOptions options) {
     if (active()) {
         return;
     }
     window_ = &window;
     events_ = std::move(events);
     options_ = options;
+    if (options_.frame_stats) {
+        // On the thread that draws, as the frame reaches the display.
+        QObject::connect(
+            &window, &QQuickWindow::frameSwapped, this,
+            [this] {
+                QMetaObject::invokeMethod(
+                    this, [this, when = ui_model::HostClock::now()] { count_frame(when); },
+                    Qt::QueuedConnection);
+            },
+            Qt::DirectConnection);
+        window.installEventFilter(this);
+    }
+    idle_.start();
+    Q_EMIT active_changed();
+}
+
+void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_dir,
+                    WindowEvents events, WindowOptions options) {
+    if (active()) {
+        return;
+    }
+    follow(window, std::move(events), options);
     connector_ = std::make_unique<Connector>(runtime_dir).release();
     connector_->moveToThread(&thread_);
     QObject::connect(&thread_, &QThread::finished, connector_, &QObject::deleteLater);
@@ -142,34 +152,35 @@ void Backend::start(QQuickWindow& window, const std::filesystem::path& runtime_d
     QObject::connect(&analysis_thread_, &QThread::finished, analyst_, &QObject::deleteLater);
     QObject::connect(analyst_, &Analyst::found, this, &Backend::on_waveform);
     QObject::connect(analyst_, &Analyst::failed, this, &Backend::on_no_waveform);
-    if (options_.frame_stats) {
-        // On the thread that draws, as the frame reaches the display.
-        QObject::connect(
-            &window, &QQuickWindow::frameSwapped, this,
-            [this] {
-                QMetaObject::invokeMethod(
-                    this, [this, when = ui_model::HostClock::now()] { count_frame(when); },
-                    Qt::QueuedConnection);
-            },
-            Qt::DirectConnection);
-        window.installEventFilter(this);
-    }
     analysis_thread_.setObjectName(QStringLiteral("analyses"));
     analysis_thread_.start();
     thread_.setObjectName(QStringLiteral("session"));
     thread_.start();
-    idle_.start();
-    Q_EMIT active_changed();
+}
+
+void Backend::analyze_files() {
+    if (analyst_ != nullptr) {
+        QMetaObject::invokeMethod(analyst_, &Analyst::set_files, on_decks_);
+    }
 }
 
 void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
     controls_ = controls;
+    sender_.use(controls);
+    for (Deck* const deck : std::as_const(decks_)) {
+        deck->start_over();
+    }
+    mixer_->start_over();
     snapshot_ = {};
     files_.clear();
-    // Another kool_spin numbers its tracks afresh.
+    // Another kool_spin numbers its tracks afresh, so one on deck 3 or 4 is new
+    // there, whatever its ID.
+    ui_model::DecksShown shown = decks_shown_;
+    shown.update(snapshot_.decks);
+    set_decks_shown(shown);
     on_decks_ = {};
     waveforms_.clear();
-    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, on_decks_);
+    analyze_files();
     loading_.fill(false);
     has_files_ = false;
     has_state_ = false;
@@ -192,7 +203,7 @@ void Backend::on_files(const ipc::msg::DeckFiles& files) {
     files_.update(files);
     on_decks_ = files;
     has_files_ = true;
-    QMetaObject::invokeMethod(analyst_, &Analyst::set_files, files);
+    analyze_files();
     refresh();
 }
 
@@ -225,7 +236,7 @@ Backend::waveform_of(const client::DeckInfo& deck) const {
 }
 
 void Backend::draw_frame(Waveforms* waveforms) {
-    refresh();
+    work();
     if (window_ == nullptr || waveforms == nullptr) {
         return;
     }
@@ -245,14 +256,22 @@ void Backend::draw_frame(Waveforms* waveforms) {
     const ui_model::HostClock::time_point shown =
         frame_clock_.next(ui_model::HostClock::now(), interval, delay);
     WaveformRows rows;
+    const double pixels = waveforms->pixels();
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const client::DeckInfo& deck = std::span{snapshot_.decks}[i];
+        Deck* const shown_deck = decks_[static_cast<qsizetype>(i)];
+        const client::DeckInfo deck = shown_deck->in_row(std::span{snapshot_.decks}[i]);
         std::shared_ptr<const ui_model::TrackWaveform> waveform =
             waveform_of(deck).value_or(nullptr);
         const std::optional<double> position = std::span{playheads_}[i].advance(deck, shown);
-        std::span{rows}[i] = {.view = ui_model::row_view(deck, position, waveform.get(),
-                                                         waveforms->span(), waveforms->pixels()),
-                              .waveform = std::move(waveform)};
+        // With the row, from the same position, or it would swim against it.
+        std::optional<double> cue = ui_model::cue_x(deck, position, waveforms->span(), pixels);
+        if (cue) {
+            *cue *= waveforms->width() / pixels;
+        }
+        shown_deck->update_row_cue(cue);
+        std::span{rows}[i] = {
+            .view = ui_model::row_view(deck, position, waveform.get(), waveforms->span(), pixels),
+            .waveform = std::move(waveform)};
     }
     waveforms->set_rows(std::move(rows));
 }
@@ -316,14 +335,23 @@ void Backend::on_show(quint32 id, const QString& token) {
 }
 
 void Backend::refresh() {
+    refresh_and(false);
+}
+
+void Backend::work() {
+    refresh_and(true);
+}
+
+void Backend::refresh_and(bool send) {
     if (!active() || finished_) {
         return;
     }
-    const ui_model::Clock::time_point now = ui_model::Clock::now();
-    refreshed_ = now;
-    if (controls_) {
-        has_state_ = controls_->read(snapshot_) || has_state_;
-        line_.beat(snapshot_.engine.heartbeat, now);
+    read_state();
+    if (send && can_send(refreshed_)) {
+        for (Deck* const deck : std::as_const(decks_)) {
+            deck->send_waiting();
+        }
+        mixer_->send_waiting();
     }
     forget_waveforms();
     if (!logged_ && has_files_ && has_state_ && snapshot_.engine.heartbeat != 0) {
@@ -335,20 +363,69 @@ void Backend::refresh() {
     show();
 }
 
+void Backend::read_state() {
+    const ui_model::Clock::time_point now = ui_model::Clock::now();
+    refreshed_ = now;
+    if (controls_) {
+        // Whole, or else the blocks may be from different moments: the status
+        // could say that a command has been read which a deck doesn't show yet.
+        if (controls_->read(snapshot_)) {
+            has_state_ = true;
+            const std::optional<std::uint32_t> slot = controls_->slot();
+            const std::uint64_t read = slot ? std::span{snapshot_.clients}[*slot].last_sequence : 0;
+            qsizetype index = 0;
+            for (const client::DeckInfo& deck : snapshot_.decks) {
+                decks_[index]->follow(deck, read, now);
+                ++index;
+            }
+            mixer_->follow(snapshot_, read, now);
+            ui_model::DecksShown shown = decks_shown_;
+            shown.update(snapshot_.decks);
+            set_decks_shown(shown);
+        }
+        line_.beat(snapshot_.engine.heartbeat, now);
+    }
+    if (!can_send(now)) {
+        for (Deck* const deck : std::as_const(decks_)) {
+            deck->lose();
+        }
+        mixer_->lose();
+    }
+}
+
+bool Backend::can_send(ui_model::Clock::time_point now) const {
+    return controls_ && controls_->has_ring() && line_.engine_alive(now);
+}
+
 void Backend::show() {
+    show_again_ = true;
+    if (showing_) {
+        return;
+    }
+    showing_ = true;
+    while (show_again_) {
+        show_again_ = false;
+        show_once();
+    }
+    showing_ = false;
+}
+
+void Backend::show_once() {
     const ui_model::Clock::time_point now = ui_model::Clock::now();
     const bool connected = line_.link() == ui_model::Link::Connected;
-    const bool has_ring = controls_ && controls_->has_ring() && line_.engine_alive(now);
+    const bool sends = can_send(now);
     qsizetype index = 0;
     for (const client::DeckInfo& deck : snapshot_.decks) {
-        decks_[index]->update(ui_model::deck_text(deck, files_), connected && !loading_[index],
-                              has_ring && deck.loaded);
+        decks_[index]->update(ui_model::deck_text(deck, files_), ui_model::time_left_text(deck),
+                              connected && !loading_[index], sends && deck.loaded);
         const auto waveform = waveform_of(deck);
         decks_[index]->update_waveform(QString::fromStdString(ui_model::tempo_text(
                                            waveform.value_or(nullptr).get(), deck.rate)),
                                        waveform.error_or(QString{}));
+        decks_[index]->update_track(waveform.value_or(nullptr));
         ++index;
     }
+    mixer_->update(sends);
     QString line = QString::fromStdString(line_.text(now));
     QString output = QString::fromStdString(ui_model::output_text(snapshot_.engine));
     if (line != session_line_ || output != output_) {
@@ -363,7 +440,9 @@ void Backend::load(int deck, const QString& path) {
         return;
     }
     line_.request_sent();
-    if (path.startsWith(QLatin1Char{'/'})) {
+    if (connector_ == nullptr) {
+        line_.request_failed("This session can't load anything");
+    } else if (path.startsWith(QLatin1Char{'/'})) {
         loading_[deck] = true;
         QMetaObject::invokeMethod(connector_, &Connector::load, static_cast<quint32>(deck), path);
     } else {
@@ -373,18 +452,19 @@ void Backend::load(int deck, const QString& path) {
     show();
 }
 
-void Backend::play_or_pause(int deck) {
-    if (deck < 0 || deck >= decks_.size() || !decks_[deck]->can_play()) {
-        return;
+void Backend::show_decks(int count) {
+    ui_model::DecksShown shown = decks_shown_;
+    shown.show(count);
+    set_decks_shown(shown);
+}
+
+void Backend::set_decks_shown(const ui_model::DecksShown& next) {
+    const bool differs =
+        next.count() != decks_shown_.count() || next.can_show_two() != decks_shown_.can_show_two();
+    decks_shown_ = next;
+    if (differs) {
+        Q_EMIT decks_shown_changed();
     }
-    line_.request_sent();
-    if (const auto sent = controls_->send(
-            client::set_playing(static_cast<std::uint32_t>(deck), !decks_[deck]->playing()));
-        !sent) {
-        line_.request_failed(
-            std::format("Can't play or pause deck {}: {}", deck + 1, sent.error().text));
-    }
-    show();
 }
 
 ui_model::CloseDecision Backend::decide() const {
@@ -418,6 +498,9 @@ void Backend::close_as(ui_model::Closing closing) {
     }
     switch (closing) {
     case ui_model::Closing::StopSession:
+        if (connector_ == nullptr) {
+            break;
+        }
         QMetaObject::invokeMethod(connector_, &Connector::stop_session);
         QTimer::singleShot(kStopWait, this, &Backend::finish);
         return;

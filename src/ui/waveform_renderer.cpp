@@ -257,7 +257,9 @@ WaveformRenderer::~WaveformRenderer() = default;
 
 std::expected<void, std::string> WaveformRenderer::draw(QRhi& rhi, QRhiCommandBuffer& commands,
                                                         QRhiRenderTarget& target,
-                                                        const WaveformRows& rows) {
+                                                        const WaveformRows& rows,
+                                                        std::size_t shown) {
+    shown = std::clamp<std::size_t>(shown, 1, kWaveformRows);
     QRhiResourceUpdateBatch* const updates = rhi.nextResourceUpdateBatch();
     const auto failed = [&](std::string why) {
         // What couldn't be made isn't kept.
@@ -284,9 +286,9 @@ std::expected<void, std::string> WaveformRenderer::draw(QRhi& rhi, QRhiCommandBu
     const auto height = static_cast<float>(size.height());
     QMatrix4x4 clip = rhi.clipSpaceCorrMatrix();
     clip.ortho(QRectF{QPointF{0.0, 0.0}, QSizeF{size}});
-    const float row_height = height / static_cast<float>(kWaveformRows);
+    const float row_height = height / static_cast<float>(shown);
     std::size_t index = 0;
-    for (const WaveformRow& row : rows) {
+    for (const WaveformRow& row : std::span{rows}.first(shown)) {
         Resources::Row& drawn = std::span{on_device.rows}[index];
         QRhiTexture* texture = on_device.blank.get();
         if (row.waveform && !row.waveform->points.empty()) {
@@ -313,7 +315,7 @@ std::expected<void, std::string> WaveformRenderer::draw(QRhi& rhi, QRhiCommandBu
     commands.beginPass(&target, Qt::black, {1.0F, 0}, updates);
     commands.setGraphicsPipeline(on_device.pipeline.get());
     commands.setViewport({0.0F, 0.0F, width, height});
-    for (const Resources::Row& row : on_device.rows) {
+    for (const Resources::Row& row : std::span{on_device.rows}.first(shown)) {
         commands.setShaderResources(row.bindings.get());
         commands.draw(4);
         ++work_.quads;

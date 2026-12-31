@@ -16,8 +16,12 @@ qt_add_qml_module(ks_ui
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/KoolSpin"
     QML_FILES
         qml/CloseQuestion.qml
-        qml/DeckView.qml
+        qml/DeckButton.qml
+        qml/DeckPanel.qml
+        qml/HandSlider.qml
+        qml/LibraryPlace.qml
         qml/Main.qml
+        qml/MixerStrip.qml
         qml/PlainLabel.qml
         qml/RowLabel.qml
     SOURCES
@@ -28,11 +32,23 @@ qt_add_qml_module(ks_ui
         colors.h
         connector.cpp
         connector.h
+        deck.cpp
+        deck.h
+        key_area.cpp
+        key_area.h
         log.cpp
         log.h
+        mixer.cpp
+        mixer.h
+        overview.cpp
+        overview.h
         raise.cpp
         raise.h
         run.cpp
+        sender.cpp
+        sender.h
+        slider_value.cpp
+        slider_value.h
         waveform_renderer.cpp
         waveforms.cpp
         waveforms.h
@@ -47,9 +63,9 @@ target_sources(ks_ui PUBLIC
         include/ks/ui/window.h)
 
 target_link_libraries(ks_ui
-    PUBLIC Qt6::Quick ks::ui_model
+    PUBLIC Qt6::Quick ks::client ks::ipc ks::ui_model
     # QRhi's header is among Qt's private ones (ADR 0005 §10).
-    PRIVATE Qt6::GuiPrivate ks::client ks::ipc ks::warnings)
+    PRIVATE Qt6::GuiPrivate ks::warnings)
 
 # The waveforms' shader, for each graphics API that Qt uses on Linux and macOS
 # (specs/waveforms/spec.md requirement 25).

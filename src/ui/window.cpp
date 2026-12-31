@@ -2,6 +2,10 @@
 
 #include <ks/ui/window.h>
 
+#include <ks/client/controls.h>
+#include <ks/ipc/messages.h>
+#include <ks/ui_model/waveform.h>
+
 #include "backend.h"
 #include <QtQml/qqmlextensionplugin.h>
 
@@ -12,8 +16,10 @@
 #include <QQmlError>
 #include <QQuickWindow>
 #include <QString>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,15 +52,49 @@ std::expected<QQuickWindow*, std::string> load_window(QQmlApplicationEngine& eng
     return window;
 }
 
+namespace {
+
+/// `engine`'s main window; null if it has none.
+QQuickWindow* main_window(const QQmlApplicationEngine& engine) {
+    return engine.rootObjects().isEmpty()
+               ? nullptr
+               : qobject_cast<QQuickWindow*>(engine.rootObjects().constLast());
+}
+
+} // namespace
+
 void connect_window(QQmlApplicationEngine& engine, const std::filesystem::path& runtime_dir,
                     WindowEvents events, WindowOptions options) {
     auto* const backend = engine.singletonInstance<Backend*>("KoolSpin", "Backend");
-    auto* const window = engine.rootObjects().isEmpty()
-                             ? nullptr
-                             : qobject_cast<QQuickWindow*>(engine.rootObjects().constLast());
+    QQuickWindow* const window = main_window(engine);
     if (backend != nullptr && window != nullptr) {
         backend->start(*window, runtime_dir, std::move(events), options);
     }
+}
+
+MadeUpSession::MadeUpSession(QQmlApplicationEngine& engine, WindowEvents events)
+    : backend_{engine.singletonInstance<Backend*>("KoolSpin", "Backend")} {
+    if (QQuickWindow* const window = main_window(engine);
+        backend_ != nullptr && window != nullptr) {
+        backend_->follow(*window, std::move(events), {});
+    }
+}
+
+void MadeUpSession::connect(const std::shared_ptr<client::Controls>& controls) {
+    backend_->on_connected(controls);
+}
+
+void MadeUpSession::lose() {
+    backend_->on_lost();
+}
+
+void MadeUpSession::set_files(const ipc::msg::DeckFiles& files) {
+    backend_->on_files(files);
+}
+
+void MadeUpSession::set_waveform(std::uint64_t track_id,
+                                 const std::shared_ptr<const ui_model::TrackWaveform>& waveform) {
+    backend_->on_waveform(track_id, waveform);
 }
 
 } // namespace ks::ui

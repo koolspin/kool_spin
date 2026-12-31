@@ -3,17 +3,18 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls.Basic
-import QtQuick.Layouts
 
-// The main window: the waveforms, over the four decks as text and controls,
-// which step 5 of ADR 0005 §11 replaces.
+// The main window, from top to bottom (specs/deck-views/spec.md requirement 1):
+// a header, the waveforms, the decks' panels around the mixer, the session's
+// line, and the library's place.
 Window {
     id: window
 
     title: "kool_spin"
     width: 1280
     height: 800
+    minimumWidth: 1152
+    minimumHeight: 720
     visible: true
     color: Colors.window
 
@@ -30,36 +31,81 @@ Window {
         onTriggered: Backend.draw_frame(waveforms)
     }
 
-    Item {
+    // Around every control: a key that the one with the focus doesn't take comes
+    // here.
+    KeyArea {
         id: keys
 
         anchors.fill: parent
         focus: true
-        // Not while text is being written: a field takes these for itself.
-        Keys.onPressed: event => {
-            if (event.key === Qt.Key_Plus) {
-                waveforms.zoom_in();
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Minus) {
-                waveforms.zoom_out();
-                event.accepted = true;
-            }
-        }
+        decks: Backend.decks
+        mixer: Backend.mixer
+        shown: Backend.decks_shown
+        asking: question.visible
+        onZoomed_in: waveforms.zoom_in()
+        onZoomed_out: waveforms.zoom_out()
 
-        // Behind everything else: a click on nothing in particular takes the
-        // keys back from a field.
-        MouseArea {
-            anchors.fill: parent
-            onPressed: keys.forceActiveFocus()
+        Item {
+            id: header
+
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 36
+
+            PlainLabel {
+                objectName: "outputText"
+                anchors.left: parent.left
+                anchors.right: counts.left
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                elide: Text.ElideRight
+                text: Backend.output
+            }
+
+            Row {
+                id: counts
+
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 4
+
+                DeckButton {
+                    objectName: "showTwo"
+                    width: 80
+                    height: 28
+                    text: "2 decks"
+                    lit: Backend.decks_shown === 2
+                    enabled: Backend.can_show_two
+                    onPressed: Backend.show_decks(2)
+                }
+
+                DeckButton {
+                    objectName: "showFour"
+                    width: 80
+                    height: 28
+                    text: "4 decks"
+                    lit: Backend.decks_shown === 4
+                    onPressed: Backend.show_decks(4)
+                }
+            }
         }
 
         Waveforms {
             id: waveforms
 
+            /// What the rows and the library's place have between them, less the
+            /// least that the library's place needs: the rows give way first.
+            readonly property real room: keys.height - header.height - panels.height
+                                         - session.height - 120
+
             objectName: "waveforms"
+            anchors.top: header.bottom
             anchors.left: parent.left
             anchors.right: parent.right
-            height: Math.round(parent.height * 0.45)
+            height: Math.min(decks * Math.round(keys.height * 0.11), room)
+            decks: Backend.decks_shown
 
             Repeater {
                 model: Backend.decks
@@ -78,44 +124,74 @@ Window {
             }
         }
 
-        Column {
+        // Decks 1 and 3 on the left, 2 and 4 on the right, and the mixer
+        // between them.
+        Item {
+            id: panels
+
+            /// Around each panel.
+            readonly property int gap: 8
+            readonly property int row_height: 160
+
             anchors.top: waveforms.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.topMargin: 16
-            spacing: 8
-
-            PlainLabel {
-                objectName: "outputText"
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Backend.output
-            }
-
-            PlainLabel {
-                objectName: "sessionLine"
-                width: Math.min(implicitWidth, window.width - 64)
-                anchors.horizontalCenter: parent.horizontalCenter
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                color: Colors.warning_text
-                text: Backend.session_line
-            }
-        }
-
-        GridLayout {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 24
-            columns: 2
-            rowSpacing: 24
-            columnSpacing: 48
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: row_height * Backend.decks_shown / 2
 
             Repeater {
                 model: Backend.decks
 
-                DeckView {
-                    onPath_entered: keys.forceActiveFocus()
+                DeckPanel {
+                    x: index % 2 === 0 ? panels.gap : strip.x + strip.width + panels.gap
+                    y: Math.floor(index / 2) * panels.row_height + panels.gap
+                    width: strip.x - 2 * panels.gap
+                    height: panels.row_height - panels.gap
+                    // Hidden, not unloaded: what's on it stays up to date.
+                    visible: index < Backend.decks_shown
                 }
             }
+
+            MixerStrip {
+                id: strip
+
+                objectName: "mixerStrip"
+                x: Math.round((parent.width - width) / 2)
+                y: panels.gap
+                width: 176
+                height: parent.height - panels.gap
+                mixer: Backend.mixer
+            }
+        }
+
+        // Its place is kept while it has nothing to say, so that a message
+        // doesn't move the controls in the middle of a mix.
+        PlainLabel {
+            id: session
+
+            objectName: "sessionLine"
+            anchors.top: panels.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 32
+            anchors.rightMargin: 32
+            height: 36
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: 13
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: Colors.warning_text
+            text: Backend.session_line
+        }
+
+        LibraryPlace {
+            objectName: "library"
+            anchors.top: session.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            onPath_entered: keys.forceActiveFocus()
         }
     }
 

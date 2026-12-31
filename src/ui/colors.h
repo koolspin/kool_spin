@@ -18,18 +18,43 @@ class Colors : public QObject {
     QML_ELEMENT
     QML_SINGLETON
 
+    /// Behind the waveforms.
+    Q_PROPERTY(QColor row READ row CONSTANT)
+    Q_PROPERTY(QColor playhead READ playhead CONSTANT)
+    Q_PROPERTY(QColor cue_point READ cue_point CONSTANT)
     Q_PROPERTY(QColor window READ window CONSTANT)
+    Q_PROPERTY(QColor panel READ panel CONSTANT)
     Q_PROPERTY(QColor text READ text CONSTANT)
     Q_PROPERTY(QColor dim_text READ dim_text CONSTANT)
     Q_PROPERTY(QColor warning_text READ warning_text CONSTANT)
+    Q_PROPERTY(QColor button READ button CONSTANT)
+    Q_PROPERTY(QColor held_button READ held_button CONSTANT)
+    Q_PROPERTY(QColor lit_button READ lit_button CONSTANT)
+    Q_PROPERTY(QColor lit_button_text READ lit_button_text CONSTANT)
+    Q_PROPERTY(QColor groove READ groove CONSTANT)
+    Q_PROPERTY(QColor handle READ handle CONSTANT)
+    Q_PROPERTY(QColor held_handle READ held_handle CONSTANT)
+    Q_PROPERTY(QColor focus READ focus CONSTANT)
 
 public:
     using QObject::QObject;
 
+    [[nodiscard]] static QColor row() { return color(ui_model::kRowColor); }
+    [[nodiscard]] static QColor playhead() { return color(ui_model::kPlayheadColor); }
+    [[nodiscard]] static QColor cue_point() { return color(ui_model::kCuePointColor); }
     [[nodiscard]] static QColor window() { return color(ui_model::kWindowColor); }
+    [[nodiscard]] static QColor panel() { return color(ui_model::kPanelColor); }
     [[nodiscard]] static QColor text() { return color(ui_model::kTextColor); }
     [[nodiscard]] static QColor dim_text() { return color(ui_model::kDimTextColor); }
     [[nodiscard]] static QColor warning_text() { return color(ui_model::kWarningTextColor); }
+    [[nodiscard]] static QColor button() { return color(ui_model::kButtonColor); }
+    [[nodiscard]] static QColor held_button() { return color(ui_model::kHeldButtonColor); }
+    [[nodiscard]] static QColor lit_button() { return color(ui_model::kLitButtonColor); }
+    [[nodiscard]] static QColor lit_button_text() { return color(ui_model::kLitButtonTextColor); }
+    [[nodiscard]] static QColor groove() { return color(ui_model::kGrooveColor); }
+    [[nodiscard]] static QColor handle() { return color(ui_model::kHandleColor); }
+    [[nodiscard]] static QColor held_handle() { return color(ui_model::kHeldHandleColor); }
+    [[nodiscard]] static QColor focus() { return color(ui_model::kFocusColor); }
 
 private:
     static QColor color(ui_model::Color color) {

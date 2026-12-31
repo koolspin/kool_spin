@@ -33,6 +33,8 @@ struct Controls::Impl {
     std::optional<ipc::Region> ring_region;
     std::optional<Producer> producer;
     std::uint64_t next_sequence = 1;
+    /// The ring's client slot.
+    std::uint32_t slot = 0;
 };
 
 } // namespace ks::client

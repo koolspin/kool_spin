@@ -221,7 +221,12 @@ target_compile_definitions(ks_worker_app_tests PRIVATE
 add_dependencies(ks_worker_app_tests ks-worker)
 
 ks_add_test(ks_ui_model_tests
-    SOURCES ui_model/frame_stats_test.cpp
+    SOURCES
+        ui_model/controls_test.cpp
+        ui_model/frame_stats_test.cpp
+        ui_model/overview_test.cpp
+        ui_model/seeker_test.cpp
+        ui_model/transport_test.cpp
     LIBRARIES ks::ui_model)
 
 if(KS_BUILD_UI)
@@ -261,6 +266,25 @@ if(KS_BUILD_UI)
     target_include_directories(ks_ui_window_tests PRIVATE
         $<TARGET_PROPERTY:${from},INCLUDE_DIRECTORIES>)
     target_compile_definitions(ks_ui_window_tests PRIVATE
+        $<TARGET_PROPERTY:${from},COMPILE_DEFINITIONS>)
+
+    # The window with a session that the test makes up, which needs no socket.
+    ks_add_test(ks_ui_controls_tests
+        SOURCES ui/controls_test.cpp ui/seeking_test.cpp ui/sender_test.cpp
+        LIBRARIES
+            ks::analysis_results
+            ks::client
+            ks::decode
+            ks::ipc
+            ks::supervisor
+            ks::ui
+            ks::ui_model
+            Qt6::GuiPrivate)
+    set(from ks_deck_views_panels_acceptance_tests)
+    target_include_directories(ks_ui_controls_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src/ui
+        $<TARGET_PROPERTY:${from},INCLUDE_DIRECTORIES>)
+    target_compile_definitions(ks_ui_controls_tests PRIVATE
         $<TARGET_PROPERTY:${from},COMPILE_DEFINITIONS>)
 endif()
 
