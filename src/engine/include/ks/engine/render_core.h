@@ -43,6 +43,8 @@ struct RenderStats {
     OutputState output_state = OutputState::Stopped;
     bool muted = false;
     bool silenced = false;
+    /// The safety stage's, after this block.
+    Meters meters{};
 
     bool operator==(const RenderStats&) const = default;
 };

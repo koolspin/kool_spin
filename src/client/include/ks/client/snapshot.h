@@ -148,6 +148,18 @@ struct HealthInfo {
 /// The health block, validated: none while it says no pass has run.
 [[nodiscard]] std::optional<HealthInfo> health_info(const ipc::HealthState& health) noexcept;
 
+/// How loud the main output is, just before the limiter
+/// (specs/level-meter/spec.md requirement 9).
+struct MeterInfo {
+    /// Gains: 1 is 0 dBFS.
+    double main_left = 0.0;
+    double main_right = 0.0;
+    /// Frames in which the limiter turned the main output down.
+    std::uint64_t main_limited_frames = 0;
+
+    friend bool operator==(const MeterInfo&, const MeterInfo&) = default;
+};
+
 /// The whole state. Each block is consistent in itself (read through its
 /// seqlock); different blocks may come from different moments.
 struct Snapshot {
@@ -158,6 +170,7 @@ struct Snapshot {
     std::array<ClientInfo, ipc::kStateClients> clients;
     /// The engine's last health pass; none before its first.
     std::optional<HealthInfo> health;
+    MeterInfo meters;
 };
 
 } // namespace ks::client

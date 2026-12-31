@@ -232,18 +232,18 @@ TEST_CASE("Health: the block's layout", "[health]") {
     STATIC_REQUIRE(ks::ipc::kHealthLoad == 16);
     STATIC_REQUIRE(ks::ipc::kHealthAwake == 32);
 
-    STATIC_REQUIRE(ks::ipc::kEngineStateLayoutVersion == 3);
+    STATIC_REQUIRE(ks::ipc::kEngineStateLayoutVersion == 4);
     // Everything before the health block is where it was in version 2.
     STATIC_REQUIRE(offsetof(EngineState, decks) == 0);
     STATIC_REQUIRE(offsetof(EngineState, status) ==
                    offsetof(EngineState, mixer) + sizeof(Seqlock<ks::ipc::MixerState>));
     STATIC_REQUIRE(offsetof(EngineState, resume) ==
                    offsetof(EngineState, status) + sizeof(Seqlock<EngineStatus>));
-    // The health block comes after the resume slots, and ends the layout.
+    // The health block comes after the resume slots, and before the meters.
     STATIC_REQUIRE(offsetof(EngineState, health) ==
                    offsetof(EngineState, resume) +
                        (ks::ipc::kResumeSlots * sizeof(Seqlock<ResumeState>)));
-    STATIC_REQUIRE(sizeof(EngineState) ==
+    STATIC_REQUIRE(offsetof(EngineState, meters) ==
                    offsetof(EngineState, health) + sizeof(Seqlock<HealthState>));
     STATIC_REQUIRE(ks::ipc::kEngineStateSegmentSize ==
                    ks::ipc::kSegmentHeaderSize + sizeof(EngineState));

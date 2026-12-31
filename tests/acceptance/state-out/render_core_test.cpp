@@ -149,8 +149,9 @@ private:
     RenderResult nested_ = RenderResult::Rendered;
 };
 
-/// The render core's values, read through its accessors.
-RenderStats accessors(const RenderCore& core) {
+/// The render core's values, read through its accessors, and the meters of
+/// `stats`, which have none (specs/level-meter/spec.md).
+RenderStats accessors(const RenderCore& core, const RenderStats& stats) {
     return RenderStats{.blocks_rendered = core.blocks_rendered(),
                        .frames_rendered = core.frames_rendered(),
                        .non_finite_samples = core.non_finite_samples(),
@@ -161,7 +162,8 @@ RenderStats accessors(const RenderCore& core) {
                        .peak_render_load = core.peak_render_load(),
                        .output_state = core.output_state(),
                        .muted = core.muted(),
-                       .silenced = core.silenced()};
+                       .silenced = core.silenced(),
+                       .meters = stats.meters};
 }
 
 bool same(const Seen& a, const Seen& b) {
@@ -250,7 +252,7 @@ TEST_CASE("Render core: the graph hears about each rendered block", "[state][ren
         // The hook gets the block the graph rendered, and the core's values.
         REQUIRE(same(graph.hooked(), graph.processed()));
         REQUIRE(graph.hooked().output_latency == latency);
-        REQUIRE(graph.stats() == accessors(core));
+        REQUIRE(graph.stats() == accessors(core, graph.stats()));
         // The token was still held.
         REQUIRE(graph.nested() == RenderResult::Skipped);
     };

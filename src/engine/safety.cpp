@@ -161,6 +161,10 @@ std::uint64_t SafetyStage::limited_frames() const noexcept KS_NONBLOCKING {
     return limited_frames_;
 }
 
+const Meters& SafetyStage::meters() const noexcept KS_NONBLOCKING {
+    return meters_;
+}
+
 const SafetyConfig& SafetyStage::config() const noexcept KS_NONBLOCKING {
     return config_;
 }

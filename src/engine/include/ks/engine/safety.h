@@ -8,6 +8,7 @@
 
 #include <ks/core/realtime.h>
 #include <ks/engine/block.h>
+#include <ks/ipc/state.h>
 
 #include <array>
 #include <chrono>
@@ -21,9 +22,23 @@ struct SafetyConfig {
     /// How long a fade in or out takes. 0: changes are immediate.
     std::chrono::milliseconds fade{10};
     /// The most the output may reach. Above 0 is treated as 0.
-    double ceiling_dbfs = -1.0;
+    double ceiling_dbfs = ipc::kOutputCeilingDb;
     /// The limiter's release time constant.
     std::chrono::milliseconds release{100};
+};
+
+/// The stereo pairs of channels that the limiter treats separately.
+inline constexpr std::size_t kOutputPairs = (kMaxOutputChannels + 1) / 2;
+
+/// What the stage has measured, as of the last frame (specs/level-meter/spec.md
+/// requirements 1 to 5).
+struct Meters {
+    /// Each channel's level, just before the limiter, as a gain.
+    std::array<double, kMaxOutputChannels> levels{};
+    /// Frames in which each pair's limiter gain was below 1 so far.
+    std::array<std::uint64_t, kOutputPairs> limited_frames{};
+
+    bool operator==(const Meters&) const = default;
 };
 
 /// The stage's state, carried from one block to the next. The render core
@@ -45,6 +60,9 @@ public:
 
     /// Frames in which the limiter's gain was below 1 so far.
     [[nodiscard]] std::uint64_t limited_frames() const noexcept KS_NONBLOCKING;
+
+    /// The channels' levels, and the pairs' limited frames.
+    [[nodiscard]] const Meters& meters() const noexcept KS_NONBLOCKING;
 
     /// The configuration it was created with.
     [[nodiscard]] const SafetyConfig& config() const noexcept KS_NONBLOCKING;
@@ -96,6 +114,7 @@ private:
 
     std::uint64_t non_finite_samples_ = 0;
     std::uint64_t limited_frames_ = 0;
+    Meters meters_;
 };
 
 } // namespace ks::engine
