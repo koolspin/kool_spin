@@ -320,3 +320,50 @@ What tools/hardware.sh measured on this machine, newest last (docs/process.md, "
 | supervisor crash, playback behind real time | 4.22544 ms | 500 ms |
 | waveforms at 3840 x 800 p50 | 0.619417 ms | 4 ms |
 | waveforms at 3840 x 800 p99 | 0.914625 ms | 4 ms |
+
+## 2026-12-31T02:22:25Z, d7c288f
+
+- **Machine:** macOS 26.6 arm64; Apple M5; on mains; load 1.33 when it started.
+- **Result:** every [hardware] test passed.
+
+| Measurement | Value | Limit |
+|---|---|---|
+| analysis of a 6-minute track | 1333 ms | 10000 ms |
+| analysis stop by signal | 15 ms | 100 ms |
+| analysis stop by closing the socket | 15 ms | 100 ms |
+| analyze with nothing to do, 10,000 tracks | 0.119521 s | 2 s |
+| worker stop while waiting | 27 ms | 100 ms |
+| decode stop by signal | 12 ms | 100 ms |
+| device lost, freewheeling after | 111.33 ms | 1000 ms |
+| device back, playing after | 105.412 ms | 2000 ms |
+| device lost and back, clock off real time | 8.59958 ms | 50 ms |
+| device lost and back, worst block off real time | 4.86367 ms | 50 ms |
+| no device, off real time after 300 ms | 1.60279 ms | 50 ms |
+| a first device, playing after | 119.365 ms | 2000 ms |
+| paced backend, off real time after 500 ms | 1.96596 ms | 50 ms |
+| paced backend, 200 ms caught up after | 1.537 ms | 100 ms |
+| a client killed, playback behind real time | 1.15405 ms | 500 ms |
+| a worker killed, playback behind real time | 4.66945 ms | 500 ms |
+| a file deleted, playback behind real time | 0.140704 ms | 500 ms |
+| device mode, a 1 s script returned after | 1029.27 ms | 3000 ms |
+| device mode, played of a 1 s script | 1034.67 ms | 1250 ms |
+| device mode, late blocks | 0 blocks | 0 blocks |
+| device mode, returned after a stop | 27 ms | 500 ms |
+| miniaudio device, off real time after 500 ms | 6.46212 ms | 50 ms |
+| read stop by signal | 15 ms | 100 ms |
+| read stop by closing the socket | 15 ms | 100 ms |
+| rescan of 10,000 unchanged files | 0.021334 s | 2 s |
+| search p50 over 100,000 files | 1.38538 ms | 20 ms |
+| search p95 over 100,000 files | 5.51742 ms | 20 ms |
+| search slowest over 100,000 files | 7.81883 ms | 20 ms |
+| journal, written once its folder is writable again | 112 ms | 400 ms |
+| journal, a seek written | 201 ms | 400 ms |
+| journal, longest between rewrites while playing | 212 ms | 400 ms |
+| journal, a new session recorded | 5 ms | 400 ms |
+| journal, an orphan's deck restored off by | 17.138 ms | 100 ms |
+| orphan stopped, sound missing from its recording | 0 frames | 0 frames |
+| render core, late blocks of 100 that do nothing | 0 blocks | 0 blocks |
+| render core, peak load of blocks that do nothing | 0.288666 % | 100 % |
+| supervisor crash, playback behind real time | 4.78007 ms | 500 ms |
+| waveforms at 3840 x 800 p50 | 0.605834 ms | 4 ms |
+| waveforms at 3840 x 800 p99 | 1.61862 ms | 4 ms |
