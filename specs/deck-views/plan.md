@@ -123,6 +123,10 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
   - Passes every "Panels" test.
   - **Done (loop pass 7 after the review):** as planned; 14 of this feature's 17 acceptance tests pass, every "Panels" one among them. The other three need the maintainer's machine (see **Learnings**). `deckNName` is as high as the title, whatever font its characters come from. The two unit tests in the plan were there already ("Tempo: a slider that waits for room in the ring" and "Tempo: a slider moved just before the window is out of sight"). The path fields and the question about closing still had the control style's own colours, white; they have the window's now, from `Colors`. `README.md` says what the window shows. **What the pictures show:** at 1280 × 800 and at 1152 × 720, dark panels around the mixer's strip, with nothing cut short or crowded; the overview in blue, orange, and white, dimmed to the left of the red position, with the green cue point; lit buttons in orange; and with 2 decks at 1280 × 800, the lower 290 pixels or so empty, where the library goes in step 6. The rows show only their labels and cue points, as always in the sandbox. **For the finishing pass:** a test that takes a picture while the question is open has to close it, or `asan` reports that Qt's dimming behind it leaks.
 
+### Finishing
+
+- **Loop pass 8 after the review:** the complete `debug`, `asan`, and `rtsan` suites fail only for want of a socket (223, 223, and 203 tests, none of them new), and lint is clean. `BLOCKED.md` asks the maintainer to run them outside the sandbox. Once they have passed there, the next pass only has to write `pr-description.md`.
+
 ## Decisions
 
 Readings of ambiguous requirements, and why each was chosen.
