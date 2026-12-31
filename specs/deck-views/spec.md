@@ -33,7 +33,7 @@ The window becomes something to mix with: a panel for each deck with an overview
 ### The layout
 
 1. **From top to bottom:** a header; the waveforms, one row for each deck shown; the panels, deck 1 on the left and 2 on the right, with 3 and 4 below them; and the library's place, which takes what's left. The mixer strip is between the left panels and the right ones.
-2. **The header** has the output's state (`outputText`, as now) and the switch between 2 and 4 decks. The session's line, when it has something to say, is between the panels and the library's place.
+2. **The header** has the output's state (`outputText`, as now), the main level meter (since `specs/level-meter/spec.md`), and the switch between 2 and 4 decks. The session's line, when it has something to say, is between the panels and the library's place.
 3. **2 or 4 decks:** the window opens with 2. When deck 3 or 4 gets a track, or starts to play, the window shows 4 by itself, at start too. It can't be switched to 2 while deck 3 or 4 plays, so a playing deck is never out of sight. The choice isn't remembered.
 4. **Sizes:** the window opens at 1280 × 800, and is at least 1152 × 720. At any size from there, with 2 or 4 decks, every control is inside the window, none overlaps another, and the library's place is at least 120 pixels high. The waveforms' rows give way first.
 5. **Until step 6,** the library's place has a path field and a Load button for each of the 4 decks, shown or not. They work as in `specs/ui-process/spec.md` requirement 26.

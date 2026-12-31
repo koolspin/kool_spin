@@ -26,6 +26,7 @@ The window shows how loud the main output is, and when the limiter is turning it
 - **Earlier tests that change,** which approving this spec approves:
   - The layout version is 4, not 3, in "State: the layout", "Resume state: the layout", and "Health: the block's layout". In the last one, the health block no longer ends the layout.
   - "ks-play: status" expects one more line.
+  - "Render core: the graph hears about each rendered block" compares all of `RenderStats` with the core's accessors. The meters have none, so it takes them from the stats. (Found while writing the tests; approved with them.)
   - `stage_support.h`'s made-up engine publishes the new block too, and names the meter's items.
 
 ## Requirements
@@ -72,27 +73,27 @@ The tests are in `tests/acceptance/level-meter/`. A deadline in them only catche
 
 The engine, rendered offline, in every preset (`meter_test.cpp`):
 
-- [ ] `[auto]` **The level:** for a sine at −20 dBFS on the left and at −12 on the right, each is within 0.1 dB; one at +4 dBFS reads +4, while the output stays at the ceiling. The main level, a mute's fade, and a NaN count as in requirement 1. (test: "Meter: what's measured")
-- [ ] `[auto]` **The fall:** a single full-scale frame, then silence: 20 dB less after 1.7 s, at 44.1 and at 96 kHz, and exactly 0 in the end. (test: "Meter: the fall")
-- [ ] `[auto]` **Any block size:** the same levels and counts after the same frame, bit for bit, with blocks of 1, 37, 128, and 512 frames. (test: "Meter: any block size")
-- [ ] `[auto]` **The main output only:** loud headphones move neither its levels nor its count; with the buses swapped, the meter follows the main bus from the block that uses the new map; a device with 1 channel gives 0. (test: "Meter: the main output only")
-- [ ] `[auto]` **The same sound:** a mix that's limited comes out bit for bit as a plain copy of the stage without the meter makes it. (test: "Meter: the output doesn't change")
-- [ ] `[auto]` **The block:** `MeterState`'s size and offsets, its place, and version 4. What the engine publishes reaches `ks::client`'s snapshot, NaN and infinity included. (tests: "Meter: the block's layout", "Meter: the client's copy")
-- [ ] `[auto]` **Real-time rules:** the above renders under the `rtsan` preset, with nothing reported.
+- [x] `[auto]` **The level:** for a sine at −20 dBFS on the left and at −12 on the right, each is within 0.1 dB; one at +4 dBFS reads +4, while the output stays at the ceiling. The main level, a mute's fade, and a NaN count as in requirement 1. (test: "Meter: what's measured")
+- [x] `[auto]` **The fall:** a single full-scale frame, then silence: 20 dB less after 1.7 s, at 44.1 and at 96 kHz, and exactly 0 in the end. (test: "Meter: the fall")
+- [x] `[auto]` **Any block size:** the same levels and counts after the same frame, bit for bit, with blocks of 1, 37, 128, and 512 frames. (test: "Meter: any block size")
+- [x] `[auto]` **The main output only:** loud headphones move neither its levels nor its count; with the buses swapped, the meter follows the main bus from the block that uses the new map; a device with 1 channel gives 0. (test: "Meter: the main output only")
+- [x] `[auto]` **The same sound:** a mix that's limited comes out bit for bit as a plain copy of the stage without the meter makes it. (test: "Meter: the output doesn't change")
+- [x] `[auto]` **The block:** `MeterState`'s size and offsets, its place, and version 4. What the engine publishes reaches `ks::client`'s snapshot, NaN and infinity included. (tests: "Meter: the block's layout", "Meter: the client's copy")
+- [x] `[auto]` **Real-time rules:** the above renders under the `rtsan` preset, with nothing reported.
 
 Without Qt, in every preset (`meter_model_test.cpp`):
 
-- [ ] `[auto]` **The scale:** both ends, each colour's limits, 0, negative numbers, NaN, and infinity. (test: "Meter: the scale")
-- [ ] `[auto]` **The light and the engine:** requirement 14, with a made-up clock, a restarted engine, and a first read of a large count; and requirement 16. (test: "Meter: the light")
+- [x] `[auto]` **The scale:** both ends, each colour's limits, 0, negative numbers, NaN, and infinity. (test: "Meter: the scale")
+- [x] `[auto]` **The light and the engine:** requirement 14, with a made-up clock, a restarted engine, and a first read of a large count; and requirement 16. (test: "Meter: the light")
 
 The window, with a session made up by the test (`meter_window_test.cpp`):
 
-- [ ] `[auto]` **The picture:** the colours at chosen points of the bars for quiet, loud, and too loud; the light; an engine that has gone; and no ring. At 1152 × 720 and 2560 × 1440, with 2 and 4 decks, the meter is inside the header, and overlaps nothing. (test: "Meter: the window")
+- [x] `[auto]` **The picture:** the colours at chosen points of the bars for quiet, loud, and too loud; the light; an engine that has gone; and no ring. At 1152 × 720 and 2560 × 1440, with 2 and 4 decks, the meter is inside the header, and overlaps nothing. (test: "Meter: the window")
 
 The rest:
 
-- [ ] `[auto]` **With the real thing:** in a real session, a track with a known peak plays, and `ks-play status` shows its level within 0.1 dB. (test: "Meter: a real session")
-- [ ] `[auto]` **The earlier steps' tests** all pass, but for the changes listed above.
+- [x] `[auto]` **With the real thing:** in a real session, a track with a known peak plays, and `ks-play status` shows its level within 0.1 dB. (test: "Meter: a real session")
+- [x] `[auto]` **The earlier steps' tests** all pass, but for the changes listed above.
 - [ ] `[auto]` **Every CI configuration** passes.
 - [ ] `[manual]` **The display's refresh rate, still:** on the Linux laptop, in `release`, 4 decks play for 10 minutes in a maximized window, through the Inpulse 500. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks. Step 5 left little room here, at 0.84.
 - [ ] `[manual]` **By eye and ear,** on the Linux laptop and the MacBook: the bars move with the music; turning the main level down moves them by as much; two loud tracks light `LIMIT`, and turning down puts it out.

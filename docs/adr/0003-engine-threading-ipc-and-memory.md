@@ -88,7 +88,8 @@ Phase 4 adds MIDI and controller-script threads. They send to the audio thread t
   - one for the mixer;
   - one for engine status: device state, underrun and NaN counts, callback load, heartbeat, and the last sequence number applied for each client;
   - the resume state (section 11);
-  - the health checks' results (section 6).
+  - the health checks' results (section 6);
+  - the meters: how loud the main output is just before the limiter, and how often the limiter has turned it down (`specs/level-meter/spec.md`). A level falls slowly, so that a client that reads less often than the engine renders still sees each peak.
 - **Writers and readers.** The audio thread is the only writer, except for the health block, which the control thread writes. No real-time thread ever reads a seqlock.
 - **Memory model.** A seqlock over plain memory is a data race, which is undefined behavior in C++ and which TSan reports. Payloads are therefore arrays of `std::uint64_t`, read and written only through `std::atomic_ref` with relaxed ordering (section 7), and fences order them:
   - **writer:** store `seq + 1` (relaxed); release fence; store the payload; store `seq + 2` (release);

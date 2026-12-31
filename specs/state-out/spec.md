@@ -1,6 +1,6 @@
 # Feature: State out
 
-- **Status:** Approved by the maintainer on 2026-11-11; requirements 7, 16, and 17 and the layout criterion amended with the resume-state spec (`specs/resume-state/spec.md`). Protected: build loops can't change it.
+- **Status:** Approved by the maintainer on 2026-11-11; requirements 7, 16, and 17 and the layout criterion amended with the resume-state spec (`specs/resume-state/spec.md`), and requirements 7 and 15 with the level meter's (`specs/level-meter/spec.md`). Protected: build loops can't change it.
 - **Roadmap:** Phase 1a (step 6b)
 - **Built by:** loop
 
@@ -80,7 +80,7 @@ Let other threads, and later other processes, see what the engine is doing witho
    | `peak_render_load` | Real: `RenderCore::peak_render_load()`. |
    | `clients` | `kStateClients` `ClientAck`s, slot 0 first. |
 
-7. **`EngineState`**, the engine-state segment's layout after its header: `kStateDecks` `Seqlock<DeckState>`s (`decks`), then a `Seqlock<MixerState>` (`mixer`), then a `Seqlock<EngineStatus>` (`status`), then the resume slots (`resume`, resume-state requirement 4). `kEngineStateLayoutVersion` is 2: it was 1 before the resume slots. `kEngineStateSegmentSize` is `kSegmentHeaderSize + sizeof(EngineState)`, and an `EngineState` lives at offset `kSegmentHeaderSize`.
+7. **`EngineState`**, the engine-state segment's layout after its header: `kStateDecks` `Seqlock<DeckState>`s (`decks`), then a `Seqlock<MixerState>` (`mixer`), then a `Seqlock<EngineStatus>` (`status`), then the resume slots (`resume`, resume-state requirement 4), the health block (`health`, health-checks requirement 12), and the meters (`meters`, level-meter requirement 7). `kEngineStateLayoutVersion` is 4: it was 1 before the resume slots, 2 before the health block, and 3 before the meters. `kEngineStateSegmentSize` is `kSegmentHeaderSize + sizeof(EngineState)`, and an `EngineState` lives at offset `kSegmentHeaderSize`.
 8. Every struct in this header is standard-layout and trivially copyable, with `static_assert`s on its size and its fields' offsets. Zero-filled memory is a valid `EngineState` in which nothing has been published.
 
 ### Tracks, blocks, and drivers
@@ -102,7 +102,7 @@ Let other threads, and later other processes, see what the engine is doing witho
 14. **Output state:** `OutputState` moves from `<ks/engine/output_controller.h>` to `<ks/engine/render_core.h>`, unchanged. `RenderCore::set_output_state()` and `output_state()` store and load it from any thread; it's `Stopped` until set. `OutputController` sets it every time its own state changes, so the core's state always equals `OutputController::state()` once a controller call returns.
 15. **The rendered hook:** `Graph` gains a virtual `rendered(const Block& block, const RenderStats& stats) noexcept KS_NONBLOCKING`, which does nothing by default.
     - The render core calls it once for each block it renders, after the safety stage and after updating every count, while still holding the render token. It never calls it for a skipped or rejected block.
-    - `block` is the block the graph rendered (with `resumed` as the core set it). `stats` holds the core's values after this block: blocks and frames rendered, NaN and infinite samples, limited frames, late blocks, this block's render time and load, the peak load, the output state, and whether it's muted and silenced. Each equals the matching accessor.
+    - `block` is the block the graph rendered (with `resumed` as the core set it). `stats` holds the core's values after this block: blocks and frames rendered, NaN and infinite samples, limited frames, late blocks, this block's render time and load, the peak load, the output state, and whether it's muted and silenced. Each equals the matching accessor. It also holds the safety stage's meters after this block, which have no accessor (level-meter requirements 1 to 5).
     - The hook's own time isn't part of the block's render time.
 
 ### The engine (`<ks/engine/engine.h>`)
@@ -119,7 +119,7 @@ The tests are in `tests/acceptance/state-out/`. They render through a `RenderCor
 
 The layout (`layout_test.cpp`):
 
-- [ ] `[auto]` `DeckState`, `MixerState`, `ClientAck`, and `EngineStatus` have the fields of requirements 3 to 6, in order, at 8-byte steps from offset 0; every struct in the header is standard-layout and trivially copyable; `kStateDecks` and `kStateClients` equal `engine::kDecks` and `engine::kMaxClients`; `kEngineStateLayoutVersion` is 2 (resume-state requirement 4); and a `Region` of `kEngineStateSegmentSize` bytes holds an `EngineState` at `kSegmentHeaderSize`. (test: "State: the layout")
+- [ ] `[auto]` `DeckState`, `MixerState`, `ClientAck`, and `EngineStatus` have the fields of requirements 3 to 6, in order, at 8-byte steps from offset 0; every struct in the header is standard-layout and trivially copyable; `kStateDecks` and `kStateClients` equal `engine::kDecks` and `engine::kMaxClients`; `kEngineStateLayoutVersion` is 4 (requirement 7); and a `Region` of `kEngineStateSegmentSize` bytes holds an `EngineState` at `kSegmentHeaderSize`. (test: "State: the layout")
 
 Tracks, blocks, and the render core (`render_core_test.cpp`):
 

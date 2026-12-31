@@ -158,7 +158,7 @@ Goal: see the decks.
 **How it's built:** interactively for the PipeWire backend, the UI process, the waveform renderer and its sync to the visual play position, and anything specific to macOS. Loops for the deck views, the library browser, and settings and corrections. [ADR 0005](adr/0005-desktop-ui.md) decides the design, and §11 lists the steps.
 
 - `ks-ui`: a Qt 6.12 Qt Quick process that hosts the library component. **The process and a plain window: built in step 3** (`specs/ui-process/spec.md`); the library comes in step 6.
-- Deck views: scrolling 3-band waveform rendered on the GPU (`QQuickRhiItem`), track overview, beat-grid overlay, transport controls. **The scrolling waveforms and their grid lines: built in step 4** (`specs/waveforms/spec.md`). **The rest, with the mixer's controls and the keyboard: built in step 5** (`specs/deck-views/spec.md`). The main level meter is still to come, as a small step of its own, since the engine has to publish levels first.
+- Deck views: scrolling 3-band waveform rendered on the GPU (`QQuickRhiItem`), track overview, beat-grid overlay, transport controls. **The scrolling waveforms and their grid lines: built in step 4** (`specs/waveforms/spec.md`). **The rest, with the mixer's controls and the keyboard: built in step 5** (`specs/deck-views/spec.md`). **The main level meter: built after it, in a step of its own** (`specs/level-meter/spec.md`), since the engine has to measure and publish the levels.
 - Library browser backed by the database.
 - Watching library folders as they change (inotify on Linux, FSEvents on macOS), moved here from Phase 2 (ADR 0004 §5).
 - Health check shown before playing.

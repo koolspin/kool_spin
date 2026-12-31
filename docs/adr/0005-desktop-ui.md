@@ -113,7 +113,7 @@ Horizontal, stacked waveforms: one row for each deck, across the full width, at 
 - **Time, not track frames,** is the horizontal scale: a deck playing 2% faster is drawn 2% narrower. Two decks in time therefore show their grid lines at the same places, across all the rows.
 - **2 decks by default, or 4,** which adds two rows and makes the panels a block of 2 by 2.
 - **Mixer controls:** each panel also has its channel's fader and headphone cue button, with the crossfader between the panels (not in the drawing). The engine has had these since Phase 1, and without them on screen, mixing would need `ks-play` until controllers arrive in Phase 4.
-- **Added in step 5** (`specs/deck-views/spec.md`): each panel also has a tempo slider, nudge buttons, a trim, and its channel's side of the crossfader, and the strip between the panels has the main and headphone levels and the cue mix. The main level meter in the drawing waits until the engine publishes levels, in a step of its own before the closeout.
+- **Added in step 5** (`specs/deck-views/spec.md`): each panel also has a tempo slider, nudge buttons, a trim, and its channel's side of the crossfader, and the strip between the panels has the main and headphone levels and the cue mix. The main level meter in the drawing came after it, in a step of its own (`specs/level-meter/spec.md`): two bars, left and right, in the middle of the header, and a light for the limiter. The engine measures and publishes the levels.
 - **The keyboard** controls play, cue, search, and loading.
 
 ### 6. The waveform
@@ -174,7 +174,7 @@ One pull request each. A step built by a loop gets its spec and acceptance tests
 2. **Qt in the build:** aqtinstall in CI on both platforms, `KS_BUILD_UI`, lint for Qt code, and a `ks-ui` that opens an empty window. Interactive.
 3. **The UI process:** `--ui`, restarting, the hang check, closing, what's loaded on each deck, and a plain window with the decks' state as text, and load, play, and pause. Interactive. Closes: `kill -9` on the UI.
 4. **The waveforms:** the playhead, the renderer, and the grid lines. Interactive. Closes: the display's refresh rate with 4 decks, and the latency-compensated playhead.
-5. **The deck views:** the panels, overview, transport, mixer controls, and keyboard. Loop.
+5. **The deck views:** the panels, overview, transport, mixer controls, and keyboard. Loop. Then, as a small step of its own, **the main level meter.** Interactive.
 6. **The library in the UI:** the browser and search, loading, folders, and scans and analysis with progress. Loop.
 7. **Settings and corrections:** the schema, the BPM range, a track's tempo, and the half-beat shift. Loop. It needs step 6.
 8. **Watching folders.** Interactive, since a loop can't build the macOS half. It needs step 6.
