@@ -126,6 +126,7 @@ Read **Learnings** before starting any task: it says which tests can't pass in t
 ### Finishing
 
 - **Loop pass 8 after the review:** the complete `debug`, `asan`, and `rtsan` suites fail only for want of a socket (223, 223, and 203 tests, none of them new), and lint is clean. `BLOCKED.md` asks the maintainer to run them outside the sandbox. Once they have passed there, the next pass only has to write `pr-description.md`.
+- **Outside the sandbox, at `5ea1830`** (2026-12-30): every test passes, but for those that skip themselves: `debug` 1,275, `asan` 1,270, and `rtsan` 1,199 on the Linux desktop, and 1,247 in each of `debug` and `release` on the MacBook. Lint is clean. No sanitizer reported anything. `BLOCKED.md` is gone, and `pr-description.md` was written in an interactive session, so there's no further pass.
 
 ## Decisions
 
