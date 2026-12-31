@@ -62,6 +62,11 @@ public:
     /// The deck as the engine published it last, but playing, at the position,
     /// and with the cue point that it was sent, until the engine has read that.
     [[nodiscard]] client::DeckInfo state() const noexcept;
+    /// `published`, the deck as the engine published it, for its row in the
+    /// waveforms: with the cue point that it was sent, and while it's paused, at
+    /// the position too. A deck that plays is drawn where it's heard, whatever it
+    /// was sent.
+    [[nodiscard]] client::DeckInfo in_row(client::DeckInfo published) const noexcept;
     /// The deck's rate without a nudge: what the slider shows.
     [[nodiscard]] double tempo() const noexcept;
     [[nodiscard]] bool cue_lit() const noexcept;

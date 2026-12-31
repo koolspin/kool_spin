@@ -2,9 +2,11 @@
 
 #include "deck.h"
 
+#include <ks/client/command.h>
 #include <ks/client/snapshot.h>
 #include <ks/ui_model/controls.h>
 #include <ks/ui_model/decks.h>
+#include <ks/ui_model/seeker.h>
 #include <ks/ui_model/session_line.h>
 #include <ks/ui_model/transport.h>
 #include <ks/ui_model/waveform.h>
@@ -38,12 +40,14 @@ Deck::Deck(std::uint32_t index, Sender& sender, QObject* parent)
 
 void Deck::press_play() {
     if (can_play_) {
+        send_row();
         press(transport_.press_play(), "play or pause");
     }
 }
 
 void Deck::press_cue() {
     if (can_play_) {
+        send_row();
         press(transport_.press_cue(), "cue");
     }
 }
@@ -74,21 +78,79 @@ void Deck::release_faster() {
     press(transport_.release_nudge(ui_model::Nudge::Faster), "nudge");
 }
 
+void Deck::grab_overview(double x, double width) {
+    if (can_play_) {
+        seeker_.grab_overview(transport_.state(), x, width);
+    }
+}
+
+void Deck::move_overview(double x, double width) {
+    seeker_.move_overview(x, width);
+}
+
+void Deck::let_go_overview() {
+    if (const std::optional<double> target = seeker_.let_go_overview(transport_.state())) {
+        // So that the row's doesn't come after it.
+        send_row();
+        press(transport_.seek_to(*target), "seek");
+    }
+}
+
+void Deck::grab_row() {
+    if (can_play_) {
+        seeker_.grab_row(transport_.state());
+    }
+}
+
+void Deck::drag_row(double pixels, int span, double width) {
+    seeker_.drag_row(transport_.state(), pixels, span, width);
+}
+
+void Deck::let_go_row() {
+    seeker_.let_go_row();
+}
+
+void Deck::cancel_seek() {
+    seeker_.cancel();
+}
+
 void Deck::press(const ui_model::Commands& commands, std::string_view what) {
     sender_->press(commands, std::format("{} deck {}", what, index_ + 1),
                    [this](std::uint64_t sequence, ui_model::Clock::time_point now) {
                        transport_.sent(sequence, now);
                    });
+    // A deck that plays now has its row let go.
+    seeker_.update(transport_.state());
     Q_EMIT worked();
 }
 
 void Deck::follow(const client::DeckInfo& deck, std::uint64_t read,
                   ui_model::Clock::time_point now) {
     transport_.update(deck, read, now);
+    seeker_.update(transport_.state());
     tempo_slider_->follow(transport_.tempo(), read, now);
 }
 
 void Deck::send_waiting() {
+    send_row();
+    send_tempo();
+}
+
+void Deck::send_row() {
+    const std::optional<double> target = seeker_.to_send();
+    if (!target) {
+        return;
+    }
+    // None on an empty deck, for which the seeker has nothing either.
+    for (const client::Command& command : transport_.seek_to(*target)) {
+        sender_->send(command, [this](std::uint64_t sequence, ui_model::Clock::time_point now) {
+            transport_.sent(sequence, now);
+            seeker_.sent();
+        });
+    }
+}
+
+void Deck::send_tempo() {
     const std::optional<double> rate = tempo_slider_->to_send();
     if (!rate) {
         return;
@@ -108,11 +170,13 @@ void Deck::send_waiting() {
 
 void Deck::lose() noexcept {
     transport_.lose();
+    seeker_.lose();
     tempo_slider_->lose();
 }
 
 void Deck::start_over() noexcept {
     transport_ = ui_model::Transport{index_};
+    seeker_.lose();
     tempo_slider_->start_over();
 }
 
@@ -142,11 +206,19 @@ void Deck::update_waveform(const QString& tempo, const QString& waveform) {
 }
 
 void Deck::update_track(const std::shared_ptr<const ui_model::TrackWaveform>& waveform) {
-    const client::DeckInfo track = transport_.state();
+    client::DeckInfo track = transport_.state();
+    track.position = seeker_.overview_target(track).value_or(track.position);
     if (track != track_ || waveform != track_waveform_) {
         track_ = track;
         track_waveform_ = waveform;
         Q_EMIT track_changed();
+    }
+}
+
+void Deck::update_row_cue(std::optional<double> x) {
+    if (x != row_cue_) {
+        row_cue_ = x;
+        Q_EMIT row_cue_changed();
     }
 }
 

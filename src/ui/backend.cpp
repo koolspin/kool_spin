@@ -256,14 +256,22 @@ void Backend::draw_frame(Waveforms* waveforms) {
     const ui_model::HostClock::time_point shown =
         frame_clock_.next(ui_model::HostClock::now(), interval, delay);
     WaveformRows rows;
+    const double pixels = waveforms->pixels();
     for (std::size_t i = 0; i < rows.size(); ++i) {
-        const client::DeckInfo& deck = std::span{snapshot_.decks}[i];
+        Deck* const shown_deck = decks_[static_cast<qsizetype>(i)];
+        const client::DeckInfo deck = shown_deck->in_row(std::span{snapshot_.decks}[i]);
         std::shared_ptr<const ui_model::TrackWaveform> waveform =
             waveform_of(deck).value_or(nullptr);
         const std::optional<double> position = std::span{playheads_}[i].advance(deck, shown);
-        std::span{rows}[i] = {.view = ui_model::row_view(deck, position, waveform.get(),
-                                                         waveforms->span(), waveforms->pixels()),
-                              .waveform = std::move(waveform)};
+        // With the row, from the same position, or it would swim against it.
+        std::optional<double> cue = ui_model::cue_x(deck, position, waveforms->span(), pixels);
+        if (cue) {
+            *cue *= waveforms->width() / pixels;
+        }
+        shown_deck->update_row_cue(cue);
+        std::span{rows}[i] = {
+            .view = ui_model::row_view(deck, position, waveform.get(), waveforms->span(), pixels),
+            .waveform = std::move(waveform)};
     }
     waveforms->set_rows(std::move(rows));
 }

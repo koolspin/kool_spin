@@ -179,6 +179,17 @@ client::DeckInfo Transport::state() const noexcept {
     return state;
 }
 
+client::DeckInfo Transport::in_row(client::DeckInfo published) const noexcept {
+    // What's unread is for the track of the last whole state.
+    if (published.loaded && state_.loaded && published.track_id == state_.track_id) {
+        published.cue = cue_.value().value_or(published.cue);
+        if (!published.playing) {
+            published.position = position_.value().value_or(published.position);
+        }
+    }
+    return published;
+}
+
 double Transport::tempo() const noexcept {
     return bend_ ? bend_->tempo : tempo_.value().value_or(state_.rate);
 }

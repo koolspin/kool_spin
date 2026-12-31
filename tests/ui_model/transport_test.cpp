@@ -121,6 +121,52 @@ TEST_CASE("Transport: PLAY while CUE is held after going back", "[ui-model]") {
     CHECK(transport.release_cue().empty());
 }
 
+TEST_CASE("Transport: the deck in its row", "[ui-model]") {
+    DeckInfo deck = deck_at(1.0);
+    deck.position = 500.0;
+    deck.cue = 100.0;
+    Transport transport{kDeck};
+    transport.update(deck, 0, kStart);
+    CHECK(transport.in_row(deck) == deck);
+
+    SECTION("a paused one is where it was sent") {
+        CHECK(!transport.seek_to(900.0).empty());
+        CHECK(transport.in_row(deck).position == 500.0);
+        transport.sent(1, kStart);
+        CHECK(transport.in_row(deck).position == 900.0);
+        CHECK(transport.in_row(deck).cue == 100.0);
+        // Another client has moved it on since.
+        deck.position = 950.0;
+        transport.update(deck, 1, kStart + 8ms);
+        CHECK(transport.in_row(deck) == deck);
+    }
+    SECTION("PLAY that isn't read doesn't move it") {
+        CHECK(!transport.press_play().empty());
+        transport.sent(1, kStart);
+        CHECK(transport.in_row(deck) == deck);
+    }
+    SECTION("one that plays is where it's heard") {
+        deck.playing = true;
+        transport.update(deck, 0, kStart);
+        CHECK(!transport.press_cue().empty());
+        transport.sent(2, kStart);
+        CHECK(transport.in_row(deck) == deck);
+    }
+    SECTION("the cue point is where it was sent") {
+        CHECK(!transport.press_cue().empty());
+        transport.sent(1, kStart);
+        CHECK(transport.in_row(deck).cue == 500.0);
+        CHECK(transport.in_row(deck).position == 500.0);
+    }
+    SECTION("not with another track") {
+        CHECK(!transport.seek_to(900.0).empty());
+        transport.sent(1, kStart);
+        deck.track_id = 8;
+        CHECK(transport.in_row(deck) == deck);
+        CHECK(transport.in_row(DeckInfo{}) == DeckInfo{});
+    }
+}
+
 TEST_CASE("Transport: everything let go is one batch", "[ui-model]") {
     DeckInfo deck = deck_at(1.05);
     Transport transport{kDeck};

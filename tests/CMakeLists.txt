@@ -270,7 +270,7 @@ if(KS_BUILD_UI)
 
     # The window with a session that the test makes up, which needs no socket.
     ks_add_test(ks_ui_controls_tests
-        SOURCES ui/controls_test.cpp ui/sender_test.cpp
+        SOURCES ui/controls_test.cpp ui/seeking_test.cpp ui/sender_test.cpp
         LIBRARIES
             ks::analysis_results
             ks::client

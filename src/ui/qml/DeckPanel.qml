@@ -154,6 +154,19 @@ Rectangle {
             height: parent.height
             color: Colors.playhead
         }
+
+        // The position's line follows the hand, and letting go seeks there.
+        MouseArea {
+            anchors.fill: parent
+            onPressed: mouse => panel.modelData.grab_overview(mouse.x, width)
+            onPositionChanged: mouse => panel.modelData.move_overview(mouse.x, width)
+            onReleased: mouse => {
+                panel.modelData.move_overview(mouse.x, width);
+                panel.modelData.let_go_overview();
+            }
+            onCanceled: panel.modelData.cancel_seek()
+            onDoubleClicked: {}
+        }
     }
 
     // Narrow, so that the tempo's slider can be long.
