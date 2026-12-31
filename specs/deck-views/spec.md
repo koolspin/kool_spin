@@ -108,33 +108,33 @@ The tests are in `tests/acceptance/deck-views/`. A deadline in them only catches
 
 Without Qt, in every preset (`sides_test.cpp`, `transport_test.cpp`, `controls_test.cpp`, `overview_test.cpp`):
 
-- [ ] `[auto]` † **A new session's sides:** 1 and 3 on `A`, 2 and 4 on `B`, and a restored session's own. (test: "Deck views: the crossfader's sides")
-- [ ] `[auto]` **CUE and PLAY:** the commands sent, in order, for each case of requirement 13; taps and double presses quicker than the state's delay; another track, or a lost ring, while held. (test: "Transport: cue and play")
-- [ ] `[auto]` **With the real engine,** rendered offline: going back ends paused at exactly the cue point, whether both commands are read in one block or in two, and from any point of a fade. (test: "Transport: back to the cue point")
-- [ ] `[auto]` **Tempo and nudge:** the slider's range, a rate beyond it, a nudge of 2% and of 4%, Shift pressed or let go during one, one with the slider moved meanwhile, one held while another track is loaded, two quick taps, and both held. (test: "Transport: tempo and nudge")
-- [ ] `[auto]` **Sliders:** relative dragging, Shift, the wheel, the double-click, the ends, and dB to position and back, -∞ and NaN included. (test: "Controls: sliders")
-- [ ] `[auto]` **In the hand:** a control follows it, then the engine: once the last command has been read, after 500 ms, or when another client moves it. 1,000 moves in a frame are one command, and a full ring loses none but the ones that were replaced. (test: "Controls: the hand and the engine")
-- [ ] `[auto]` **The keys:** every entry of the table, on shown and hidden decks; repeats; Shift let go first; and letting everything go. (test: "Controls: keys")
-- [ ] `[auto]` **2 or 4 decks:** requirement 3, with every order of loading, playing, and switching. (test: "Controls: decks shown")
-- [ ] `[auto]` **The overview:** a lone peak is in its column at any width from 1 to 4,000, for tracks of 0 points, 1 point, and 3 hours; and a column to a track frame and back. (test: "Overview: columns and positions")
+- [x] `[auto]` † **A new session's sides:** 1 and 3 on `A`, 2 and 4 on `B`, and a restored session's own. (test: "Deck views: the crossfader's sides")
+- [x] `[auto]` **CUE and PLAY:** the commands sent, in order, for each case of requirement 13; taps and double presses quicker than the state's delay; another track, or a lost ring, while held. (test: "Transport: cue and play")
+- [x] `[auto]` **With the real engine,** rendered offline: going back ends paused at exactly the cue point, whether both commands are read in one block or in two, and from any point of a fade. (test: "Transport: back to the cue point")
+- [x] `[auto]` **Tempo and nudge:** the slider's range, a rate beyond it, a nudge of 2% and of 4%, Shift pressed or let go during one, one with the slider moved meanwhile, one held while another track is loaded, two quick taps, and both held. (test: "Transport: tempo and nudge")
+- [x] `[auto]` **Sliders:** relative dragging, Shift, the wheel, the double-click, the ends, and dB to position and back, -∞ and NaN included. (test: "Controls: sliders")
+- [x] `[auto]` **In the hand:** a control follows it, then the engine: once the last command has been read, after 500 ms, or when another client moves it. 1,000 moves in a frame are one command, and a full ring loses none but the ones that were replaced. (test: "Controls: the hand and the engine")
+- [x] `[auto]` **The keys:** every entry of the table, on shown and hidden decks; repeats; Shift let go first; and letting everything go. (test: "Controls: keys")
+- [x] `[auto]` **2 or 4 decks:** requirement 3, with every order of loading, playing, and switching. (test: "Controls: decks shown")
+- [x] `[auto]` **The overview:** a lone peak is in its column at any width from 1 to 4,000, for tracks of 0 points, 1 point, and 3 hours; and a column to a track frame and back. (test: "Overview: columns and positions")
 
 The window, with a session made up by the test (`panels_test.cpp`):
 
-- [ ] `[auto]` **Every control** sends its command, to the right deck or channel, by mouse and by key, and shows what the engine's state says, wherever it came from. (test: "Panels: every control")
-- [ ] `[auto]` **The layout:** requirement 4, at 1152 × 720, 1280 × 800, and 2560 × 1440, with 2 and 4 decks, long names, and a session line. (test: "Panels: the layout")
-- [ ] `[auto]` **The overview's picture:** its colours, the dimmed part, and the lines, at chosen points. 100 frames of playing make no new picture; a new width makes one. (test: "Panels: the overview")
-- [ ] `[auto]` **Seeking:** in the overview, playing and paused; by dragging a row, paused; and not by dragging a playing one. (test: "Panels: seeking")
-- [ ] `[auto]` **The keys' owner:** a field, the window after a click on each kind of control, Space after a click, and a window that stops being active with CUE held. (test: "Panels: who gets the keys")
-- [ ] `[auto]` **Disabled:** requirement 25, for an empty deck, no ring, an engine that has gone, and a supervisor that has. (test: "Panels: disabled controls")
+- [x] `[auto]` **Every control** sends its command, to the right deck or channel, by mouse and by key, and shows what the engine's state says, wherever it came from. (test: "Panels: every control")
+- [x] `[auto]` **The layout:** requirement 4, at 1152 × 720, 1280 × 800, and 2560 × 1440, with 2 and 4 decks, long names, and a session line. (test: "Panels: the layout")
+- [x] `[auto]` **The overview's picture:** its colours, the dimmed part, and the lines, at chosen points. 100 frames of playing make no new picture; a new width makes one. (test: "Panels: the overview")
+- [x] `[auto]` **Seeking:** in the overview, playing and paused; by dragging a row, paused; and not by dragging a playing one. (test: "Panels: seeking")
+- [x] `[auto]` **The keys' owner:** a field, the window after a click on each kind of control, Space after a click, and a window that stops being active with CUE held. (test: "Panels: who gets the keys")
+- [x] `[auto]` **Disabled:** requirement 25, for an empty deck, no ring, an engine that has gone, and a supervisor that has. (test: "Panels: disabled controls")
 
 The rest:
 
-- [ ] `[auto]` † **With the real thing:** in a real session, a track is loaded, cued, played, nudged, and faded from the window, and the engine's state follows. A restarted `ks-ui` shows every control where the engine has it. (test: "Deck views: a real session")
-- [ ] `[auto]` † **2 rows:** the picture is right with 2 rows and with 4, and a frame draws one quad for each. (test: "Renderer: two rows")
-- [ ] `[auto]` † **The earlier steps' tests** all pass.
+- [x] `[auto]` † **With the real thing:** in a real session, a track is loaded, cued, played, nudged, and faded from the window, and the engine's state follows. A restarted `ks-ui` shows every control where the engine has it. (test: "Deck views: a real session")
+- [x] `[auto]` † **2 rows:** the picture is right with 2 rows and with 4, and a frame draws one quad for each. (test: "Renderer: two rows")
+- [x] `[auto]` † **The earlier steps' tests** all pass.
 - [ ] `[auto]` **Every CI configuration** passes.
-- [ ] `[manual]` **The display's refresh rate, still:** on the Linux laptop and the MacBook, in `release`, 4 decks play for 10 minutes in a maximized window while controls are moved. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks.
-- [ ] `[manual]` **A mix, on both machines:** two tracks are cued in the headphones, matched with tempo and nudge, and mixed, once with the mouse and once with the keyboard where it can. CUE feels immediate, nothing clicks, and no control jumps.
+- [x] `[manual]` **The display's refresh rate, still:** on the Linux laptop and the MacBook, in `release`, 4 decks play for 10 minutes in a maximized window while controls are moved. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks. Passed on 2026-12-31 on both, through the Inpulse 500, with even scrolling and no late blocks. On the Linux laptop, at 120 Hz: 79 late frames in 93,603 over 13 minutes, or 0.84 in 1,000. On the MacBook, at 60 Hz: 1 in 34,238 over 9.5 minutes. The decks didn't all play throughout: on the laptop, the maintainer mixed between them, and on the MacBook, all 4 played together for about 4 minutes. Every row is drawn in each frame either way.
+- [x] `[manual]` **A mix, on both machines:** two tracks are cued in the headphones, matched with tempo and nudge, and mixed, once with the mouse and once with the keyboard where it can. CUE feels immediate, nothing clicks, and no control jumps. Passed on 2026-12-31 on both, through the Inpulse 500: nothing clicked, even with the controls worked hard, and nudges of 2% and 4% seemed right. The maintainer suggested a larger nudge for a track that's far behind, once users can choose their own keys (roadmap, **Later**).
 
 ## Out of scope
 

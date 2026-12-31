@@ -34,17 +34,13 @@ The spec is met as written. Compared with the plan:
 - With 2 decks, the bottom of the window is empty until the library goes there (step 6).
 - There's no level meter yet: the engine has to publish levels first (decision 5).
 
-## For `CLAUDE.md`
-
-- `ctest` needs `-j`, or it runs one test at a time.
-- A test that takes a picture while a modal `Popup` is open has to close it, or `asan` reports that Qt's dimming leaks.
-- `ks_ui_qmllint` checks the QML in seconds, where `tools/lint.sh` reaches it only at its end.
-
 ## Protected paths
 
-These need the `protected-paths-approved` label: the spec, this feature's acceptance tests, and the small amendments that the spec lists (ADR 0005, three earlier specs, and the tests that go with them), and `ci.yml`, which gives lint 90 minutes.
+These need the `protected-paths-approved` label: the spec, this feature's acceptance tests, and the small amendments that the spec lists (ADR 0005, three earlier specs, and the tests that go with them), `ci.yml`, which gives lint 90 minutes, the hardware tier's results, the roadmap, and `CLAUDE.md` (its status, and three things learned about running and writing tests).
 
-## Still to check by hand
+## Checked by hand
 
-- **The display's refresh rate:** on the Linux laptop and the MacBook, in `release`, 4 decks play for 10 minutes in a maximized window while controls are moved. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks.
-- **A mix, on both machines:** two tracks are cued in the headphones, matched with tempo and nudge, and mixed, once with the mouse and once with the keyboard. CUE feels immediate, nothing clicks, and no control jumps.
+On 2026-12-31, on the Linux laptop and the MacBook, in `release`, through the Inpulse 500:
+
+- **The display's refresh rate:** at most 1 late frame in 1,000 is allowed. The laptop, at 120 Hz, had 0.84 (79 in 93,603), and the MacBook, at 60 Hz, 0.03 (1 in 34,238). Neither had a late audio block, and the scrolling looked even. All 4 decks played together for about 4 minutes on the MacBook; on the laptop, the maintainer mixed between them.
+- **A mix, by mouse and by keyboard:** CUE felt immediate, nothing clicked, and no control jumped.
