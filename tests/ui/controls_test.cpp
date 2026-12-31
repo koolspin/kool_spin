@@ -177,6 +177,48 @@ TEST_CASE("Frame: a message moves nothing", "[ui]") {
     CHECK(!stage.property("sessionLine", "truncated").toBool());
 }
 
+TEST_CASE("Frame: a name in another script stays in its line", "[ui]") {
+    Stage stage{2};
+    const QRectF line = stage.place("deck1Name");
+    // A character that the window's own font may not have, and whose font is
+    // higher.
+    stage.load(0, "\xE6\x9B\xB2.flac");
+    stage.frames();
+    CHECK(stage.window.text("deck1Name") == "\xE6\x9B\xB2.flac");
+    CHECK(stage.place("deck1Name") == line);
+    CHECK(line.bottom() <= stage.place("deck1State").top());
+}
+
+TEST_CASE("Frame: a field and the question have the window's colours", "[ui]") {
+    Stage stage;
+    const auto name = [](ks::ui_model::Color color) {
+        return QColor{color.red, color.green, color.blue}.name().toStdString();
+    };
+    const auto at = [&stage](QPointF point) {
+        return stage.picture().pixelColor(point.toPoint()).name().toStdString();
+    };
+    const QRectF field = stage.place("deck1Path");
+    CHECK(at(field.center()) == name(ks::ui_model::kPanelColor));
+
+    // So that closing asks.
+    stage.engine.decks[0].playing = true;
+    stage.frames();
+    stage.window.close();
+    REQUIRE(stage.until([&stage] { return stage.window.visible("closeStop"); }));
+    // Its buttons' edges, and between them. It fades in.
+    const QRectF keep = stage.place("closeKeep");
+    const QRectF stop = stage.place("closeStop");
+    const double middle = keep.center().y();
+    const auto shows = [&](double x, ks::ui_model::Color color) {
+        return stage.until([&] { return at({x, middle}) == name(color); });
+    };
+    CHECK(shows((keep.right() + stop.left()) / 2.0, ks::ui_model::kPanelColor));
+    CHECK(shows(keep.left() + 4.0, ks::ui_model::kLitButtonColor));
+    CHECK(shows(stop.left() + 4.0, ks::ui_model::kButtonColor));
+    stage.type({.key = Qt::Key_Escape, .scan_code = 9});
+    CHECK(stage.until([&stage] { return !stage.window.visible("closeStop"); }));
+}
+
 TEST_CASE("Frame: a row for each deck shown", "[ui]") {
     Stage stage;
     const QRectF four = stage.place("waveforms");

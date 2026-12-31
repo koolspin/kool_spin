@@ -61,13 +61,27 @@ struct WindowOptions {
 /// is called, the window shows that it's connecting.
 ///
 /// The window's items that tests use have these object names, with a deck's
-/// number, 1 to 4, for N: the texts `sessionLine`, `outputText`, `deckNName`,
-/// `deckNState`, `deckNPosition`, `deckNLength`, and `deckNRate`; the field
-/// `deckNPath`; the buttons `deckNLoad` and `deckNPlay`; and, in the question
-/// that closing the window asks, `closeKeep` and `closeStop`. In the waveform
-/// area (specs/waveforms/spec.md): the texts `deckNTempo`, and `deckNWaveform`,
-/// which says why there's no waveform; and `waveforms`, the area itself, over
-/// which `waveformsText` says that it can't be drawn at all.
+/// number, 1 to 4, for N:
+/// - The window: the texts `outputText` and `sessionLine`, and the buttons
+///   `showTwo` and `showFour`. In the question that closing the window asks,
+///   `closeKeep` and `closeStop`.
+/// - The waveforms: `waveforms`, the area itself, over which `waveformsText` says
+///   that it can't be drawn at all. In each row, the texts `deckNTempo`, and
+///   `deckNWaveform`, which says why there's no waveform; and `deckNRowCue`, the
+///   cue point's line.
+/// - A deck's panel, `deckNPanel`: the texts `deckNName`, `deckNPanelTempo`,
+///   `deckNPosition`, `deckNLeft`, `deckNLength`, `deckNState`, and `deckNRate`;
+///   `deckNOverview`, with its lines `deckNOverviewPosition` and
+///   `deckNOverviewCue`; the buttons `deckNCue`, `deckNPlay`, `deckNSlower`, and
+///   `deckNFaster`; and the slider `deckNTempoSlider`. For its channel of the
+///   mixer: the sliders `deckNFader` and `deckNTrim`, the text `deckNTrimText`,
+///   and the buttons `deckNPhones`, `deckNSideA`, `deckNSideThru`, and
+///   `deckNSideB`.
+/// - Between the panels, `mixerStrip`: the sliders `mainLevel`, `headphoneLevel`,
+///   `cueMix`, and `crossfader`, and the texts `mainLevelText` and
+///   `headphoneLevelText`.
+/// - The library's place, `library`: the field `deckNPath`, and the button
+///   `deckNLoad`.
 void connect_window(QQmlApplicationEngine& engine, const std::filesystem::path& runtime_dir,
                     WindowEvents events, WindowOptions options = {});
 

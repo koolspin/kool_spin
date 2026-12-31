@@ -54,6 +54,15 @@ Item {
                     anchors.rightMargin: 8
                     height: load.height
                     placeholderText: "/path/to/a/track"
+                    color: Colors.text
+                    placeholderTextColor: Colors.dim_text
+                    selectionColor: Colors.lit_button
+                    selectedTextColor: Colors.lit_button_text
+                    background: Rectangle {
+                        color: Colors.panel
+                        border.width: path.activeFocus ? 2 : 1
+                        border.color: path.activeFocus ? Colors.focus : Colors.groove
+                    }
                     onAccepted: {
                         Backend.load(deck.index, text);
                         place.path_entered();

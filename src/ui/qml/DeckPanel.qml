@@ -36,12 +36,15 @@ Rectangle {
             text: panel.index + 1
         }
 
+        // As high as the title, whatever it says: a character from another font
+        // would make it higher, and lay it over the texts below.
         PlainLabel {
             objectName: panel.prefix + "Name"
             anchors.left: number.right
             anchors.right: rate.left
             anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
             elide: Text.ElideMiddle
             font.pixelSize: 18
             text: panel.modelData.name

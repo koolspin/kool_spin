@@ -15,10 +15,23 @@ Popup {
     closePolicy: Popup.CloseOnEscape
     onOpened: keep.forceActiveFocus()
 
+    // Its buttons', whose style has colours of its own otherwise.
+    palette.button: Colors.button
+    palette.buttonText: Colors.text
+    palette.dark: Colors.lit_button
+    palette.brightText: Colors.lit_button_text
+    palette.mid: Colors.held_button
+    palette.highlight: Colors.focus
+
+    background: Rectangle {
+        color: Colors.panel
+        border.color: Colors.groove
+    }
+
     Column {
         spacing: 24
 
-        Text {
+        PlainLabel {
             font.pixelSize: 18
             text: "Music is playing. Stop it and quit?"
         }
