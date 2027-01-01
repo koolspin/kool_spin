@@ -95,7 +95,7 @@ The rest:
 - [x] `[auto]` **With the real thing:** in a real session, a track with a known peak plays, and `ks-play status` shows its level within 0.1 dB. (test: "Meter: a real session")
 - [x] `[auto]` **The earlier steps' tests** all pass, but for the changes listed above.
 - [ ] `[auto]` **Every CI configuration** passes.
-- [ ] `[manual]` **The display's refresh rate, still:** on the Linux laptop, in `release`, 4 decks play for 10 minutes in a maximized window, through the Inpulse 500. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks. Step 5 left little room here, at 0.84.
+- [x] `[manual]` **The display's refresh rate, still:** on the Linux laptop, in `release`, 4 decks play for 10 minutes in a maximized window, through the Inpulse 500. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks. Step 5 left little room here, at 0.84. Passed on 2027-01-01, at 120 Hz: 48 late frames in 82,856 over 11.5 minutes, or 0.58 in 1,000, at most 2 in any 10 s, and no late blocks. An earlier run that day had 1.30, while the maintainer kept switching to other windows, so it was repeated with ours in front throughout.
 - [ ] `[manual]` **By eye and ear,** on the Linux laptop and the MacBook: the bars move with the music; turning the main level down moves them by as much; two loud tracks light `LIMIT`, and turning down puts it out.
 
 ## Out of scope
