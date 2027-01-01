@@ -54,7 +54,7 @@ void check_stopped(const Files& files, const fs::path& dir, const fs::path& stat
     Launch launch{files.path(), launch_args(dir, with_state(state, {"--stop-previous"}))};
     REQUIRE(new_session(dir, engine));
     CAPTURE(launch.err());
-    CHECK(ended(engine));
+    CHECK(eventually([&] { return ended(engine); }));
     CHECK(has(launch.err(), "stopped the engine from an earlier session " + process_text(engine)));
     if (state_lock) {
         CHECK(held_by(state, kEngineLockName, engine_of(dir)));

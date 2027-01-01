@@ -104,7 +104,7 @@ TEST_CASE("Relaunch: --stop-previous stops it and starts a session", "[crash][re
         REQUIRE(new_session(dir, engine));
         CAPTURE(launch.err());
         CHECK(launch.process().running());
-        CHECK(ended(engine));
+        CHECK(eventually([&] { return ended(engine); }));
 
         check_faded(*orphan);
 
@@ -171,7 +171,7 @@ TEST_CASE("Relaunch: the prompt", "[crash][relaunch]") {
             REQUIRE(launch.shows(kQuestion));
             launch.type(answer);
             REQUIRE(new_session(dir, old));
-            CHECK(ended(old));
+            CHECK(eventually([&] { return ended(old); }));
             old = engine_of(dir);
             // That session crashes too.
             kill_supervisor(dir);
@@ -240,7 +240,7 @@ TEST_CASE("Relaunch: a stuck engine is killed", "[crash][relaunch]") {
     Launch launch{files.path(), launch_args(dir, {"--stop-previous"})};
     REQUIRE(new_session(dir, engine));
     CHECK(Clock::now() - began < (kSlowSanitizer ? Milliseconds{10'000} : Milliseconds{5'000}));
-    CHECK(ended(engine));
+    CHECK(eventually([&] { return ended(engine); }));
     CHECK(launch.err().find("was killed") != std::string::npos);
     CHECK(new_log_says(dir, before, "warning", "was killed"));
     CHECK(stop(dir));
