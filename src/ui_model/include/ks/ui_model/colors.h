@@ -67,6 +67,15 @@ inline constexpr Color kGrooveColor = rgb(0x50505E);
 inline constexpr Color kHandleColor = rgb(0xB4B4BE);
 /// While the hand is on it.
 inline constexpr Color kHeldHandleColor = rgb(0xFA992E);
+/// The main output's meter: its bars up to kMeterLoudDb, from there to the
+/// limiter's ceiling, and above it, which is the lit LIMIT's colour too.
+inline constexpr Color kMeterColor = rgb(0x35C46A);
+inline constexpr Color kMeterLoudColor = rgb(0xF2B632);
+inline constexpr Color kMeterOverColor = rgb(0xFF4040);
+/// Where a bar has nothing to show, and LIMIT unlit.
+inline constexpr Color kMeterEmptyColor = rgb(0x26262D);
+/// The ceiling's line.
+inline constexpr Color kMeterCeilingColor = rgb(0xE6E6EA);
 /// Around the control that has the keys.
 inline constexpr Color kFocusColor = rgb(0xE6E6EA);
 

@@ -6,6 +6,7 @@ add_library(ks_ui_model STATIC
     controls.cpp
     decks.cpp
     frame_stats.cpp
+    meter.cpp
     overview.cpp
     playhead.cpp
     seeker.cpp
@@ -23,6 +24,7 @@ target_sources(ks_ui_model PUBLIC
         include/ks/ui_model/controls.h
         include/ks/ui_model/decks.h
         include/ks/ui_model/frame_stats.h
+        include/ks/ui_model/meter.h
         include/ks/ui_model/overview.h
         include/ks/ui_model/playhead.h
         include/ks/ui_model/seeker.h

@@ -33,7 +33,7 @@ The window becomes something to mix with: a panel for each deck with an overview
 ### The layout
 
 1. **From top to bottom:** a header; the waveforms, one row for each deck shown; the panels, deck 1 on the left and 2 on the right, with 3 and 4 below them; and the library's place, which takes what's left. The mixer strip is between the left panels and the right ones.
-2. **The header** has the output's state (`outputText`, as now) and the switch between 2 and 4 decks. The session's line, when it has something to say, is between the panels and the library's place.
+2. **The header** has the output's state (`outputText`, as now), the main level meter (since `specs/level-meter/spec.md`), and the switch between 2 and 4 decks. The session's line, when it has something to say, is between the panels and the library's place.
 3. **2 or 4 decks:** the window opens with 2. When deck 3 or 4 gets a track, or starts to play, the window shows 4 by itself, at start too. It can't be switched to 2 while deck 3 or 4 plays, so a playing deck is never out of sight. The choice isn't remembered.
 4. **Sizes:** the window opens at 1280 × 800, and is at least 1152 × 720. At any size from there, with 2 or 4 decks, every control is inside the window, none overlaps another, and the library's place is at least 120 pixels high. The waveforms' rows give way first.
 5. **Until step 6,** the library's place has a path field and a Load button for each of the 4 decks, shown or not. They work as in `specs/ui-process/spec.md` requirement 26.
@@ -132,7 +132,7 @@ The rest:
 - [x] `[auto]` † **With the real thing:** in a real session, a track is loaded, cued, played, nudged, and faded from the window, and the engine's state follows. A restarted `ks-ui` shows every control where the engine has it. (test: "Deck views: a real session")
 - [x] `[auto]` † **2 rows:** the picture is right with 2 rows and with 4, and a frame draws one quad for each. (test: "Renderer: two rows")
 - [x] `[auto]` † **The earlier steps' tests** all pass.
-- [ ] `[auto]` **Every CI configuration** passes.
+- [x] `[auto]` **Every CI configuration** passes. Run 53027895890, of pull request 107.
 - [x] `[manual]` **The display's refresh rate, still:** on the Linux laptop and the MacBook, in `release`, 4 decks play for 10 minutes in a maximized window while controls are moved. `--frame-stats` shows at most 1 late frame in 1,000, and `ks-play` no late blocks. Passed on 2026-12-31 on both, through the Inpulse 500, with even scrolling and no late blocks. On the Linux laptop, at 120 Hz: 79 late frames in 93,603 over 13 minutes, or 0.84 in 1,000. On the MacBook, at 60 Hz: 1 in 34,238 over 9.5 minutes. The decks didn't all play throughout: on the laptop, the maintainer mixed between them, and on the MacBook, all 4 played together for about 4 minutes. Every row is drawn in each frame either way.
 - [x] `[manual]` **A mix, on both machines:** two tracks are cued in the headphones, matched with tempo and nudge, and mixed, once with the mouse and once with the keyboard where it can. CUE feels immediate, nothing clicks, and no control jumps. Passed on 2026-12-31 on both, through the Inpulse 500: nothing clicked, even with the controls worked hard, and nudges of 2% and 4% seemed right. The maintainer suggested a larger nudge for a track that's far behind, once users can choose their own keys (roadmap, **Later**).
 

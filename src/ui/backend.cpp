@@ -70,7 +70,8 @@ constexpr int kDisplayDelay = 2;
 } // namespace
 
 Backend::Backend(QObject* parent)
-    : QObject{parent}, mixer_{std::make_unique<Mixer>(sender_, this).release()} {
+    : QObject{parent}, mixer_{std::make_unique<Mixer>(sender_, this).release()},
+      main_meter_{std::make_unique<LevelMeter>(this).release()} {
     QObject::connect(mixer_, &Mixer::worked, this, &Backend::show);
     for (std::uint32_t i = 0; i < ipc::kStateDecks; ++i) {
         // The Backend, their parent, deletes them.
@@ -171,6 +172,7 @@ void Backend::on_connected(const std::shared_ptr<client::Controls>& controls) {
         deck->start_over();
     }
     mixer_->start_over();
+    main_meter_->lose();
     snapshot_ = {};
     files_.clear();
     // Another kool_spin numbers its tracks afresh, so one on deck 3 or 4 is new
@@ -379,11 +381,16 @@ void Backend::read_state() {
                 ++index;
             }
             mixer_->follow(snapshot_, read, now);
+            main_meter_->follow(snapshot_.meters, now);
             ui_model::DecksShown shown = decks_shown_;
             shown.update(snapshot_.decks);
             set_decks_shown(shown);
         }
         line_.beat(snapshot_.engine.heartbeat, now);
+    }
+    // It needs no ring.
+    if (!line_.engine_alive(now)) {
+        main_meter_->lose();
     }
     if (!can_send(now)) {
         for (Deck* const deck : std::as_const(decks_)) {
@@ -426,6 +433,7 @@ void Backend::show_once() {
         ++index;
     }
     mixer_->update(sends);
+    main_meter_->update(now);
     QString line = QString::fromStdString(line_.text(now));
     QString output = QString::fromStdString(ui_model::output_text(snapshot_.engine));
     if (line != session_line_ || output != output_) {

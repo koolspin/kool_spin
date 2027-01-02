@@ -213,10 +213,10 @@ TEST_CASE("ks-play: status", "[play]") {
     CHECK(first.status == 0);
     CHECK(first.err.empty());
     const std::vector<StatusLine> lines = status_lines(first.out);
-    REQUIRE(lines.size() == 11);
+    REQUIRE(lines.size() == 12);
     const std::vector<std::string> labels{"engine",    "deck 0",    "deck 1",    "deck 2",
                                           "deck 3",    "channel 0", "channel 1", "channel 2",
-                                          "channel 3", "mixer",     "client 0"};
+                                          "channel 3", "mixer",     "meter",     "client 0"};
     const std::vector<std::vector<std::string>> fields{
         {"heartbeat", "state", "sample_rate", "muted", "silenced", "late_blocks",
          "non_finite_samples", "limited_frames", "render_load", "peak_render_load"},
@@ -224,6 +224,7 @@ TEST_CASE("ks-play: status", "[play]") {
          "frames_ready", "position", "rate", "cue"},
         {"trim_db", "fader", "side", "cue"},
         {"crossfader", "curve", "main_db", "headphone_db", "cue_mix", "bus_main", "bus_cue"},
+        {"main_left_db", "main_right_db", "main_limited_frames"},
         {"corrupt", "commands_read", "last_sequence", "rejected", "last_rejection"}};
     const auto fields_for = [&](std::size_t i) -> const std::vector<std::string>& {
         if (i == 0) {
@@ -235,7 +236,7 @@ TEST_CASE("ks-play: status", "[play]") {
         if (i <= 8) {
             return fields[2];
         }
-        return i == 9 ? fields[3] : fields[4];
+        return fields[i - 6];
     };
     for (std::size_t i = 0; i < lines.size(); ++i) {
         CAPTURE(i, labels[i]);

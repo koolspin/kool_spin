@@ -68,6 +68,7 @@ Engine::Engine(ipc::EngineState& state, const BusMap& map) : Engine{map} {
     }
     mixer_writer_.emplace(state.mixer);
     status_writer_.emplace(state.status);
+    meter_writer_.emplace(state.meters);
     std::size_t slot = 0;
     for (ipc::Seqlock<ipc::ResumeState>& lock : state.resume) {
         std::span{resume_writers_}[slot].emplace(lock);
@@ -596,7 +597,7 @@ void Engine::rendered(const Block& block, const RenderStats& stats) noexcept KS_
            !peak_load_.compare_exchange_weak(peak, stats.render_load, std::memory_order_relaxed,
                                              std::memory_order_relaxed)) {
     }
-    if (!status_writer_.has_value() || !mixer_writer_.has_value()) {
+    if (!status_writer_.has_value() || !mixer_writer_.has_value() || !meter_writer_.has_value()) {
         release_held(); // No snapshot to wait for.
         return;
     }
@@ -681,6 +682,16 @@ void Engine::rendered(const Block& block, const RenderStats& stats) noexcept KS_
     status.render_load = real_code(stats.render_load);
     status.peak_render_load = real_code(stats.peak_render_load);
     status_writer_->write(status);
+
+    // specs/level-meter/spec.md requirement 7. The bus map only changes between
+    // blocks, so this is the one that the block was mixed with.
+    const std::size_t main = settings.bus_map.main;
+    ipc::MeterState meters{};
+    meters.heartbeat = heartbeat;
+    meters.main_left = real_code(std::span{stats.meters.levels}[main]);
+    meters.main_right = real_code(std::span{stats.meters.levels}[main + 1]);
+    meters.main_limited_frames = std::span{stats.meters.limited_frames}[main / 2];
+    meter_writer_->write(meters);
 
     write_snapshot(block);
     release_held();

@@ -21,6 +21,12 @@
 //   deckNPath, deckNLoad                    in the library's place
 //   crossfader, mainLevel, headphoneLevel, cueMix    sliders
 //   mainLevelText, headphoneLevelText       their values
+//   mainMeter           the main output's meter: all of it. Its `left_level` and
+//                       `right_level` are how much of each bar is filled, from 0
+//                       to 1
+//   mainMeterText, mainMeterLeft, mainMeterRight    its name and its bars, filled
+//                       or not
+//   mainLimit           its light; it's `lit` or not
 //   showTwo, showFour   buttons
 //   library             the library's place
 //   waveforms           the rows; `decks` is how many it shows
@@ -181,6 +187,11 @@ public:
                                             .rejected = 0,
                                             .last_rejection = 0};
         ipc::SeqlockWriter<ipc::EngineStatus>{state_->status}.write(status);
+        ipc::SeqlockWriter<ipc::MeterState>{state_->meters}.write(
+            {.heartbeat = heartbeat_,
+             .main_left = std::bit_cast<std::uint64_t>(meters.main_left),
+             .main_right = std::bit_cast<std::uint64_t>(meters.main_right),
+             .main_limited_frames = meters.main_limited_frames});
     }
 
     /// Reads the commands in the ring, does what they say, and publishes that.
@@ -202,6 +213,7 @@ public:
     std::array<client::DeckInfo, ipc::kStateDecks> decks{};
     std::array<client::ChannelInfo, ipc::kStateDecks> channels{};
     client::MixerInfo mixer;
+    client::MeterInfo meters;
 
 private:
     static ipc::Fd create(ipc::SegmentFactory& factory, ipc::SegmentKind kind,

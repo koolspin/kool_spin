@@ -6,6 +6,7 @@
 #include <ks/ipc/state.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -26,6 +27,11 @@ std::string real(double value) {
         return "nan";
     }
     return std::string{buffer.data()};
+}
+
+/// A gain in dB: `-inf` for 0.
+std::string decibels(double gain) {
+    return real(20.0 * std::log10(gain));
 }
 
 char flag(bool value) noexcept {
@@ -217,6 +223,11 @@ void format_status(const client::Snapshot& snapshot, std::ostream& out) {
         << " main_db=" << real(mixer.main_level_db)
         << " headphone_db=" << real(mixer.headphone_level_db) << " cue_mix=" << real(mixer.cue_mix)
         << " bus_main=" << mixer.bus_main << " bus_cue=" << mixer.bus_cue << '\n';
+
+    const client::MeterInfo& meters = snapshot.meters;
+    out << "meter main_left_db=" << decibels(meters.main_left)
+        << " main_right_db=" << decibels(meters.main_right)
+        << " main_limited_frames=" << meters.main_limited_frames << '\n';
 
     n = 0;
     for (const client::ClientInfo& slot : snapshot.clients) {

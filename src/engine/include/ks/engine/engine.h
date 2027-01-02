@@ -372,6 +372,7 @@ private:
     std::array<std::optional<ipc::SeqlockWriter<ipc::DeckState>>, kDecks> deck_writers_;
     std::optional<ipc::SeqlockWriter<ipc::MixerState>> mixer_writer_;
     std::optional<ipc::SeqlockWriter<ipc::EngineStatus>> status_writer_;
+    std::optional<ipc::SeqlockWriter<ipc::MeterState>> meter_writer_;
     /// The resume slots' writers; slot i takes the generations with i = g % 2.
     std::array<std::optional<ipc::SeqlockWriter<ipc::ResumeState>>, ipc::kResumeSlots>
         resume_writers_;

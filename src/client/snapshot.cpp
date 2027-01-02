@@ -136,6 +136,12 @@ DeckInfo deck_info(const ipc::DeckState& deck) noexcept {
     };
 }
 
+MeterInfo meter_info(const ipc::MeterState& meters) noexcept {
+    return MeterInfo{.main_left = real(meters.main_left),
+                     .main_right = real(meters.main_right),
+                     .main_limited_frames = meters.main_limited_frames};
+}
+
 /// Fills the engine and client parts of `snapshot` from `status`.
 Result<void> convert_status(const ipc::EngineStatus& status, Snapshot& snapshot) {
     if (status.output_state > kMaxOutputState) {
@@ -245,6 +251,12 @@ bool read_state(ipc::EngineState& state, Snapshot& snapshot) {
     } else {
         all = false;
     }
+    if (const std::optional<ipc::MeterState> meters =
+            ipc::SeqlockReader<ipc::MeterState>{state.meters}.try_read()) {
+        snapshot.meters = meter_info(*meters);
+    } else {
+        all = false;
+    }
     return all;
 }
 
@@ -284,6 +296,12 @@ Result<Snapshot> Session::snapshot_from(ipc::EngineState& state, Milliseconds bu
         return std::unexpected{bad_state("unstable seqlock: health")};
     }
     snapshot.health = health_info(*health);
+
+    const std::optional<ipc::MeterState> meters = read_until(state.meters, deadline);
+    if (!meters.has_value()) {
+        return std::unexpected{bad_state("unstable seqlock: meters")};
+    }
+    snapshot.meters = meter_info(*meters);
     return snapshot;
 }
 

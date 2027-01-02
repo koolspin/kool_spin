@@ -7,7 +7,7 @@
 /// two resume slots it writes in turn (ADR 0003 §11,
 /// specs/resume-state/spec.md requirements 2 to 5), and the health block its
 /// control thread writes after each health pass (specs/health-checks/spec.md
-/// requirement 12).
+/// requirement 12), and the meters (specs/level-meter/spec.md requirement 7).
 ///
 /// Each block is a seqlock that only the engine writes: the health block from
 /// its control thread, the others from its audio thread. Every field is a
@@ -108,6 +108,9 @@ inline constexpr double kMaxDeckRate = 4.0;
 inline constexpr double kMaxTrimDb = 12.0;
 /// The narrowest crossfader transition: the sharpest cut.
 inline constexpr double kMinCrossfaderTransition = 0.01;
+/// The most the output may reach, in dBFS: the safety stage's limiter holds it
+/// there (specs/safety-stage/spec.md requirement 1).
+inline constexpr double kOutputCeilingDb = -1.0;
 /// The most output channels the engine renders: a bus's first channel is
 /// below it.
 inline constexpr std::size_t kMaxOutputChannels = 8;
@@ -276,6 +279,20 @@ struct HealthState {
     std::uint64_t awake;
 };
 
+/// How loud the main output is, just before the limiter (specs/level-meter/spec.md
+/// requirement 7). A level is a gain, 1 for 0 dBFS, which may be above 1: a peak
+/// that falls slowly, so a reader sees one that has passed.
+struct MeterState {
+    /// The status heartbeat of the block that published it.
+    std::uint64_t heartbeat;
+    /// Real: the level of the main bus's first device channel.
+    std::uint64_t main_left;
+    /// Real: the level of its second.
+    std::uint64_t main_right;
+    /// Frames in which the limiter turned the main bus's pair down.
+    std::uint64_t main_limited_frames;
+};
+
 /// The engine-state segment's layout after its header (requirement 7).
 /// Zero-filled memory is an EngineState in which nothing has been published,
 /// and whose resume slots hold nothing valid.
@@ -287,11 +304,12 @@ struct EngineState {
     std::array<Seqlock<ResumeState>, kResumeSlots> resume;
     /// Written by the control thread, after each health pass.
     Seqlock<HealthState> health;
+    Seqlock<MeterState> meters;
 };
 
 /// The layout version in an engine-state segment's header: 2 since the
-/// resume slots were added, 3 since the health block was.
-inline constexpr std::uint32_t kEngineStateLayoutVersion = 3;
+/// resume slots were added, 3 since the health block was, 4 since the meters were.
+inline constexpr std::uint32_t kEngineStateLayoutVersion = 4;
 
 /// An engine-state segment's size: the header, then an EngineState at
 /// kSegmentHeaderSize.
@@ -401,6 +419,13 @@ static_assert(offsetof(HealthState, power_source) == 96);
 static_assert(offsetof(HealthState, peak_load) == 104);
 static_assert(offsetof(HealthState, awake) == 112);
 
+static_assert(std::is_standard_layout_v<MeterState> && std::is_trivially_copyable_v<MeterState>);
+static_assert(sizeof(MeterState) == 4 * sizeof(std::uint64_t));
+static_assert(offsetof(MeterState, heartbeat) == 0);
+static_assert(offsetof(MeterState, main_left) == 8);
+static_assert(offsetof(MeterState, main_right) == 16);
+static_assert(offsetof(MeterState, main_limited_frames) == 24);
+
 static_assert(std::is_standard_layout_v<EngineState> && std::is_trivially_copyable_v<EngineState>);
 static_assert(offsetof(EngineState, decks) == 0);
 static_assert(offsetof(EngineState, mixer) == kStateDecks * sizeof(Seqlock<DeckState>));
@@ -410,6 +435,8 @@ static_assert(offsetof(EngineState, resume) ==
               offsetof(EngineState, status) + sizeof(Seqlock<EngineStatus>));
 static_assert(offsetof(EngineState, health) ==
               offsetof(EngineState, resume) + (kResumeSlots * sizeof(Seqlock<ResumeState>)));
+static_assert(offsetof(EngineState, meters) ==
+              offsetof(EngineState, health) + sizeof(Seqlock<HealthState>));
 static_assert(kSegmentHeaderSize % alignof(EngineState) == 0,
               "an EngineState starts right after the segment header");
 

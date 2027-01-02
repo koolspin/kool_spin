@@ -8,6 +8,7 @@
 
 #include <ks/core/realtime.h>
 #include <ks/engine/block.h>
+#include <ks/ipc/state.h>
 
 #include <array>
 #include <chrono>
@@ -21,9 +22,23 @@ struct SafetyConfig {
     /// How long a fade in or out takes. 0: changes are immediate.
     std::chrono::milliseconds fade{10};
     /// The most the output may reach. Above 0 is treated as 0.
-    double ceiling_dbfs = -1.0;
+    double ceiling_dbfs = ipc::kOutputCeilingDb;
     /// The limiter's release time constant.
     std::chrono::milliseconds release{100};
+};
+
+/// The stereo pairs of channels that the limiter treats separately.
+inline constexpr std::size_t kOutputPairs = (kMaxOutputChannels + 1) / 2;
+
+/// What the stage has measured, as of the last frame (specs/level-meter/spec.md
+/// requirements 1 to 5).
+struct Meters {
+    /// Each channel's level, just before the limiter, as a gain.
+    std::array<double, kMaxOutputChannels> levels{};
+    /// Frames in which each pair's limiter gain was below 1 so far.
+    std::array<std::uint64_t, kOutputPairs> limited_frames{};
+
+    bool operator==(const Meters&) const = default;
 };
 
 /// The stage's state, carried from one block to the next. The render core
@@ -46,6 +61,9 @@ public:
     /// Frames in which the limiter's gain was below 1 so far.
     [[nodiscard]] std::uint64_t limited_frames() const noexcept KS_NONBLOCKING;
 
+    /// The channels' levels, and the pairs' limited frames.
+    [[nodiscard]] const Meters& meters() const noexcept KS_NONBLOCKING;
+
     /// The configuration it was created with.
     [[nodiscard]] const SafetyConfig& config() const noexcept KS_NONBLOCKING;
 
@@ -67,6 +85,10 @@ private:
     static float scale(std::span<const std::span<float>> channels, std::size_t frame,
                        float gain) noexcept KS_NONBLOCKING;
 
+    /// Moves channel `channel`'s level by one frame, whose sample is `sample`
+    /// (specs/level-meter/spec.md requirement 2).
+    void measure(std::size_t channel, float sample) noexcept KS_NONBLOCKING;
+
     /// Moves the limiter gain of stereo pair `group` for a frame whose peak
     /// is `peak`, and returns it.
     float limit(std::size_t group, float peak) noexcept KS_NONBLOCKING;
@@ -81,6 +103,8 @@ private:
     std::uint64_t fade_frames_ = 0;
     /// 1 − e^(−1 / (release × sample rate)).
     double release_step_ = 1.0;
+    /// What a level is multiplied by in each frame.
+    double level_fall_ = 0.0;
 
     /// The fade position, p: the fade gain is p / n.
     std::uint64_t fade_position_ = 0;
@@ -96,6 +120,7 @@ private:
 
     std::uint64_t non_finite_samples_ = 0;
     std::uint64_t limited_frames_ = 0;
+    Meters meters_;
 };
 
 } // namespace ks::engine
